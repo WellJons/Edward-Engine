@@ -49,13 +49,22 @@ class TurnRuntime:
         elif p == 'prepared':
             # Persist the request ID BEFORE performing the external submission.
             move('submitted',{'provider_request':'scene-'+digest(ident)[:48]})
+        elif p == 'revision_requested':
+            # A new generation is intentional only after a recorded rejection.
+            # The request ID remains stable across interruption and restart.
+            revision = history[p]
+            move('submitted',{'provider_request':'repair-'+digest([ident,revision['draft_hash']])[:48],
+                              'repair':True})
         elif p == 'submitted':
             prepared = history['prepared']['context']
             if digest(prepared) != history['prepared']['context_hash']:
                 raise RuntimeErrorState('Stored context changed')
             request = history['submitted']['provider_request']
             try:
-                self.provider.submit(request,prepared)
+                if history['submitted'].get('repair'):
+                    self.provider.submit_revision(request,prepared,history['draft_received']['draft'],history['revision_requested']['review'])
+                else:
+                    self.provider.submit(request,prepared)
                 draft = self.provider.receive(request)
             except ProviderPending:
                 return {'phase':p,'pending':True,'id':ident}
@@ -72,10 +81,16 @@ class TurnRuntime:
                 return {'phase':p,'pending':True,'id':ident}
             except ProviderError:
                 return {'id':ident,'phase':move('rejected',{'reason':'Review provider failed'})['phase']}
-            if review.get('accepted') is not True:
-                move('rejected',{'reason':review.get('reason','Review rejected')})
-            elif review.get('draft_hash') != digest(draft) or review.get('context_hash') != digest(context):
+            if review.get('draft_hash') != digest(draft) or review.get('context_hash') != digest(context):
                 raise RuntimeErrorState('Review is for a different draft or context')
+            if review.get('accepted') is not True:
+                reason=review.get('reason','Review rejected')
+                if (review.get('accepted') is False and review.get('repairable') is True
+                    and 'revision_requested' not in history
+                    and callable(getattr(self.provider,'submit_revision',None))):
+                    move('revision_requested',{'reason':reason,'draft_hash':digest(draft),'review':review})
+                else:
+                    move('rejected',{'reason':reason,'review':review})
             else:
                 move('validated',{'draft_hash':digest(draft),'validation':True,'review':review})
         elif p == 'validated':
@@ -106,4 +121,4 @@ class TurnRuntime:
         t=self.store.get(ident)
         if t['phase']!='published':
             return None
-        return next(h['payload']['draft']['text'] for h in t['history'] if h['phase']=='draft_received')
+        return next(h['payload']['draft']['text'] for h in reversed(t['history']) if h['phase']=='draft_received')
