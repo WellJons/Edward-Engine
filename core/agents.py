@@ -12,6 +12,11 @@ ACTIONS = {'observe', 'prepare', 'gesture', 'communicate'}
 
 
 def decision_context(actor, own_packet, observations, confirmed_contacts):
+    # SQL also returns a director-only interpretation ledger. It must not be
+    # treated as the character's own factual knowledge or fed to its agent.
+    if not isinstance(own_packet, dict):
+        raise ContextError('Invalid private actor packet')
+    own_packet = {k:v for k,v in own_packet.items() if k != 'presence_memory'}
     base = compile_actor_context(actor, own_packet, observations)['packet']
     if not isinstance(confirmed_contacts, list) or any(
         not isinstance(x, str) or not x or x == actor for x in confirmed_contacts
