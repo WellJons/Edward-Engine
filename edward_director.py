@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.22.0'
+VERSION = '0.23.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -178,6 +178,7 @@ def main():
     sub.add_parser('world-audit')
     p = sub.add_parser('world-rehearsal')
     p.add_argument('--minutes', type=int, default=1440)
+    p.add_argument('--project', default=None, help='Private rollback-only personal project JSON')
     p = sub.add_parser('integration-check')
     p.add_argument('--request', required=True)
     p.add_argument('--astra', action='store_true')
@@ -302,7 +303,13 @@ def main():
                     result = audit(conn,WORLD)
                     conn.rollback()
                 else:
-                    result = rehearse(conn,WORLD,a.minutes)
+                    plan=None
+                    if a.project:
+                        path=Path(a.project)
+                        if path.stat().st_size>128000:
+                            raise ValueError('Project file too large')
+                        plan=json.loads(path.read_text(encoding='utf-8-sig'))
+                    result = rehearse(conn,WORLD,a.minutes,project_plan=plan)
             journal(a.command,result)
         elif a.command == 'memory-audit':
             from integrations.postgres_continuity import memory_audit
