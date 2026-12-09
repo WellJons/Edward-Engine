@@ -26,7 +26,61 @@ def audit(conn,world):
     rows=conn.execute('''SELECT subsystem,count(*),min(due) FROM engine.world_due_items(%s,
         (SELECT minute FROM engine.worlds WHERE id=%s)) GROUP BY subsystem ORDER BY subsystem''',(world,world)).fetchall()
     out['scheduled']=[{'subsystem':s,'jobs':n,'first_due':d} for s,n,d in rows]
+    out['npc_coverage']=coverage(conn,world)
     return out
+
+
+def coverage(conn,world):
+    """Distinguish grounded characters from active, safely located actors."""
+    rows=conn.execute('''
+      SELECT (p.actor IS NOT NULL AND p.zone=a.location) AS present,
+             g.actor IS NOT NULL AS grounded,n.actor IS NOT NULL AS runtime,
+             a.location LIKE '%%unconfirmed%%' AS unknown_location,count(*)
+      FROM engine.actors a
+      LEFT JOIN engine.rehearsal_presence p ON (p.world,p.actor)=(a.world,a.id)
+      LEFT JOIN engine.canon_agent_grounding g ON (g.world,g.actor)=(a.world,a.id)
+      LEFT JOIN engine.npc_runtime n ON (n.world,n.actor)=(a.world,a.id)
+      WHERE a.world=%s AND a.controller='world' AND a.alive
+      GROUP BY 1,2,3,4 ORDER BY 1 DESC,2 DESC,3 DESC,4 DESC
+    ''',(world,)).fetchall()
+    return {'living':sum(r[4] for r in rows),
+            'confirmed_presence':sum(r[4] for r in rows if r[0]),
+            'grounded':sum(r[4] for r in rows if r[1]),
+            'daily_runtime':sum(r[4] for r in rows if r[2]),
+            'present_without_runtime':sum(r[4] for r in rows if r[0] and not r[2]),
+            'unknown_location':sum(r[4] for r in rows if r[3]),
+            'runtime_without_confirmed_presence':sum(r[4] for r in rows if r[2] and not r[0])}
+
+
+def start_reviewed_project(conn,world,request,spec,review):
+    """Internal rollback-only caller; never silently activate another actor."""
+    from psycopg.types.json import Jsonb
+    from core.life_planning import prepare_project,approved_project
+    from integrations.postgres_canon_opportunities import load_opportunity_brief
+    if not isinstance(spec,dict) or not isinstance(spec.get('opportunity'),dict):
+        raise ContextError('Invalid project proposal')
+    if not conn.execute("SELECT 1 FROM engine.live_story_runtime WHERE world=%s AND active_request=%s AND status='turn_open' FOR UPDATE",(world,request)).fetchone():
+        raise ContextError('Active rehearsal request required')
+    if state(conn,world)['world']['mode']!='sandbox':
+        raise ContextError('Sandbox required')
+    if conn.execute('SELECT 1 FROM engine.story_sessions WHERE world=%s AND pending_scene IS NOT NULL',(world,)).fetchone():
+        raise ContextError('Scene already prepared')
+    actor=spec['opportunity'].get('actor')
+    if not isinstance(actor,str) or not actor:
+        raise ContextError('Missing project actor')
+    brief=load_opportunity_brief(conn,world,actor)
+    p=approved_project(brief,prepare_project(brief,spec),review)
+    if not conn.execute('''SELECT 1 FROM engine.npc_runtime n JOIN engine.identity_core i
+      ON (i.world,i.actor)=(n.world,n.actor) WHERE n.world=%s AND n.actor=%s''',(world,actor)).fetchone():
+        raise ContextError('Personal runtime not calibrated')
+    if conn.execute('SELECT 1 FROM engine.life_projects WHERE world=%s AND id=%s',(world,p['id'])).fetchone():
+        raise ContextError('Existing project; never restart automatically')
+    event=scalar(conn,'SELECT engine.start_life_project(%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+        (world,p['id'],actor,p['kind'],p['goal'],None,p['priority'],p['effort'],p['cost_per_work']))
+    conn.execute("UPDATE engine.events SET payload=payload||%s WHERE world=%s AND seq=%s AND kind='life_project_started'",
+        (Jsonb({'basis':'canonical_recall','request':request,'source_anchors':p['evidence'],
+                'review_hash':p['review_hash'],'result_boundary':p['boundary']}),world,event))
+    return {'id':p['id'],'start_event':event,'actor':actor}
 
 
 def state(conn,world):
@@ -52,6 +106,12 @@ def rehearse(conn,world,minutes=1440):
                       (world,request,before['world']['revision'],'Technical world clock rehearsal, not a canonical action.'))
         if opened.get('status')!='turn_open':
             raise ContextError('Rehearsal did not open')
+        project=None
+        if project_plan is not None:
+            if not isinstance(project_plan,dict) or set(project_plan)!={'mode','spec','review'} or project_plan['mode']!='rollback_only':
+                raise ContextError('Explicit rollback-only personal project plan required')
+            project=start_reviewed_project(conn,world,request,project_plan['spec'],project_plan['review'])
+        scheduler_baseline=scalar(conn,'SELECT coalesce(max(seq),0) FROM engine.events WHERE world=%s',(world,))
         tick=scalar(conn,'SELECT engine.live_story_advance(%s,%s,%s)',(world,request,minutes))
         after=state(conn,world)
         result=verify_tick(before['world'],after['world'],minutes,tick)
@@ -61,6 +121,9 @@ def rehearse(conn,world,minutes=1440):
           ON (v.world,v.event_seq,v.actor)=(e.world,e.seq,%s)
           WHERE e.world=%s AND e.seq>%s GROUP BY e.kind ORDER BY e.kind
         ''',(viewer,world,baseline)).fetchall()
+        actual_new=scalar(conn,'SELECT count(*) FROM engine.events WHERE world=%s AND seq>%s',(world,scheduler_baseline))
+        if tick.get('new_events')!=actual_new:
+            raise ContextError('Scheduler event receipt mismatch')
         total=sum(r[1] for r in rows)
         visible=sum(r[2] for r in rows)
         # Compare actual packet IDs, not just the audience counts.
@@ -74,7 +137,23 @@ def rehearse(conn,world,minutes=1440):
         repeat=scalar(conn,'SELECT engine.live_story_advance(%s,%s,%s)',(world,request,minutes))
         if repeat!=tick or state(conn,world)['world']!=after['world']:
             raise ContextError('Scheduler replay mismatch')
-        result.update(mode='ROLLBACK_WORLD_REHEARSAL',events_total=total,events_visible=visible,
+        if project is not None:
+            row=conn.execute('''SELECT status,effort_done,effort_required,last_event FROM engine.life_projects
+              WHERE world=%s AND id=%s AND actor=%s''',(world,project['id'],project['actor'])).fetchone()
+            if not row:
+                raise ContextError('Project state missing')
+            if row[3]!=project['start_event'] and not scalar(conn,
+                'SELECT engine.is_causal_ancestor(%s,%s,%s)',(world,project['start_event'],row[3])):
+                raise ContextError('Project progress has no causal origin')
+            if conn.execute('''SELECT 1 FROM engine.events e JOIN engine.event_audience v
+                ON (v.world,v.event_seq)=(e.world,e.seq)
+                WHERE e.world=%s AND e.payload->>'subject'=%s AND v.actor=%s''',
+                (world,project['id'],viewer)).fetchone():
+                raise ContextError('Private project exposed')
+            result['personal_project']={'status':row[0],'effort_done':row[1],
+                'effort_required':row[2],'causal_origin_verified':True}
+        result.update(ticks=tick.get('ticks'),coverage=coverage(conn,world),
+                      mode='ROLLBACK_WORLD_REHEARSAL',events_total=total,events_visible=visible,
                       events_offscreen=total-visible,projection_verified=True,duplicate_idempotent=True,
                       event_kinds=[{'kind':k,'total':n,'visible':v} for k,n,v in rows],
                       model_called=False,player_location_unchanged=True)
@@ -83,6 +162,8 @@ def rehearse(conn,world,minutes=1440):
     conn.execute('SET TRANSACTION READ ONLY')
     try:
         restored=state(conn,world)
+        if project is not None and conn.execute('SELECT 1 FROM engine.life_projects WHERE world=%s AND id=%s',(world,project['id'])).fetchone():
+            raise ContextError('Project survived rollback')
     finally:
         conn.rollback()
     if before['world']!=restored['world'] or before['runtime']!=restored['runtime']:
