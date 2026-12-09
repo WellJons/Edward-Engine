@@ -29,8 +29,8 @@ def resource_map(config):
 def rehearse_rules(conn,world,config,minutes):
     if not integer(minutes,1,1440):
         raise ContextError('Invalid technical duration')
-    resources=resource_map(config)
     before=None
+    handoff=None
     try:
         conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
         conn.execute("SET LOCAL statement_timeout = '120s'")
@@ -38,6 +38,13 @@ def rehearse_rules(conn,world,config,minutes):
         before=scalar(conn,'SELECT engine.live_story_status(%s)',(world,))
         if before['world']['mode']!='sandbox' or before['runtime']['status']!='await_player':
             raise ContextError('Unsafe rehearsal checkpoint')
+        if isinstance(config,dict) and config.get('mode')=='director_rollback_only':
+            from integrations.postgres_director_intake import load_matrix
+            from core.director_handoff import approved_config
+            # Rebuild the entire scene matrix in this exact transaction.
+            handoff=approved_config(load_matrix(conn,world),config)
+            config=handoff['config']
+        resources=resource_map(config)
         # Never replace or delete an existing agenda. The diagnostic uses
         # an empty ledger and rolls back all inserts, clock ticks and outputs.
         counts=conn.execute('''
@@ -159,4 +166,6 @@ def rehearse_rules(conn,world,config,minutes):
         conn.rollback()
     if before!=after or restored!=counts:
         raise ContextError('Checkpoint differs after rollback')
+    if handoff is not None:
+        result.update({k:v for k,v in handoff.items() if k!='config'})
     return result|{'checkpoint_unchanged':True}
