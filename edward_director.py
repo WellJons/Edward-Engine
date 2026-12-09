@@ -159,11 +159,32 @@ def main():
     p = sub.add_parser('context-rehearsal')
     p.add_argument('--minutes', type=int, default=1)
     p.add_argument('--session', default='rehearsal')
+    p = sub.add_parser('transport-probe')
+    p.add_argument('--request', default=None)
     p = sub.add_parser('agent-rehearsal')
     p.add_argument('--actor', required=True)
     a = parser.parse_args()
     try:
-        if a.command == 'agent-rehearsal':
+        if a.command == 'transport-probe':
+            from providers.astra.client import AstraClient, ProviderPending
+            client = AstraClient(ROOT / 'bridge')
+            request = a.request or 'transport-' + uuid.uuid4().hex
+            prompt = ('Standalone fictional test. Return exactly JSON {"kind":"transport_probe","text":"..."} '
+                      'with a short Russian dialogue between two fictional friends. No files or tools.')
+            if client.status(request) == 'new' and not bridge_state().get('fresh'):
+                raise RuntimeError('Astra bridge not ready')
+            print('Request:', request, flush=True)
+            client.submit(request, prompt, scope='synthetic')
+            try:
+                payload = client.json_result(request)
+            except ProviderPending:
+                print('Pending; rerun transport-probe --request ' + request)
+                return 2
+            accepted = (set(payload) == {'kind','text'} and payload['kind'] == 'transport_probe'
+                        and isinstance(payload['text'],str) and bool(payload['text'].strip()))
+            result = {'id':request,'accepted':accepted,'mode':'SYNTHETIC_ONLY'}
+            journal('transport_probe', result)
+        elif a.command == 'agent-rehearsal':
             from integrations.postgres_agents import proposal_rehearsal
             with connect() as conn:
                 result = proposal_rehearsal(conn, WORLD, a.actor)
