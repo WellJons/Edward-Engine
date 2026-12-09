@@ -1,4 +1,4 @@
-"""Edward Director 0.1: local controller, read-only status, rollback rehearsal,
+"""Edward Director: local controller, read-only status, rollback rehearsal,
 Astra protocol probe, durable local diagnostic journal. No canonical writes.
 Python 3.12; psycopg[binary] 3.2.13. Database password is prompted, not saved.
 """
@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.4.0'
+VERSION = '0.5.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -165,23 +165,36 @@ def main():
     p.add_argument('--actor', required=True)
     p = sub.add_parser('runtime-rehearsal')
     p.add_argument('--request', default=None)
+    p = sub.add_parser('astra-rehearsal')
+    p.add_argument('--request', required=True)
     a = parser.parse_args()
     try:
-        if a.command == 'runtime-rehearsal':
+        if a.command in ('runtime-rehearsal','astra-rehearsal'):
             from core.runtime import TurnRuntime
             from core.synthetic import SyntheticWorld, FixtureProvider, FixtureReviewer, SyntheticArchive
             from core.turns import TurnStore
-            root = ROOT / 'synthetic-rehearsal'
+            use_astra = a.command == 'astra-rehearsal'
+            root = ROOT / ('astra-rehearsal' if use_astra else 'synthetic-rehearsal')
             store = TurnStore(root / 'turns.sqlite3')
             world = SyntheticWorld(root / 'world.sqlite3')
-            runtime = TurnRuntime(store,world,FixtureProvider(),FixtureReviewer(),SyntheticArchive(root / 'archive.sqlite3'))
+            if use_astra:
+                from providers.astra.client import AstraClient
+                from providers.astra.narrative import AstraSceneProvider, AstraSceneReviewer
+                client = AstraClient(ROOT / 'bridge')
+                provider, reviewer = AstraSceneProvider(client,timeout=45), AstraSceneReviewer(client,timeout=45)
+            else:
+                provider, reviewer = FixtureProvider(), FixtureReviewer()
+            runtime = TurnRuntime(store,world,provider,reviewer,SyntheticArchive(root / 'archive.sqlite3'))
             request = a.request or 'rehearsal-' + uuid.uuid4().hex
             try:
                 store.get(request)
             except KeyError:
                 runtime.begin('synthetic-demo',world.revision(),'I approach the bridge',request)
+            print('Request:', request, flush=True)
             result = runtime.run(request)
-            result.update(mode='SYNTHETIC_ONLY',world_revision=world.revision(),text=runtime.visible(request),accepted=result['phase']=='published')
+            result.update(mode='SYNTHETIC_ASTRA' if use_astra else 'SYNTHETIC_ONLY',world_revision=world.revision(),text=runtime.visible(request),accepted=result['phase']=='published')
+            if result.get('pending'):
+                result['resume'] = 'Rerun the same command with --request ' + request
         elif a.command == 'transport-probe':
             from providers.astra.client import AstraClient, ProviderPending
             client = AstraClient(ROOT / 'bridge')
