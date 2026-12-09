@@ -28,6 +28,19 @@ INSERT INTO engine.event_causes VALUES(w,ev,kin,'documented_kinship');
 IF NOT engine.dynasty_register_descent(w,'valden',k,a,'recognized',ev) THEN RAISE EXCEPTION 'descent failed';END IF;
 END LOOP;
 IF NOT EXISTS(SELECT 1 FROM engine.dynasty_heir_choice(w,'valden',k,'male_preference_recognized') x WHERE x.heir=son AND x.ties=1 AND NOT x.unresolved) THEN RAISE EXCEPTION 'heir failed';END IF;
+-- Known kin without a documented dynastic classification must block automatic selection.
+BEGIN
+DELETE FROM engine.dynastic_descent WHERE world=w AND faction='valden' AND parent=k AND child=daughter;
+IF NOT EXISTS(SELECT 1 FROM engine.dynasty_heir_choice(w,'valden',k,'male_preference_recognized') x WHERE x.unresolved) THEN RAISE EXCEPTION 'incomplete descent treated as certain';END IF;
+RAISE EXCEPTION 'diagnostic_subtransaction_rollback';
+EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'diagnostic_subtransaction_rollback' THEN RAISE;END IF;
+END;
+-- The canonical succession law must not be changed to a generic eldest rule.
+BEGIN
+UPDATE engine.dynastic_laws SET rule='eldest_recognized' WHERE world=w AND faction='valden';
+RAISE EXCEPTION 'incompatible law accepted';
+EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'valden_male_preference_required' THEN RAISE;END IF;
+END;
 result:=engine.live_story_advance(w,req,1);
 IF (result->>'minute')::bigint<>1 THEN RAISE EXCEPTION 'clock failed';END IF;
 SELECT death_event INTO STRICT death_v FROM engine.generation_people WHERE world=w AND actor=k AND stage='dead';
