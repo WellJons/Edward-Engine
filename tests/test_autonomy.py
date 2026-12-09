@@ -39,3 +39,19 @@ class AutonomyTests(unittest.TestCase):
     def test_unexplained_stop(self):
         with self.assertRaises(ContextError):
             verify_tick({'minute':0,'revision':1},{'minute':2,'revision':2},5,{'minute':2,'revision':2})
+
+
+    def test_observed_task(self):
+        from core.autonomy import observed_task
+        spec={'actor':'npc','source_event':1,'excerpt':'The bridge needs repair.',
+              'title':'Inspect the bridge','benefits':{'duty':30},'burden':{},'risk':5}
+        event={'id':1,'payload':{'report':'The bridge needs repair.'}}
+        self.assertTrue(observed_task(spec,event,'npc',{'duty','safety'})['requires_semantic_review'])
+        with self.assertRaises(ContextError):
+            observed_task(spec,event,'other',{'duty','safety'})
+        with self.assertRaises(ContextError):
+            observed_task(spec,event,'npc',{'duty'})
+        with self.assertRaises(ContextError):
+            observed_task(spec,{'id':1,'payload':{}},'npc',{'duty','safety'})
+        with self.assertRaises(ContextError):
+            observed_task(spec|{'benefits':{'unknown':90}},event,'npc',{'duty','safety'})
