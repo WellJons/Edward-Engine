@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.19.0'
+VERSION = '0.20.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -198,9 +198,28 @@ def main():
     p = sub.add_parser('canon-plan-rehearsal')
     p.add_argument('--rules', required=True)
     p.add_argument('--minutes', type=int, default=30)
+    sub.add_parser('director-preflight')
+    p = sub.add_parser('director-rehearsal')
+    p.add_argument('--request', required=True)
     a = parser.parse_args()
     try:
-        if a.command == 'canon-plan-rehearsal':
+        if a.command == 'director-preflight':
+            from integrations.postgres_director_intake import director_preflight
+            with connect() as conn:
+                conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+                try:
+                    result=director_preflight(conn,WORLD)
+                finally:
+                    conn.rollback()
+            journal(a.command,result)
+        elif a.command == 'director-rehearsal':
+            from providers.astra.client import AstraClient
+            from providers.astra.director_rehearsal import rehearsal as director_rehearsal
+            if not bridge_state().get('fresh'):
+                print('Warning: Astra bridge heartbeat not fresh',flush=True)
+            result=director_rehearsal(AstraClient(ROOT/'bridge'),a.request)
+            journal(a.command,result)
+        elif a.command == 'canon-plan-rehearsal':
             from integrations.postgres_rule_plan import rehearse_rules
             path=Path(a.rules)
             if path.stat().st_size>512000:
