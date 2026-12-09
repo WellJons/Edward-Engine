@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.23.0'
+VERSION = '0.24.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -299,7 +299,7 @@ def main():
             from integrations.postgres_autonomy import audit,rehearse
             with connect() as conn:
                 if a.command == 'world-audit':
-                    conn.execute('SET TRANSACTION READ ONLY')
+                    conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
                     result = audit(conn,WORLD)
                     conn.rollback()
                 else:
