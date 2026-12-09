@@ -52,7 +52,8 @@ def rehearsal(client,root,request,timeout=45):
             'context_isolation_proven':False,'model_actor_decision':True,
             'actor_count':len(ACTORS),'decisions':state['decisions'],
             'world_revision':state['revision'],'stock':state['stock'],
-            'clinic_reserved':state['clinic_reserved'],'clinic_delivered':state['clinic_delivered'],
+            'clinic_reserved':state['clinic_reserved'],'clinic_in_transit':state['clinic_in_transit'],
+            'clinic_delivered':state['clinic_delivered'],
             'player_visible_events':visible_events(state,VIEWER),
             'event_count':len(state['events']),'state_hash':digest(state),
             'semantic_review_required':True}
