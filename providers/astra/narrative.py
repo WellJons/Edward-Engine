@@ -20,7 +20,7 @@ def public_fixture(context):
     events=context.get('events')
     if events != [{'id':1,'actor':'keeper','report':'The keeper warns that the bridge is damaged.'}]:
         raise ProviderError('Unexpected synthetic evidence')
-    return {
+    packet = {
         'player_action':'Путник подошёл к мосту.',
         'visible_events':[{'id':1,'report':'Смотритель предупреждает путника, что мост повреждён.'}],
         'perspective':'Третье лицо, только наблюдаемое путником.',
@@ -30,6 +30,16 @@ def public_fixture(context):
                        'Не раскрывай мысли смотрителя. Допустима небольшая пластика речи.',
                        'Остановись на предупреждении и ожидании ответа.']
     }
+    if 'scene_contract' in context:
+        # Only the reconstructed built-in fixture may cross the shared bridge.
+        # Never pass the director-only packet or private actor intention.
+        from providers.astra.scene_pipeline import check_fixture_contract
+        contract=check_fixture_contract(context)['packet']
+        packet['verified_source_evidence']=contract['source_compiler']['source_evidence']
+        packet['dramatic_direction']=contract['direction']
+        packet['obligations']=contract['thread_decisions']
+        packet['evidence_boundary']='Точные цитаты — материал источника; application и режиссёрские пояснения — предложения, не новые факты.'
+    return packet
 
 
 def draft_structure(context,draft):
