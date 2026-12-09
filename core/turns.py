@@ -15,7 +15,8 @@ TRANSITIONS = {
     'created': {'prepared', 'failed'},
     'prepared': {'submitted', 'failed'},
     'submitted': {'draft_received', 'failed'},
-    'draft_received': {'validated', 'rejected'},
+    'draft_received': {'validated', 'rejected', 'revision_requested'},
+    'revision_requested': {'submitted'},
     'validated': {'committed', 'failed'},
     'committed': {'synced'},
     'synced': {'published'},
@@ -32,6 +33,7 @@ REQUIRED = {
     'synced': {'source_id', 'source_hash'},
     'published': set(),
     'rejected': {'reason'},
+    'revision_requested': {'reason','draft_hash','review'},
     'failed': {'reason'},
 }
 
@@ -131,6 +133,10 @@ class TurnStore:
                 return dict(row)  # safe replay of a completed local transition
             if row['phase'] != expected:
                 raise TurnConflict('Stale turn phase')
+            if target == 'revision_requested':
+                draft = json.loads(last['payload'])['draft']
+                if payload['draft_hash'] != digest(draft) or payload['review'].get('accepted') is not False:
+                    raise TurnConflict('Revision must refer to a rejected draft')
             if target == 'validated':
                 if payload['validation'] is not True:
                     raise TurnConflict('Validation must explicitly pass')
