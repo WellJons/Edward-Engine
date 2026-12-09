@@ -13,7 +13,7 @@ VIEWER='traveller'
 
 
 def initial_state():
-    return {'revision':0,'stock':3,'clinic_reserved':0,'clinic_delivered':0,
+    return {'revision':0,'stock':3,'clinic_reserved':0,'clinic_delivered':0,'clinic_in_transit':0,
             'events':[],'decisions':[]}
 
 
@@ -31,7 +31,7 @@ def options(state,actor):
     if actor=='courier':
         return [
             {'id':'deliver','action':'prepare','memory_keys':['promise'],
-             'intent':'Carry the reserved parcel to the adjacent clinic.',
+             'intent':'Depart for the adjacent clinic with the reserved parcel.',
              'blocked':None if state['clinic_reserved']>0 else 'No parcel allocated'},
             {'id':'ask','action':'communicate','memory_keys':['promise'],
              'intent':'Ask the quartermaster for an update.',
@@ -93,7 +93,6 @@ def resolve_choice(state,actor,response):
     # Copy, do not mutate a caller's checkpoint or execute free-text reasons.
     next_state={**state,'events':list(state['events']),'decisions':list(state['decisions'])}
     option=choice['id']
-    public=None
     observations={}
     if actor=='quartermaster':
         if option=='allocate':
@@ -107,10 +106,10 @@ def resolve_choice(state,actor,response):
             observations={'quartermaster':'Заведующий пока не перемещает запас.'}
     elif option=='deliver':
         next_state['clinic_reserved']-=1
-        next_state['clinic_delivered']+=1
-        # The traveller remains at the store. Arrival at the adjacent clinic
-        # is not in the traveller's observation; only departure is visible.
-        observations={'courier':'Посылка доставлена в соседнюю лечебницу.',
+        next_state['clinic_in_transit']+=1
+        # Departure is resolved; travel and arrival require a later tick.
+        # Do not silently teleport resources or assign a completed delivery.
+        observations={'courier':'Вы забрали посылку и отправились к лечебнице; доставка ещё не завершена.',
                       'traveller':'Курьер забрал выделенную посылку и направился к лечебнице.'}
     elif option=='ask':
         observations={'courier':'Курьер спросил заведующего о выделении лекарства.',
@@ -123,6 +122,6 @@ def resolve_choice(state,actor,response):
     next_state['decisions'].append({'actor':actor,'choice':option,
                                    'proposal_hash':digest(validated),'brief_hash':brief['hash']})
     next_state['revision']+=1
-    if min(next_state[k] for k in ('stock','clinic_reserved','clinic_delivered'))<0 or sum(next_state[k] for k in ('stock','clinic_reserved','clinic_delivered'))!=3:
+    if min(next_state[k] for k in ('stock','clinic_reserved','clinic_in_transit','clinic_delivered'))<0 or sum(next_state[k] for k in ('stock','clinic_reserved','clinic_in_transit','clinic_delivered'))!=3:
         raise ContextError('Resource conservation violated')
     return next_state
