@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.3.0'
+VERSION = '0.4.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -163,9 +163,26 @@ def main():
     p.add_argument('--request', default=None)
     p = sub.add_parser('agent-rehearsal')
     p.add_argument('--actor', required=True)
+    p = sub.add_parser('runtime-rehearsal')
+    p.add_argument('--request', default=None)
     a = parser.parse_args()
     try:
-        if a.command == 'transport-probe':
+        if a.command == 'runtime-rehearsal':
+            from core.runtime import TurnRuntime
+            from core.synthetic import SyntheticWorld, FixtureProvider, FixtureReviewer, SyntheticArchive
+            from core.turns import TurnStore
+            root = ROOT / 'synthetic-rehearsal'
+            store = TurnStore(root / 'turns.sqlite3')
+            world = SyntheticWorld(root / 'world.sqlite3')
+            runtime = TurnRuntime(store,world,FixtureProvider(),FixtureReviewer(),SyntheticArchive(root / 'archive.sqlite3'))
+            request = a.request or 'rehearsal-' + uuid.uuid4().hex
+            try:
+                store.get(request)
+            except KeyError:
+                runtime.begin('synthetic-demo',world.revision(),'I approach the bridge',request)
+            result = runtime.run(request)
+            result.update(mode='SYNTHETIC_ONLY',world_revision=world.revision(),text=runtime.visible(request),accepted=result['phase']=='published')
+        elif a.command == 'transport-probe':
             from providers.astra.client import AstraClient, ProviderPending
             client = AstraClient(ROOT / 'bridge')
             request = a.request or 'transport-' + uuid.uuid4().hex
