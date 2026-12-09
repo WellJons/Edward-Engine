@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.16.0'
+VERSION = '0.17.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -192,9 +192,23 @@ def main():
     p.add_argument('--request', required=True)
     p = sub.add_parser('npc-episode')
     p.add_argument('--request', required=True)
+    sub.add_parser('agenda-audit')
+    sub.add_parser('agenda-rehearsal')
     a = parser.parse_args()
     try:
-        if a.command == 'npc-episode':
+        if a.command in ('agenda-audit','agenda-rehearsal'):
+            from integrations.postgres_agenda import audit_agendas,rehearse_local_agendas
+            with connect() as conn:
+                if a.command=='agenda-audit':
+                    conn.execute('SET TRANSACTION READ ONLY')
+                    try:
+                        result=audit_agendas(conn,WORLD)
+                    finally:
+                        conn.rollback()
+                else:
+                    result=rehearse_local_agendas(conn,WORLD)
+            journal(a.command,result)
+        elif a.command == 'npc-episode':
             from providers.astra.client import AstraClient
             from providers.astra.npc_episode import episode
             if not bridge_state().get('fresh'):
