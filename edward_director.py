@@ -153,6 +153,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('doctor')
+    p = sub.add_parser('concordia-round')
+    p.add_argument('--input', required=True, help='Synthetic actor context JSON only')
+    p.add_argument('--model', required=True)
+    p.add_argument('--embedding-model', required=True)
+    p.add_argument('--timeout', type=int, default=600)
     p = sub.add_parser('rehearsal')
     p.add_argument('--minutes', type=int, default=60)
     sub.add_parser('probe')
@@ -204,7 +209,16 @@ def main():
     p.add_argument('--request', required=True)
     a = parser.parse_args()
     try:
-        if a.command == 'director-preflight':
+        if a.command == 'concordia-round':
+            from integrations.external_process import invoke_concordia
+            path = Path(a.input)
+            if path.stat().st_size > 1000000:
+                raise ValueError('Actor round input too large')
+            contexts = json.loads(path.read_text(encoding='utf-8-sig'))
+            result = invoke_concordia(ROOT, contexts, model=a.model,
+                                      embedding_model=a.embedding_model, timeout=a.timeout)
+            # Do not put actor thoughts or private memory into the generic journal.
+        elif a.command == 'director-preflight':
             from integrations.postgres_director_intake import director_preflight
             with connect() as conn:
                 conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')

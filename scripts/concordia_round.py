@@ -6,6 +6,7 @@ No database access. Output only validated intentions.
 from __future__ import annotations
 
 import argparse
+from contextlib import redirect_stdout
 import json
 from pathlib import Path
 import sys
@@ -27,8 +28,10 @@ def main():
         raise SystemExit("Synthetic round exceeds input limit")
     contexts = json.loads(raw)
     model_factory, embedder_factory = factories(args.model, args.embedding_model)
-    result = run_round(contexts, model_factory=model_factory,
-                       embedder_factory=embedder_factory, scope="synthetic")
+    # Protect the JSON response channel from upstream diagnostic printing.
+    with redirect_stdout(sys.stderr):
+        result = run_round(contexts, model_factory=model_factory,
+                           embedder_factory=embedder_factory, scope="synthetic")
     print(json.dumps(result, ensure_ascii=False))
 
 
