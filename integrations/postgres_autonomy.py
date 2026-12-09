@@ -29,6 +29,8 @@ def audit(conn,world):
     out['npc_coverage']=coverage(conn,world)
     from core.regional_recall import summarize_recall
     out['regional_recall']=summarize_recall(load_regional_recall(conn,world))
+    from integrations.postgres_politics import political_audit
+    out['politics']=political_audit(conn,world)
     return out
 
 
