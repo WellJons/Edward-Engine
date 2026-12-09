@@ -52,3 +52,34 @@ def verify_tick(before,after,requested_minutes,tick):
         raise ContextError('Unexplained scheduler stop')
     return {'elapsed_minutes':elapsed,'stop_reason':tick.get('stop_reason'),
             'revision_delta':after['revision']-before['revision']}
+
+
+def observed_task(spec, perceived_event, actor, known_motives):
+    """Compile a trusted director's proposed task from a personal observation.
+
+    Does not prove semantic relevance, authorize execution, or score motives.
+    Risk/benefit calibration comes from the reviewed director, not this helper.
+    """
+    required={'actor','source_event','excerpt','title','benefits','burden','risk'}
+    if not isinstance(spec,dict) or set(spec)!=required or spec['actor']!=actor:
+        raise ContextError('Invalid observed task')
+    if type(spec['source_event']) is not int or spec['source_event']<1 or perceived_event.get('id')!=spec['source_event']:
+        raise ContextError('Task source not observed')
+    report=perceived_event.get('payload',{}).get('report')
+    excerpt=spec['excerpt']
+    if not isinstance(report,str) or not isinstance(excerpt,str) or len(excerpt.strip())<12 or excerpt not in report:
+        raise ContextError('Task evidence not found in personal observation')
+    title=spec['title']
+    if not isinstance(title,str) or not 1<=len(title.strip())<=200:
+        raise ContextError('Invalid task title')
+    if type(spec['risk']) is not int or not 0<=spec['risk']<=100:
+        raise ContextError('Invalid risk calibration')
+    if spec['risk'] and 'safety' not in known_motives:
+        raise ContextError('Safety motive not calibrated')
+    for key in ('benefits','burden'):
+        vec=spec[key]
+        if not isinstance(vec,dict) or any(k not in known_motives or type(v) is not int or not 0<=v<=100 for k,v in vec.items()):
+            raise ContextError('Uncalibrated motive vector')
+    if not spec['benefits'] and not spec['burden']:
+        raise ContextError('No motive calibration')
+    return {'spec':spec,'hash':digest(spec),'requires_semantic_review':True}
