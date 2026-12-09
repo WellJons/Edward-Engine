@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import uuid
 from core.context import compile_director_context, ordered_manifest, ContextError
-from core.retrieval import split_sources, verify_coverage, source_batches
+from core.reading import reading_plan
+from core.direction import director_brief
+from core.turns import digest
 from integrations.postgres_threads import load_threads
 
 
@@ -15,6 +17,55 @@ def scalar(conn, query, params):
     if not row or row[0] is None:
         raise ContextError('Engine returned no packet')
     return row[0]
+
+
+def bind_scene_context(scene,sources,player_input,viewer,continuity,threads,budget=65000):
+    """Single director-only input for reading, dramaturgy and later review.
+
+    Does not authorize a model call or claim that sources were understood.
+    Exact observer projections are verified before any literary planning.
+    """
+    bundle=compile_director_context(scene,sources,player_input,limit=2_000_000)
+    p=bundle['packet']
+    if digest(continuity['packet'])!=continuity['hash'] or digest(threads['packet'])!=threads['hash']:
+        raise ContextError('Changed continuity or thread packet')
+    c=continuity['packet']
+    if c.get('scope')!='director_only' or (c['scene'],c['revision'],c['viewer'],c['events'])!=(p['scene'],p['revision'],viewer,p['visible_events']):
+        raise ContextError('Continuity does not match exact scene observations')
+    if threads['packet']['manifest_hash']!=p['manifest_hash']:
+        raise ContextError('Thread sources do not match prepared scene')
+    reading=reading_plan(bundle,batch_chars=budget)
+    direction=director_brief(scene,[],viewer)
+    package={'scope':'director_only','context':bundle,'reading':reading,
+             'continuity':continuity,'threads':threads,'direction':direction,
+             'model_allowed':False,'canonical_write_allowed':False}
+    return {'packet':package,'hash':digest(package)}
+
+
+def load_prepared_context(conn,world,session,scene,player_input,budget=65000):
+    """Read the actual pending plan inside the caller-owned transaction."""
+    from integrations.postgres_continuity import load_continuity
+    row=conn.execute('''
+      SELECT s.viewer,t.input_text FROM engine.story_sessions s
+      JOIN engine.live_story_runtime l ON l.world=s.world
+      JOIN engine.live_story_turns t ON (t.world,t.request_id)=(l.world,l.active_request)
+      JOIN engine.director_plans p ON (p.world,p.id)=(s.world,s.pending_scene)
+      JOIN engine.worlds w ON w.id=s.world
+      WHERE s.world=%s AND s.id=%s AND s.pending_scene=%s
+        AND l.status='turn_open' AND t.status='open' AND p.state='draft'
+        AND p.revision=w.revision AND p.revision=%s
+    ''',(world,session,scene['id'],scene['revision'])).fetchone()
+    if not row or row[1]!=player_input:
+        raise ContextError('Prepared plan not bound to active player input')
+    viewer=row[0]
+    authoritative=scalar(conn,'SELECT engine.story_scene_packet(%s,%s)',(world,session))['scene']
+    if scene!=authoritative:
+        raise ContextError('Prepared scene changed')
+    sources=[scalar(conn,'SELECT engine.director_read_source(%s,%s,%s)',
+                    (world,scene['id'],s['id'])) for s in ordered_manifest(scene['source_manifest'])]
+    return bind_scene_context(scene,sources,player_input,viewer,
+        load_continuity(conn,world,scene['id']),
+        load_threads(conn,world,scene['source_manifest']),budget)
 
 
 def prepare_rehearsal(conn, world, session, minutes=1, budget=65000):
@@ -49,27 +100,28 @@ def prepare_rehearsal(conn, world, session, minutes=1, budget=65000):
             raise ContextError('Scene preparation stopped: ' + str(ready.get('status')))
         scene = ready['scene']
         manifest = ordered_manifest(scene['source_manifest'])
-        thread_ledger = load_threads(conn,world,scene['source_manifest'])
-        sources = []
-        for source in manifest:
-            sources.append(scalar(conn, 'SELECT engine.director_read_source(%s,%s,%s)',
-                                  (world, scene['id'], source['id'])))
-        bundle = compile_director_context(scene, sources, fixture, limit=2_000_000)
-        chunks = split_sources(bundle['packet']['sources'])
-        verify_coverage(bundle['packet']['sources'], chunks)
-        batches = source_batches(chunks, max_chars=budget)
+        package=load_prepared_context(conn,world,session,scene,fixture,budget)
+        p=package['packet']
+        bundle=p['context']
+        batches=p['reading']['plan']['batches']
+        thread_ledger=p['threads']
         summary = {'mode': 'ROLLBACK_CONTEXT_REHEARSAL',
-                   'source_count': len(sources),
+                   'source_count': len(manifest),
                    'event_count': len(scene['events']),
                    'context_hash': bundle['hash'],
                    'context_characters': bundle['characters'],
-                   'source_chunks': len(chunks),
+                   'source_chunks': sum(len(b['chunks']) for b in batches),
                    'source_batches': len(batches),
                    'coverage_verified': True,
                    'registered_threads':len(thread_ledger['packet']['threads']),
                    'active_threads':sum(t['status']=='Активна' for t in thread_ledger['packet']['threads']),
                    'thread_ledger_hash':thread_ledger['hash'],
                    'source_ranks': [s['rank'] for s in manifest],
+                   'scene_package_hash':package['hash'],
+                   'witness_count':len(p['continuity']['packet']['witnesses']),
+                   'continuity_hash':p['continuity']['hash'],
+                   'direction_hash':p['direction']['hash'],
+                   'reading_plan_hash':p['reading']['hash'],
                    'simulated_minutes': tick.get('minute'),
                    'model_called': False}
     finally:
