@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from core.turns import digest, TurnConflict
 from core.direction import validate_direction
-from providers.astra.client import ProviderPending
+from providers.astra.client import ProviderPending, ProviderError
 
 
 class RuntimeErrorState(RuntimeError):
@@ -59,11 +59,19 @@ class TurnRuntime:
                 draft = self.provider.receive(request)
             except ProviderPending:
                 return {'phase':p,'pending':True,'id':ident}
+            except ProviderError as exc:
+                move('failed',{'reason':type(exc).__name__})
+                return {'phase':'failed','id':ident}
             move('draft_received',{'draft':draft})
         elif p == 'draft_received':
             draft=history[p]['draft']
             context=history['prepared']['context']
-            review=self.reviewer.review(context,draft)
+            try:
+                review=self.reviewer.review(context,draft)
+            except ProviderPending:
+                return {'phase':p,'pending':True,'id':ident}
+            except ProviderError:
+                return {'id':ident,'phase':move('rejected',{'reason':'Review provider failed'})['phase']}
             if review.get('accepted') is not True:
                 move('rejected',{'reason':review.get('reason','Review rejected')})
             elif review.get('draft_hash') != digest(draft) or review.get('context_hash') != digest(context):
