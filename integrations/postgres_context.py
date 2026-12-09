@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import uuid
 from core.context import compile_director_context, ordered_manifest, ContextError
+from core.retrieval import split_sources, verify_coverage, source_batches
 
 
 def scalar(conn, query, params):
@@ -15,7 +16,7 @@ def scalar(conn, query, params):
     return row[0]
 
 
-def prepare_rehearsal(conn, world, session, minutes=1, budget=90000):
+def prepare_rehearsal(conn, world, session, minutes=1, budget=65000):
     if type(minutes) is not int or not 1 <= minutes <= 1440:
         raise ValueError('Minutes must be 1..1440')
     before = None
@@ -50,12 +51,18 @@ def prepare_rehearsal(conn, world, session, minutes=1, budget=90000):
         for source in manifest:
             sources.append(scalar(conn, 'SELECT engine.director_read_source(%s,%s,%s)',
                                   (world, scene['id'], source['id'])))
-        bundle = compile_director_context(scene, sources, fixture, limit=budget)
+        bundle = compile_director_context(scene, sources, fixture, limit=2_000_000)
+        chunks = split_sources(bundle['packet']['sources'])
+        verify_coverage(bundle['packet']['sources'], chunks)
+        batches = source_batches(chunks, max_chars=budget)
         summary = {'mode': 'ROLLBACK_CONTEXT_REHEARSAL',
                    'source_count': len(sources),
                    'event_count': len(scene['events']),
                    'context_hash': bundle['hash'],
                    'context_characters': bundle['characters'],
+                   'source_chunks': len(chunks),
+                   'source_batches': len(batches),
+                   'coverage_verified': True,
                    'source_ranks': [s['rank'] for s in manifest],
                    'simulated_minutes': tick.get('minute'),
                    'model_called': False}
