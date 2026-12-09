@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.2.0'
+VERSION = '0.3.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -159,9 +159,16 @@ def main():
     p = sub.add_parser('context-rehearsal')
     p.add_argument('--minutes', type=int, default=1)
     p.add_argument('--session', default='rehearsal')
+    p = sub.add_parser('agent-rehearsal')
+    p.add_argument('--actor', required=True)
     a = parser.parse_args()
     try:
-        if a.command == 'context-rehearsal':
+        if a.command == 'agent-rehearsal':
+            from integrations.postgres_agents import proposal_rehearsal
+            with connect() as conn:
+                result = proposal_rehearsal(conn, WORLD, a.actor)
+            journal('agent_rehearsal', result)
+        elif a.command == 'context-rehearsal':
             from integrations.postgres_context import prepare_rehearsal
             with connect() as conn:
                 result = prepare_rehearsal(conn, WORLD, a.session, a.minutes)
