@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.6.0'
+VERSION = '0.7.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -170,9 +170,48 @@ def main():
     p = sub.add_parser('dialogue-rehearsal')
     p.add_argument('--first', required=True)
     p.add_argument('--second', required=True)
+    p = sub.add_parser('archive-rehearsal')
+    p.add_argument('--request', required=True)
+    p.add_argument('--origin', choices=['fixture','astra'], default='fixture')
+    p.add_argument('--send-to-notion-stage', action='store_true')
     a = parser.parse_args()
     try:
-        if a.command == 'dialogue-rehearsal':
+        if a.command == 'archive-rehearsal':
+            from core.archive import make_envelope, ArchiveOutbox, RELATION_FIELDS, DELTA_FIELDS
+            from core.turns import TurnStore
+            root = ROOT / ('astra-rehearsal' if a.origin == 'astra' else 'synthetic-rehearsal')
+            turn = TurnStore(root / 'turns.sqlite3').get(a.request)
+            if turn['world'] != 'synthetic-demo' or turn['mode'] != 'rehearsal' or turn['phase'] != 'published':
+                raise RuntimeError('Only a published synthetic rehearsal may be staged')
+            history = {h['phase']:h['payload'] for h in turn['history']}
+            draft = history['draft_received']['draft']
+            receipt = history['committed']['receipt_data']
+            if receipt.get('synthetic') is not True:
+                raise RuntimeError('Synthetic receipt required')
+            from core.turns import digest
+            if receipt.get('draft_hash') != digest(draft):
+                raise RuntimeError('Committed draft hash mismatch')
+            previous = 'synthetic-previous-'+str(turn['revision'])
+            envelope = make_envelope({
+                'world':'synthetic-demo','receipt':receipt['id'],'previous_source':previous,
+                'previous_scene':turn['revision'],'scene_number':turn['revision']+1,
+                'title':'Synthetic bridge rehearsal','world_date':'Synthetic day','location':'Synthetic bridge',
+                'prose':draft['text'],'endpoint':draft['endpoint'],'event_ids':draft['event_ids'],
+                'relations':{k:[previous] if k=='predecessors' else [] for k in RELATION_FIELDS},
+                'deltas':{k:[] for k in DELTA_FIELDS}})
+            box=ArchiveOutbox(root/'archive-outbox.sqlite3')
+            box.enqueue(envelope)
+            result={'mode':'SYNTHETIC_ARCHIVE','archive_key':envelope['key'],'envelope_hash':envelope['hash'],
+                    'state':box.state(envelope['key'])['state'],'canonical_ack_allowed':False}
+            if a.send_to_notion_stage:
+                from integrations.notion_stage import NotionHTTP, NotionStage
+                source = os.environ.get('EDWARD_NOTION_STAGE_SOURCE')
+                if not source:
+                    raise RuntimeError('Configure a separate staging data source first')
+                token = getpass.getpass('Notion staging integration token: ')
+                transport = NotionStage(NotionHTTP(token),source)
+                result.update(box.deliver(envelope,transport))
+        elif a.command == 'dialogue-rehearsal':
             from integrations.postgres_dialogues import dialogue_rehearsal
             with connect() as conn:
                 result = dialogue_rehearsal(conn, WORLD, a.first, a.second)
