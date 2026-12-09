@@ -59,7 +59,11 @@ def discover(briefs,rules,resources):
     """Match exact actor evidence; never infer access from co-location."""
     if not isinstance(briefs,dict) or not isinstance(rules,list) or not 1<=len(rules)<=64 or not isinstance(resources,dict):
         raise ContextError('Invalid discovery inputs')
+    for key,r in resources.items():
+        if not ident(key) or not isinstance(r,dict) or not integer(r.get('capacity'),1,100000):
+            raise ContextError('Invalid resource capacity')
     seen=set()
+    semantic_keys=set()
     revisions=set()
     matches=[]
     deferred=[]
@@ -90,13 +94,17 @@ def discover(briefs,rules,resources):
             deferred.append({'rule':rid,'reason':'source_pin_changed'})
             continue
         f=rule['work']['followup']
-        if f is not None and not set(f['benefits'])|set(f['burden']) <= set(p['motives']):
+        if f is not None and not (set(f['benefits'])|set(f['burden'])) <= set(p['motives']):
             deferred.append({'rule':rid,'reason':'followup_motives_uncalibrated'})
             continue
         need=rule['work']['resource']
         if need is not None and (need['id'] not in resources or need['units']>resources[need['id']]['capacity']):
             deferred.append({'rule':rid,'reason':'resource_unavailable'})
             continue
+        semantic_key=digest({k:v for k,v in spec.items() if k!='brief_hash'})
+        if semantic_key in semantic_keys:
+            raise ContextError('Duplicate task proposal')
+        semantic_keys.add(semantic_key)
         matches.append({'rule':rid,'rule_hash':digest(rule),'candidate':candidate,'work':rule['work'],
                         'requires_semantic_review':True})
     if len(revisions)>1:
