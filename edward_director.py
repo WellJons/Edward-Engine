@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.5.0'
+VERSION = '0.6.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -167,9 +167,17 @@ def main():
     p.add_argument('--request', default=None)
     p = sub.add_parser('astra-rehearsal')
     p.add_argument('--request', required=True)
+    p = sub.add_parser('dialogue-rehearsal')
+    p.add_argument('--first', required=True)
+    p.add_argument('--second', required=True)
     a = parser.parse_args()
     try:
-        if a.command in ('runtime-rehearsal','astra-rehearsal'):
+        if a.command == 'dialogue-rehearsal':
+            from integrations.postgres_dialogues import dialogue_rehearsal
+            with connect() as conn:
+                result = dialogue_rehearsal(conn, WORLD, a.first, a.second)
+            journal('dialogue_rehearsal', result)
+        elif a.command in ('runtime-rehearsal','astra-rehearsal'):
             from core.runtime import TurnRuntime
             from core.synthetic import SyntheticWorld, FixtureProvider, FixtureReviewer, SyntheticArchive
             from core.turns import TurnStore
