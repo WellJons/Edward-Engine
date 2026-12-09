@@ -123,3 +123,20 @@ The SQL and CI checks are separate environments, not a live end-to-end LLM
 test. A native Talemate process launcher and real-model semantic review remain
 required before activation. Draft paraphrase must not silently change speech
 or event meaning. The story checkpoint is not advanced by development.
+
+
+### Native dialogue rehearsal entry point
+
+The Director now has a single rollback-only local command:
+edward_director.py external-dialogue-rehearsal --model LOCAL_MODEL
+--embedding-model LOCAL_EMBEDDING_MODEL --turns 4. It uses the real local
+Concordia worker and existing PostgreSQL conversation resolver against
+temporary, fully initialized diagnostic NPCs. It lets agents choose their
+own valid actions, reloads the next speaker's packet after each effect,
+prepares a viewer-scoped Talemate handoff and checks that an uninvolved
+viewer cannot see those exact events. The transaction always rolls back.
+The fixture SQL was verified separately in Supabase; the transaction
+orchestration is covered by mock-based tests. Actual local LLM+DB execution
+is still unverified, and this command prepares but does not invoke Talemate.
+The native Talemate CI test separately feeds the actual viewer-scoped
+adapter output into its native narrator with a deterministic model response.

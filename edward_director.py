@@ -153,6 +153,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('doctor')
+    p = sub.add_parser('external-dialogue-rehearsal')
+    p.add_argument('--model', required=True)
+    p.add_argument('--embedding-model', required=True)
+    p.add_argument('--timeout', type=int, default=600)
+    p.add_argument('--turns', type=int, default=4)
     p = sub.add_parser('concordia-dialogue')
     p.add_argument('--input', required=True, help='Synthetic private dialogue JSON only')
     p.add_argument('--model', required=True)
@@ -214,7 +219,13 @@ def main():
     p.add_argument('--request', required=True)
     a = parser.parse_args()
     try:
-        if a.command == 'concordia-dialogue':
+        if a.command == 'external-dialogue-rehearsal':
+            from integrations.native_dialogue_rehearsal import rehearsal as native_dialogue_rehearsal
+            with connect() as conn:
+                result = native_dialogue_rehearsal(conn, ROOT, WORLD, model=a.model,
+                                                   embedding_model=a.embedding_model,
+                                                   timeout=a.timeout, turns=a.turns)
+        elif a.command == 'concordia-dialogue':
             from integrations.external_process import invoke_concordia_dialogue
             path = Path(a.input)
             if path.stat().st_size > 1000000:
