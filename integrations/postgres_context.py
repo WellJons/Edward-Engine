@@ -19,6 +19,7 @@ def scalar(conn, query, params):
 def prepare_rehearsal(conn, world, session, minutes=1, budget=65000):
     if type(minutes) is not int or not 1 <= minutes <= 1440:
         raise ValueError('Minutes must be 1..1440')
+    from psycopg.types.json import Jsonb
     before = None
     try:
         conn.execute("SET LOCAL statement_timeout = '60s'")
@@ -39,8 +40,8 @@ def prepare_rehearsal(conn, world, session, minutes=1, budget=65000):
             raise ContextError('Could not open rehearsal')
         # Technical event supplies an explicit viewer-visible piece of evidence.
         # It is ALWAYS rolled back and is never handed to a narrator.
-        scalar(conn, 'SELECT engine.live_story_record_event(%s,%s,%s,%s,%s,%s)',
-               (world, viewer, 'live_player_action', fixture, [viewer], None))
+        scalar(conn, 'SELECT engine.live_story_record_observed_event(%s,%s,%s,%s,%s,%s,%s,%s)',
+               (world, request, 'technical-action', viewer, 'live_player_action', fixture, Jsonb({}), None))
         tick = scalar(conn, 'SELECT engine.live_story_advance(%s,%s,%s)', (world, request, minutes))
         ready = scalar(conn, 'SELECT engine.story_prepare_next(%s,%s)', (world, session))
         if ready.get('status') != 'scene_ready':
