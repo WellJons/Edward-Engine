@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.18.0'
+VERSION = '0.19.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -195,9 +195,21 @@ def main():
     sub.add_parser('agenda-audit')
     sub.add_parser('agenda-rehearsal')
     sub.add_parser('canon-opportunity-audit')
+    p = sub.add_parser('canon-plan-rehearsal')
+    p.add_argument('--rules', required=True)
+    p.add_argument('--minutes', type=int, default=30)
     a = parser.parse_args()
     try:
-        if a.command == 'canon-opportunity-audit':
+        if a.command == 'canon-plan-rehearsal':
+            from integrations.postgres_rule_plan import rehearse_rules
+            path=Path(a.rules)
+            if path.stat().st_size>512000:
+                raise ValueError('Rule file too large')
+            config=json.loads(path.read_text(encoding='utf-8-sig'))
+            with connect() as conn:
+                result=rehearse_rules(conn,WORLD,config,a.minutes)
+            journal(a.command,result)
+        elif a.command == 'canon-opportunity-audit':
             from integrations.postgres_canon_opportunities import canon_opportunity_audit
             with connect() as conn:
                 conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
