@@ -153,6 +153,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('doctor')
+    p = sub.add_parser('concordia-dialogue')
+    p.add_argument('--input', required=True, help='Synthetic private dialogue JSON only')
+    p.add_argument('--model', required=True)
+    p.add_argument('--embedding-model', required=True)
+    p.add_argument('--timeout', type=int, default=600)
     p = sub.add_parser('concordia-round')
     p.add_argument('--input', required=True, help='Synthetic actor context JSON only')
     p.add_argument('--model', required=True)
@@ -209,7 +214,15 @@ def main():
     p.add_argument('--request', required=True)
     a = parser.parse_args()
     try:
-        if a.command == 'concordia-round':
+        if a.command == 'concordia-dialogue':
+            from integrations.external_process import invoke_concordia_dialogue
+            path = Path(a.input)
+            if path.stat().st_size > 1000000:
+                raise ValueError('Dialogue input too large')
+            context = json.loads(path.read_text(encoding='utf-8-sig'))
+            result = invoke_concordia_dialogue(ROOT, context, model=a.model,
+                                               embedding_model=a.embedding_model, timeout=a.timeout)
+        elif a.command == 'concordia-round':
             from integrations.external_process import invoke_concordia
             path = Path(a.input)
             if path.stat().st_size > 1000000:

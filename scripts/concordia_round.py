@@ -20,6 +20,7 @@ from integrations.concordia_local import factories
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dialogue", action="store_true")
     parser.add_argument("--model", required=True)
     parser.add_argument("--embedding-model", required=True)
     args = parser.parse_args()
@@ -30,8 +31,15 @@ def main():
     model_factory, embedder_factory = factories(args.model, args.embedding_model)
     # Protect the JSON response channel from upstream diagnostic printing.
     with redirect_stdout(sys.stderr):
-        result = run_round(contexts, model_factory=model_factory,
-                           embedder_factory=embedder_factory, scope="synthetic")
+        if args.dialogue:
+            from integrations.concordia_dialogue import checked_context, propose_dialogue
+            data = checked_context(contexts)
+            actor = data["actor"]
+            result = propose_dialogue(contexts, model=model_factory(actor),
+                                      embedder=embedder_factory(actor), scope="synthetic")
+        else:
+            result = run_round(contexts, model_factory=model_factory,
+                               embedder_factory=embedder_factory, scope="synthetic")
     print(json.dumps(result, ensure_ascii=False))
 
 

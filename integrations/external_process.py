@@ -64,6 +64,22 @@ def invoke_concordia(root, contexts, *, model, embedding_model, timeout=600):
     payload = canonical_json(contexts)
     if len(payload) > 1000000:
         raise ContextError("Round exceeds worker budget")
+    result = _invoke_worker(root, payload, model=model, embedding_model=embedding_model,
+                            timeout=timeout, dialogue=False)
+    return validate_round(contexts, result)
+
+
+def invoke_concordia_dialogue(root, context, *, model, embedding_model, timeout=600):
+    from integrations.concordia_dialogue import checked_context
+    from core.dialogue import validate_dialogue
+    checked_context(context)
+    result = _invoke_worker(Path(root).resolve(), canonical_json(context), model=model,
+                            embedding_model=embedding_model, timeout=timeout, dialogue=True)
+    validate_dialogue(result, context)
+    return result
+
+
+def _invoke_worker(root, payload, *, model, embedding_model, timeout, dialogue):
     if not isinstance(model, str) or not model.strip() or not isinstance(embedding_model, str) or not embedding_model.strip():
         raise ContextError("Both model names are required")
     if type(timeout) is not int or not 1 <= timeout <= 1800:
@@ -80,8 +96,11 @@ def invoke_concordia(root, contexts, *, model, embedding_model, timeout=600):
     env = {k: v for k, v in os.environ.items() if k.upper() in allowed}
     env["PYTHONUTF8"] = "1"
     try:
-        proc = subprocess.run([str(python), str(worker), "--model", model,
-                               "--embedding-model", embedding_model],
+        command = [str(python), str(worker), "--model", model,
+                   "--embedding-model", embedding_model]
+        if dialogue:
+            command.append("--dialogue")
+        proc = subprocess.run(command,
                               input=payload, cwd=root, env=env, encoding="utf-8",
                               capture_output=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as exc:
@@ -96,4 +115,4 @@ def invoke_concordia(root, contexts, *, model, embedding_model, timeout=600):
         result = json.loads(proc.stdout)
     except ValueError as exc:
         raise ContextError("Native worker returned malformed JSON") from exc
-    return validate_round(contexts, result)
+    return result

@@ -42,3 +42,37 @@ async def render(handoff, *, narrator, isolated_scene):
     return {"request_id": packet["request_id"], "revision": packet["revision"],
             "context_hash": handoff["hash"], "draft": draft, "draft_hash": digest(draft),
             "status": "needs_edward_review"}
+
+
+
+def make_visible_handoff(*, request_id, viewer, scene_packet, event_ids, scope):
+    """Project only reports actually visible to this viewer into a draft input."""
+    if scope != "synthetic" or not isinstance(viewer, str) or not viewer.startswith("integration-test-"):
+        raise ContextError("Live viewer rendering not approved")
+    if (not isinstance(scene_packet, dict) or
+        not isinstance(scene_packet.get("actor"), dict) or scene_packet["actor"].get("id") != viewer
+        or not isinstance(scene_packet.get("events"), list)):
+        raise ContextError("Expected authoritative viewer projection")
+    if (not isinstance(event_ids, list) or not event_ids or any(
+        type(x) is not int or x < 1 for x in event_ids
+    ) or len(set(event_ids)) != len(event_ids)):
+        raise ContextError("Invalid receipt event IDs")
+    selected = {}
+    for item in scene_packet["events"]:
+        if isinstance(item, dict) and item.get("id") in event_ids:
+            if type(item["id"]) is not int or item["id"] in selected:
+                raise ContextError("Ambiguous projected event")
+            payload = item.get("payload")
+            if not isinstance(payload, dict) or not isinstance(payload.get("report"), str) or not payload["report"].strip():
+                raise ContextError("Receipt has no visible report")
+            # No hidden state, motives, future intentions, or unrelated events.
+            speaker = payload.get("actor")
+            if speaker is not None and not isinstance(speaker, str):
+                raise ContextError("Invalid observed speaker")
+            selected[item["id"]] = ((speaker + ": ") if speaker else "") + payload["report"]
+    if set(selected) != set(event_ids):
+        raise ContextError("One or more receipts are not visible to this viewer")
+    ordered = sorted(selected)
+    passage = "\n".join(selected[i] for i in ordered)
+    return make_handoff(request_id=request_id, revision=scene_packet.get("revision"),
+                        passage=passage, visible_event_ids=ordered, scope=scope)

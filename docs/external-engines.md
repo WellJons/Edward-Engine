@@ -93,3 +93,33 @@ The adapter now inserts each individual memory/known claim into the real Concord
 `scripts/concordia_round.py` runs the real upstream Ollama language model and local Ollama embeddings. In the Concordia virtual environment, pass a list of synthetic, hash-bound contexts via stdin, with `--model` and `--embedding-model` identifying already installed local models. This is intentionally not connected to the canonical DB. No remote endpoint or paid API required for that path. The endpoint must be local and trusted. Real model inference and provider isolation remain unverified. A separate native Talemate CI job exercises its actual narrator on an upstream isolated scene fixture with the LLM prompt response mocked, not a live model or canonical scene. No direct upstream file modification is needed at this stage.
 
 The existing Director can now invoke the native separate environment through `edward_director.py concordia-round --input synthetic-contexts.json --model LOCAL_MODEL --embedding-model LOCAL_EMBEDDING_MODEL`. This process transport has a timeout, no automatic retries, an environment allowlist excluding DB and Notion credentials, JSON-only result validation, and a second Edward-side validation of each decision. No private actor thoughts are sent to the generic journal. The command remains synthetic-only until a real local model and live resolver are verified.
+
+
+## Native conversations and authoritative consequences
+
+The original Concordia conversational Entity prefab now receives a private
+Edward dialogue/meeting turn packet. It chooses one existing PAIR or GROUP
+action (including payment/promise offers, acceptance or refusal, known fact
+disclosure, proposals and positions). Edward reuses its existing validator and
+database resolver; no new formula is introduced for a character's motivation.
+The next NPC gets a fresh packet containing actual observed results rather
+than the previous NPC's internal reasoning.
+
+The native worker accepts a private dialogue JSON packet through
+edward_director.py concordia-dialogue --input synthetic-dialogue.json --model
+LOCAL_MODEL --embedding-model LOCAL_EMBEDDING_MODEL. The transaction-side
+adapter resolve_native_turn calls the existing submit_npc_turn, and
+prepare_visible_narration obtains scene_packet for an explicit viewer and
+selects only the actual receipt IDs. Talemate receives that bounded passage
+as a draft input, not private actor packets. All new entry points are gated
+to integration-test identities; no automatic commit or canonical publication.
+
+The PostgreSQL rollback diagnostic verify_external_dialogue_resolution_rollback.sql
+uses the actual existing resolver: a three-coin offer transfers nothing,
+acceptance transfers exactly once, replay does not duplicate it, only the
+participants see the three dialogue events. CI native conversational tests use
+the same hypothetical actions with a deterministic language-model response.
+The SQL and CI checks are separate environments, not a live end-to-end LLM
+test. A native Talemate process launcher and real-model semantic review remain
+required before activation. Draft paraphrase must not silently change speech
+or event meaning. The story checkpoint is not advanced by development.
