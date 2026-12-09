@@ -54,8 +54,8 @@ class TurnRuntime:
             if digest(prepared) != history['prepared']['context_hash']:
                 raise RuntimeErrorState('Stored context changed')
             request = history['submitted']['provider_request']
-            self.provider.submit(request,prepared)
             try:
+                self.provider.submit(request,prepared)
                 draft = self.provider.receive(request)
             except ProviderPending:
                 return {'phase':p,'pending':True,'id':ident}
