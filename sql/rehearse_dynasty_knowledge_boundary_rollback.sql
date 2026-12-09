@@ -1,0 +1,154 @@
+-- EXPERIMENT ONLY: rollback even on success. Never deploy these temporary definitions.
+-- Baseline: two false direct witnesses at city granularity. Candidate: zero; governing actor NULL.
+-- Deliberately incomplete: discovery, notification, and lawful activation still require positive-path integration.
+-- Uses the verified 0.25 checkpoint and hypothetical diagnostic actors only.
+-- Rollback-only rehearsal. Never run as an actual story turn.
+-- Deliberately hypothetical species clock and diagnostic actors.
+BEGIN;
+CREATE OR REPLACE FUNCTION engine.generation_tick(p_world text, p_now bigint)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare r record;s engine.generation_species%rowtype;a engine.actors%rowtype;b engine.actors%rowtype;e bigint;aud text[];child_v text;coins_v int;held_v int;heirs text[];x text;share_v int;remain_v int;count_v int:=0;status_v text;loc text;
+begin
+ perform engine.assert_sandbox(p_world);
+ if p_now<>(select minute from engine.worlds where id=p_world) then raise exception 'invalid_generation_time';end if;
+ -- Each milestone has its own date; children are not automatically assigned adult social or work roles.
+ for r in select g.*,sp.year_minutes,sp.elder_years,sp.lifespan_years,ac.location,ac.alive,ac.controller
+ from engine.generation_people g join engine.generation_species sp on (sp.world,sp.id)=(g.world,g.species)
+ join engine.actors ac on (ac.world,ac.id)=(g.world,g.actor)
+ where g.world=p_world and g.stage<>'dead' and g.next_due<=p_now order by g.next_due,g.actor loop
+ if r.controller<>'world' then raise exception 'player_lifecycle_protected';end if;
+ if not r.alive then update engine.generation_people set next_due=null where world=p_world and actor=r.actor;continue;end if;
+ select coalesce(array_agg(z.id order by z.id),'{}'::text[]) into aud from engine.actors z where z.world=p_world and z.alive and z.location=r.location and (engine.canon_graph_world(p_world) is distinct from 'chronicles' or z.id=r.actor or (r.location not like '%unconfirmed%' and r.location not like 'transit:%' and exists(select 1 from engine.places p where p.world=p_world and p.id=r.location))) and (z.id=r.actor or exists(select 1 from engine.generation_kin k where k.world=p_world and ((k.parent=r.actor and k.child=z.id) or (k.child=r.actor and k.parent=z.id))) or exists(select 1 from engine.social_bonds sb where sb.world=p_world and sb.status='active' and ((sb.a=r.actor and sb.b=z.id) or (sb.b=r.actor and sb.a=z.id))) or exists(select 1 from engine.relationships rel where rel.world=p_world and rel.actor=z.id and rel.other=r.actor));
+ if r.stage in ('child','adult') then
+ status_v:=case when r.stage='child' then 'adult' else 'elder' end;
+ e:=engine.add_event(p_world,p_now,'generation_'||status_v,jsonb_build_object('actor',r.actor,'report',case when status_v='adult' then 'Достиг совершеннолетия' else 'Вступил в пожилой возраст' end),aud);
+ update engine.generation_people set stage=status_v,next_due=r.born_minute+r.year_minutes*case when status_v='adult' then r.elder_years else r.lifespan_years end where world=p_world and actor=r.actor;
+ if r.birth_event is not null then insert into engine.event_causes values(p_world,e,r.birth_event,'life_milestone');end if;
+ if status_v='adult' then perform engine.dynasty_end_regency(p_world,r.actor,e);end if;
+ else
+ -- Do not silently invalidate ongoing military or political commands: leave such cases for explicit resolution.
+ if exists(select 1 from engine.civic_councils c where c.world=p_world and c.leader=r.actor) or exists(select 1 from engine.affiliations f where f.world=p_world and f.actor=r.actor and f.status='active' and f.role='leader' and not exists(select 1 from engine.monarchies m join engine.dynastic_laws l using(world,faction) where m.world=f.world and m.faction=f.faction and m.holder=f.actor)) or exists(select 1 from engine.campaign_commands cc join engine.campaigns cp on (cp.world,cp.id)=(cc.world,cc.campaign) where cc.world=p_world and cc.commander=r.actor and cp.status='active') then
+ update engine.generation_people set next_due=p_now+1440 where world=p_world and actor=r.actor;continue;end if;
+ e:=engine.add_event(p_world,p_now,'generation_death',jsonb_build_object('actor',r.actor,'report','Умер от старости'),case when engine.canon_graph_world(p_world)='chronicles' then '{}'::text[] else array_remove(aud,r.actor) end);
+ perform engine.artifact_release_on_death(p_world,r.actor,e);
+ if r.birth_event is not null then insert into engine.event_causes values(p_world,e,r.birth_event,'life_milestone');end if;
+ select coalesce((select coins from engine.npc_runtime where world=p_world and actor=r.actor),0) into coins_v;
+ select coalesce(array_agg(k.child order by k.child),'{}'::text[]) into heirs from engine.generation_kin k join engine.actors z on (z.world,z.id)=(k.world,k.child) where k.world=p_world and k.parent=r.actor and z.alive and z.controller='world';
+ held_v:=coins_v;
+ if cardinality(heirs)>0 then held_v:=0;end if;
+ insert into engine.generation_estates values(p_world,r.actor,e,coins_v,held_v);
+ if cardinality(heirs)>0 then
+ share_v:=coins_v/cardinality(heirs);remain_v:=coins_v%cardinality(heirs);
+ foreach x in array heirs loop
+ insert into engine.generation_inheritance(world,deceased,heir,coins) values(p_world,r.actor,x,share_v+case when remain_v>0 then 1 else 0 end);
+ remain_v:=greatest(0,remain_v-1);
+ end loop;end if;
+ update engine.npc_runtime set coins=0 where world=p_world and actor=r.actor;
+ update engine.actors set alive=false where world=p_world and id=r.actor;
+ update engine.generation_people set stage='dead',next_due=null,death_event=e where world=p_world and actor=r.actor;
+ update engine.affiliations set status='left' where world=p_world and actor=r.actor and status='active';
+ perform engine.dynasty_on_death(p_world,r.actor,e);
+ perform engine.noble_house_on_death(p_world,r.actor,e);
+ update engine.dynastic_regencies set status='ended',end_event=e where world=p_world and regent=r.actor and status='active';
+ end if;
+ count_v:=count_v+1;
+ end loop;
+ for r in select * from engine.generation_family_plans where world=p_world and status in ('considering','expected') and next_due<=p_now order by next_due,id loop
+ select * into strict a from engine.actors where world=p_world and id=r.parent_a;
+ select * into strict b from engine.actors where world=p_world and id=r.parent_b;
+ select * into strict s from engine.generation_species where world=p_world and id=r.species;
+ if a.controller<>'world' or b.controller<>'world' then raise exception 'player_family_choice_protected';end if;
+ if r.status='considering' then
+ if not a.alive or not b.alive or a.location<>b.location or not exists(select 1 from engine.social_bonds z where z.world=p_world and z.id=r.bond and z.a=r.parent_a and z.b=r.parent_b and z.kind='romance' and z.status='active') or (select count(*) from engine.generation_people g where g.world=p_world and g.actor in(r.parent_a,r.parent_b) and g.stage='adult')<>2 then
+ update engine.generation_family_plans set status='cancelled' where world=p_world and id=r.id;continue;end if;
+ status_v:=case when r.willingness_a>=70 and r.willingness_b>=70 then 'expected' else 'declined' end;
+ e:=engine.add_event(p_world,p_now,'generation_family_decision',jsonb_build_object('actor',r.parent_a,'target',r.parent_b,'report',case when status_v='expected' then 'Оба самостоятельно согласились завести ребёнка' else 'Совместного согласия на ребёнка нет' end),array[r.parent_a,r.parent_b]);
+ insert into engine.event_causes select p_world,e,z.established_event,'existing_bond' from engine.social_bonds z where z.world=p_world and z.id=r.bond;
+ update engine.generation_family_plans set status=status_v,decision_event=e,next_due=p_now+s.birth_delay where world=p_world and id=r.id;
+ else
+ if not a.alive and not b.alive then update engine.generation_family_plans set status='cancelled' where world=p_world and id=r.id;continue;end if;
+ loc:=case when a.alive then a.location else b.location end;
+ child_v:='child:'||r.id;
+ insert into engine.actors(world,id,name,controller,location) values(p_world,child_v,r.child_name,'world',loc);
+ perform engine.generation_register(p_world,child_v,r.species,p_now);
+ select array_agg(z.id order by z.id) into aud from engine.actors z where z.world=p_world and z.alive and z.location=loc and z.id in(r.parent_a,r.parent_b);
+ e:=engine.add_event(p_world,p_now,'generation_birth',jsonb_build_object('actor',child_v,'report','Родился ребёнок: '||r.child_name),aud);
+ insert into engine.event_causes values(p_world,e,r.decision_event,'family_decision');
+ update engine.generation_people set birth_event=e where world=p_world and actor=child_v;
+ insert into engine.generation_kin values(p_world,r.parent_a,child_v,e),(p_world,r.parent_b,child_v,e);
+ update engine.generation_family_plans set status='born',birth_event=e,child=child_v where world=p_world and id=r.id;
+ end if;
+ count_v:=count_v+1;
+ end loop;
+ if count_v>0 then update engine.worlds set revision=revision+1 where id=p_world;end if;
+ perform engine.family_loss_tick(p_world,p_now);return count_v;
+end $function$
+;
+CREATE OR REPLACE FUNCTION engine.dynasty_governing_actor(p_world text, p_faction text)
+ RETURNS text
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+ select case when engine.canon_graph_world(p_world)='chronicles' and exists(select 1 from engine.dynastic_transitions dt where dt.world=m.world and dt.faction=m.faction and dt.result_event=m.last_event and dt.new_holder=m.holder and dt.prior_holder is distinct from dt.new_holder) and not exists(select 1 from engine.event_audience v where v.world=m.world and v.event_seq=m.last_event and v.actor=m.holder) then null when exists(select 1 from engine.regency_handovers h join engine.actors b on (b.world,b.id)=(h.world,h.regent) where h.world=m.world and h.faction=m.faction and h.accession=m.last_event and h.status in ('awaiting_notice','awaiting_profile','contested') and b.alive) then null when a.alive and coalesce(g.stage,'adult') in ('adult','elder') then m.holder
+ when a.alive and g.stage='child' then (select r.regent from engine.dynastic_regencies r join engine.actors b on (b.world,b.id)=(r.world,r.regent) join engine.generation_people p on (p.world,p.actor)=(r.world,r.regent) join engine.affiliations f on (f.world,f.actor,f.faction)=(r.world,r.regent,r.faction) where r.world=m.world and r.faction=m.faction and r.accession=m.last_event and r.status='active' and b.alive and p.stage in ('adult','elder') and f.status='active') end
+ from engine.monarchies m left join engine.actors a on (a.world,a.id)=(m.world,m.holder) left join engine.generation_people g on (g.world,g.actor)=(m.world,m.holder)
+ where m.world=p_world and m.faction=p_faction
+$function$
+;
+DO $$
+DECLARE w text:='rehearsal_live294'; req text:='dynasty-026-diag'; k text:='diag026-king'; son text:='diag026-son'; daughter text:='diag026-daughter'; a text; ev bigint; kin bigint; death_v bigint; result_v bigint; result jsonb;
+BEGIN
+IF (SELECT revision FROM engine.worlds WHERE id=w)<>112 OR engine.live_story_status(w)->'runtime'->>'status'<>'await_player' THEN RAISE EXCEPTION 'checkpoint changed'; END IF;
+IF EXISTS(SELECT 1 FROM engine.monarchies WHERE world=w AND faction='valden') THEN RAISE EXCEPTION 'existing monarchy'; END IF;
+IF engine.live_story_open_turn(w,req,112,'Technical hypothetical succession test; not a canonical action.')->>'status'<>'turn_open' THEN RAISE EXCEPTION 'open failed'; END IF;
+FOREACH a IN ARRAY ARRAY[k,son,daughter] LOOP
+PERFORM engine.generate_npc(w,a,'Hypothetical diagnostic '||a,'aster');
+INSERT INTO engine.affiliations VALUES(w,a,'valden',CASE WHEN a=k THEN 'leader' ELSE 'member' END,70,'active');
+END LOOP;
+INSERT INTO engine.generation_species(world,id,year_minutes,adult_years,elder_years,lifespan_years,birth_delay)
+VALUES(w,'diag026-species',1440,18,60,80,400);
+PERFORM engine.generation_register(w,k,'diag026-species',-115199);
+PERFORM engine.generation_register(w,son,'diag026-species',-50400);
+PERFORM engine.generation_register(w,daughter,'diag026-species',-43200);
+ev:=engine.add_event(w,0,'monarchy_established',jsonb_build_object('actor',k,'subject','valden','title','Technical crown','duel_recognized',false),ARRAY[k]);
+IF NOT engine.monarchy_register(w,'valden',k,'Technical crown',false,ev) THEN RAISE EXCEPTION 'register failed';END IF;
+ev:=engine.add_event(w,0,'dynasty_law_record',jsonb_build_object('actor',k,'subject','valden','rule','male_preference_recognized','regent',NULL),ARRAY[k]);
+IF NOT engine.dynasty_register_law(w,'valden','male_preference_recognized',NULL,ev) THEN RAISE EXCEPTION 'law failed';END IF;
+FOREACH a IN ARRAY ARRAY[son,daughter] LOOP
+kin:=engine.add_event(w,0,'technical_kinship_record',jsonb_build_object('actor',k,'target',a,'scope','hypothetical_only'),ARRAY[k,a]);
+INSERT INTO engine.generation_kin VALUES(w,k,a,kin);
+ev:=engine.add_event(w,0,'dynasty_descent_record',jsonb_build_object('actor',k,'target',a,'subject','valden','status','recognized','succession_class',CASE WHEN a=son THEN 'son' ELSE 'daughter' END),ARRAY[k,a]);
+INSERT INTO engine.event_causes VALUES(w,ev,kin,'documented_kinship');
+IF NOT engine.dynasty_register_descent(w,'valden',k,a,'recognized',ev) THEN RAISE EXCEPTION 'descent failed';END IF;
+END LOOP;
+IF NOT EXISTS(SELECT 1 FROM engine.dynasty_heir_choice(w,'valden',k,'male_preference_recognized') x WHERE x.heir=son AND x.ties=1 AND NOT x.unresolved) THEN RAISE EXCEPTION 'heir failed';END IF;
+-- Known kin without a documented dynastic classification must block automatic selection.
+BEGIN
+DELETE FROM engine.dynastic_descent WHERE world=w AND faction='valden' AND parent=k AND child=daughter;
+IF NOT EXISTS(SELECT 1 FROM engine.dynasty_heir_choice(w,'valden',k,'male_preference_recognized') x WHERE x.unresolved) THEN RAISE EXCEPTION 'incomplete descent treated as certain';END IF;
+RAISE EXCEPTION 'diagnostic_subtransaction_rollback';
+EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'diagnostic_subtransaction_rollback' THEN RAISE;END IF;
+END;
+-- The canonical succession law must not be changed to a generic eldest rule.
+BEGIN
+UPDATE engine.dynastic_laws SET rule='eldest_recognized' WHERE world=w AND faction='valden';
+RAISE EXCEPTION 'incompatible law accepted';
+EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'valden_male_preference_required' THEN RAISE;END IF;
+END;
+result:=engine.live_story_advance(w,req,1);
+IF (result->>'minute')::bigint<>1 THEN RAISE EXCEPTION 'clock failed';END IF;
+SELECT death_event INTO STRICT death_v FROM engine.generation_people WHERE world=w AND actor=k AND stage='dead';
+SELECT last_event INTO STRICT result_v FROM engine.monarchies WHERE world=w AND faction='valden' AND holder=son AND lawful_holder=son;
+IF EXISTS(SELECT 1 FROM engine.event_audience WHERE world=w AND event_seq IN(death_v,result_v) AND actor IN(son,daughter)) THEN RAISE EXCEPTION 'city-level presence leaked death or succession';END IF;
+IF engine.dynasty_governing_actor(w,'valden') IS NOT NULL THEN RAISE EXCEPTION 'unnotified heir gained command';END IF;
+IF NOT engine.is_causal_ancestor(w,death_v,result_v) THEN RAISE EXCEPTION 'causality missing';END IF;
+IF NOT EXISTS(SELECT 1 FROM engine.actors WHERE world=w AND id=daughter AND alive) THEN RAISE EXCEPTION 'daughter invalidated';END IF;
+IF EXISTS(SELECT 1 FROM engine.event_audience WHERE world=w AND event_seq IN(death_v,result_v) AND actor='ed') THEN RAISE EXCEPTION 'knowledge leaked';END IF;
+IF engine.dynasty_on_death(w,k,death_v)<>0 THEN RAISE EXCEPTION 'duplicate succession';END IF;
+END $$;
+SELECT m.holder,m.lawful_holder,engine.dynasty_governing_actor(m.world,m.faction) AS governing_actor,e.kind AS outcome, (SELECT count(*) FROM engine.event_causes WHERE world=m.world AND event_seq=m.last_event) AS causes FROM engine.monarchies m JOIN engine.events e ON (e.world,e.seq)=(m.world,m.last_event) WHERE m.world='rehearsal_live294' AND m.faction='valden';
+ROLLBACK;
