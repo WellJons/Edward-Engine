@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.13.0'
+VERSION = '0.14.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -186,9 +186,18 @@ def main():
     p.add_argument('--request', required=True)
     p = sub.add_parser('context-probe')
     p.add_argument('--request', required=True)
+    p = sub.add_parser('scene-pipeline')
+    p.add_argument('--request', required=True)
     a = parser.parse_args()
     try:
-        if a.command in ('reading-rehearsal','context-probe'):
+        if a.command == 'scene-pipeline':
+            from providers.astra.client import AstraClient
+            from providers.astra.scene_pipeline import scene_pipeline
+            if not bridge_state().get('fresh'):
+                print('Warning: Astra bridge heartbeat not fresh',flush=True)
+            result=scene_pipeline(AstraClient(ROOT/'bridge'),ROOT,a.request)
+            journal(a.command,result)
+        elif a.command in ('reading-rehearsal','context-probe'):
             from providers.astra.client import AstraClient
             from providers.astra.reading import reading_rehearsal
             from providers.astra.isolation import probe_context
