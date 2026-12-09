@@ -16,6 +16,8 @@ def propose(context, *, model, embedder, scope):
     if scope != "synthetic":
         raise ContextError("Concordia live activation is not yet approved")
     packet = context["packet"]
+    if not isinstance(packet, dict):
+        raise ContextError("Invalid actor packet")
     actor = packet.get("actor")
     if (packet.get("scope") != "private_actor" or
             not isinstance(actor, str) or not actor.startswith("integration-test-") or
@@ -30,11 +32,22 @@ def propose(context, *, model, embedder, scope):
     from concordia.typing.entity import free_action_spec
 
     own = packet["own_state"]
+    from core.agents import decision_context
+    checked = decision_context(actor, own, packet["observations"], packet["confirmed_contacts"])
+    if checked["hash"] != context["hash"]:
+        raise ContextError("Actor context failed reconstruction")
     bank = AssociativeMemoryBank(sentence_embedder=embedder)
     entity = Entity(params={"name": actor, "goal": str(own.get("goal") or ""),
                             "prefix_entity_name": False,
                             "randomize_choices": False}).build(model=model, memory_bank=bank)
-    entity.observe("Your own established state and memory: " + canonical_json(own))
+    # Store separate memories in the native associative bank, not a single
+    # concatenated biography. Authoritative evidence IDs remain attached.
+    summary = {k: v for k, v in own.items() if k not in ("memory", "known_claims")}
+    entity.observe("Your own established state: " + canonical_json(summary))
+    for key, memory in own["memory"].items():
+        entity.observe("Personal memory [" + key + "]: " + canonical_json(memory))
+    for claim in own["known_claims"]:
+        entity.observe("Known claim: " + canonical_json(claim))
     for observation in packet["observations"]:
         if observation.get("observer") != actor:
             raise ContextError("Observation belongs to another actor")

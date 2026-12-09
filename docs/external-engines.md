@@ -85,3 +85,9 @@ See vendor/concordia/LICENSE and vendor/talemate/LICENSE.
 
 Sources: [Concordia](https://github.com/google-deepmind/concordia) and
 [Talemate](https://github.com/vegu-ai/talemate).
+
+## Native agent round
+
+The adapter now inserts each individual memory/known claim into the real Concordia entity separately. A batch builds a new native entity, memory bank and model/embedding client per NPC and prevalidates common revision and distinct identity. No intentions are sent to other actors as observations. The native test checks two different decisions with deliberately different private memory markers and rejects unlearned evidence. The test model is deterministic, not evidence of actual LLM creativity.
+
+`scripts/concordia_round.py` runs the real upstream Ollama language model and local Ollama embeddings. In the Concordia virtual environment, pass a list of synthetic, hash-bound contexts via stdin, with `--model` and `--embedding-model` identifying already installed local models. This is intentionally not connected to the canonical DB. No remote endpoint or paid API required for that path. The endpoint must be local and trusted. Real model inference and provider isolation remain unverified. A separate native Talemate CI job exercises its actual narrator on an upstream isolated scene fixture with the LLM prompt response mocked, not a live model or canonical scene. No direct upstream file modification is needed at this stage.

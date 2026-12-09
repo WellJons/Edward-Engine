@@ -1,0 +1,32 @@
+name: Native Talemate smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [integration/concordia-talemate]
+    paths:
+      - integrations/talemate_provider.py
+      - tests/native_talemate_handoff.py
+      - .github/workflows/native-talemate-smoke.yml
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - name: Install original pinned Talemate
+        working-directory: vendor/talemate
+        run: uv sync --locked --extra dev --python 3.12
+      - name: Test native narrator on upstream isolated scene fixture
+        working-directory: vendor/talemate
+        run: |
+          cp ../../tests/native_talemate_handoff.py tests/test_edward_native_handoff.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_handoff.py
