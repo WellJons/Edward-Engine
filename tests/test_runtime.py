@@ -82,6 +82,16 @@ class RuntimeTests(unittest.TestCase):
         self.make_runtime()
         self.assertEqual('published',self.runtime.run(self.id)['phase'])
 
+    def test_pending_submission(self):
+        def pending(*args):
+            raise ProviderPending('uncertain submission')
+        self.provider.submit=pending
+        self.assertTrue(self.runtime.run(self.id)['pending'])
+        self.assertEqual('submitted',self.store.get(self.id)['phase'])
+        self.assertEqual(0,self.world.revision())
+        self.make_runtime()
+        self.assertEqual('published',self.runtime.run(self.id)['phase'])
+
     def test_live_disabled(self):
         self.store.create('other',0,'Speak',mode='live',request_id='live-test')
         with self.assertRaises(RuntimeErrorState):
