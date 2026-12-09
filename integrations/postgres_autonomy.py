@@ -88,3 +88,27 @@ def rehearse(conn,world,minutes=1440):
     if before['world']!=restored['world'] or before['runtime']!=restored['runtime']:
         raise ContextError('Checkpoint differs after rollback')
     return result|{'checkpoint_unchanged':True}
+
+
+def prepare_observed_task(conn,world,actor,spec):
+    """Read the real viewer-specific report and allowed motive calibration.
+
+    Returns a director-only proposal, not an inserted opportunity. A later
+    reviewed resolver must create an agenda_observation and causal link.
+    """
+    from core.autonomy import observed_task
+    row=conn.execute("""SELECT a.controller,a.alive,w.revision
+        FROM engine.actors a JOIN engine.worlds w ON w.id=a.world
+        WHERE a.world=%s AND a.id=%s""",(world,actor)).fetchone()
+    if not row or row[0]!='world' or row[1] is not True:
+        raise ContextError('Living NPC required')
+    source=spec.get('source_event') if isinstance(spec,dict) else None
+    if type(source) is not int or source<1:
+        raise ContextError('Invalid source event')
+    packet=scalar(conn,'SELECT engine.scene_packet(%s,%s,%s)',(world,actor,source-1))
+    seen=[e for e in packet['events'] if e['id']==source]
+    if len(seen)!=1:
+        raise ContextError('Event outside actor knowledge')
+    motives=conn.execute('SELECT motive FROM engine.effective_agenda_motives WHERE world=%s AND actor=%s',(world,actor)).fetchall()
+    result=observed_task(spec,seen[0],actor,{r[0] for r in motives})
+    return result|{'revision':row[2],'scope':'director_only','executed':False}
