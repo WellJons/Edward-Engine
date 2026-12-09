@@ -8,7 +8,7 @@ from core.context import ContextError
 from core.turns import digest
 
 FIELDS={'actor','card_id','card_hash','card_location','card_date',
-        'runtime_location','region','profile_card_hash','profile_location',
+        'runtime_location','region','activation_hash','profile_card_hash','profile_location',
         'scene_id','scene_hash','verified_scene_hash','goal','boundary','concern'}
 
 
@@ -26,8 +26,10 @@ def build_recall(revision,rows):
         if 'unconfirmed' not in row['runtime_location'] or row['actor'] in actors:
             raise ContextError('Duplicate or already located actor')
         prof=row['profile_card_hash']
+        if row['activation_hash'] is not None and row['activation_hash']!=prof:
+            raise ContextError('Missing or changed activated regional profile')
         if prof is not None:
-            if prof!=row['card_hash'] or row['profile_location']!=row['card_location'] or not isinstance(row['region'],str) or not row['region'].strip():
+            if prof!=row['activation_hash'] or prof!=row['card_hash'] or row['profile_location']!=row['card_location'] or not isinstance(row['region'],str) or not row['region'].strip():
                 raise ContextError('Regional profile changed')
         elif any(row[k] is not None for k in ('profile_location','region','scene_id','scene_hash','verified_scene_hash')):
             raise ContextError('Unbound regional profile fields')
