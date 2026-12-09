@@ -1,7 +1,6 @@
-"""Download a pinned revision of the private Edward-Engine repo; never run it."""
+"""Download a pinned revision of the public Edward-Engine repo; never run it."""
 from __future__ import annotations
 
-import getpass
 import json
 import os
 import re
@@ -31,9 +30,8 @@ class GitHubRedirect(urllib.request.HTTPRedirectHandler):
         return redirect
 
 
-def fetch(url, token, limit):
-    req = urllib.request.Request(url, headers={'User-Agent': 'Edward-Engine-Updater/0.1', 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'})
-    req.add_unredirected_header('Authorization', 'Bearer ' + token)
+def fetch(url, limit):
+    req = urllib.request.Request(url, headers={'User-Agent': 'Edward-Engine-Updater/0.2', 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'})
     with urllib.request.build_opener(GitHubRedirect()).open(req, timeout=60) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
@@ -78,8 +76,8 @@ def unpack(archive, destination):
         raise ValueError('Missing director')
 
 
-def install(token):
-    meta = json.loads(fetch(API + '/commits/main', token, 2 * 1024 * 1024))
+def install():
+    meta = json.loads(fetch(API + '/commits/main', 2 * 1024 * 1024))
     revision = meta.get('sha', '')
     if not isinstance(revision, str) or not SHA.fullmatch(revision):
         raise ValueError('Invalid revision')
@@ -90,7 +88,7 @@ def install(token):
         with tempfile.TemporaryDirectory(prefix='.stage-', dir=releases) as temp:
             staging = Path(temp)
             archive = staging / 'source.zip'
-            archive.write_bytes(fetch(API + '/zipball/' + revision, token, LIMIT))
+            archive.write_bytes(fetch(API + '/zipball/' + revision, LIMIT))
             extracted = staging / 'source'
             extracted.mkdir()
             unpack(archive, extracted)
@@ -113,10 +111,7 @@ def install(token):
 
 if __name__ == '__main__':
     try:
-        token = getpass.getpass('GitHub fine-grained read-only token: ').strip()
-        if not token:
-            raise ValueError('Token required')
-        install(token)
+        install()
     except Exception as exc:
         # Never print a signed redirect URL, request headers, or credentials.
         print('Update failed:', type(exc).__name__)
