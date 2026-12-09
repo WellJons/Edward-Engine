@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.12.0'
+VERSION = '0.13.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -182,9 +182,25 @@ def main():
     p.add_argument('--request', required=True)
     p.add_argument('--astra', action='store_true')
     p.add_argument('--notion-read', action='store_true')
+    p = sub.add_parser('reading-rehearsal')
+    p.add_argument('--request', required=True)
+    p = sub.add_parser('context-probe')
+    p.add_argument('--request', required=True)
     a = parser.parse_args()
     try:
-        if a.command == 'integration-check':
+        if a.command in ('reading-rehearsal','context-probe'):
+            from providers.astra.client import AstraClient
+            from providers.astra.reading import reading_rehearsal
+            from providers.astra.isolation import probe_context
+            if not bridge_state().get('fresh'):
+                print('Warning: Astra bridge heartbeat not fresh',flush=True)
+            client=AstraClient(ROOT/'bridge')
+            if a.command=='reading-rehearsal':
+                result=reading_rehearsal(client,a.request)
+            else:
+                result=probe_context(client,ROOT,a.request)
+            journal(a.command,result)
+        elif a.command == 'integration-check':
             from core.integration_check import integration_check
             notion_http = None
             if a.notion_read:
