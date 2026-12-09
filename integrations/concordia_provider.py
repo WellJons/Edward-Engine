@@ -13,6 +13,16 @@ from core.turns import canonical_json, digest
 
 
 def propose(context, *, model, embedder, scope):
+    return _propose(context, model=model, embedder=embedder, scope=scope)
+
+
+def propose_planned(context, *, model, embedder, scope, previous=None):
+    """Use original planning prefab and carry forward only its private plan."""
+    return _propose(context, model=model, embedder=embedder, scope=scope,
+                    planning=True, previous=previous)
+
+
+def _propose(context, *, model, embedder, scope, planning=False, previous=None):
     if scope != "synthetic":
         raise ContextError("Concordia live activation is not yet approved")
     packet = context["packet"]
@@ -28,7 +38,10 @@ def propose(context, *, model, embedder, scope):
     # Import the actual installed upstream package. One entity, memory bank
     # and model request sequence per decision. Never share other NPC packets.
     from concordia.associative_memory.basic_associative_memory import AssociativeMemoryBank
-    from concordia.prefabs.entity.basic import Entity
+    if planning:
+        from concordia.prefabs.entity.basic_with_plan import Entity
+    else:
+        from concordia.prefabs.entity.basic import Entity
     from concordia.typing.entity import free_action_spec
 
     own = packet["own_state"]
@@ -40,6 +53,17 @@ def propose(context, *, model, embedder, scope):
     entity = Entity(params={"name": actor, "goal": str(own.get("goal") or ""),
                             "prefix_entity_name": False,
                             "randomize_choices": False}).build(model=model, memory_bank=bank)
+    if planning and previous is not None:
+        if not isinstance(previous, dict) or set(previous) != {"packet", "hash"}:
+            raise ContextError("Invalid previous plan")
+        saved = previous["packet"]
+        if (not isinstance(saved, dict) or set(saved) != {"actor", "revision", "plan"}
+            or digest(saved) != previous["hash"] or saved["actor"] != actor
+            or type(saved["revision"]) is not int or saved["revision"] >= own["revision"]
+            or not isinstance(saved["plan"], str) or not saved["plan"].strip()
+            or len(saved["plan"]) > 12000):
+            raise ContextError("Previous plan is invalid or belongs to another actor")
+        entity.get_component("Plan").set_state({"current_plan": saved["plan"]})
     # Store separate memories in the native associative bank, not a single
     # concatenated biography. Authoritative evidence IDs remain attached.
     summary = {k: v for k, v in own.items() if k not in ("memory", "known_claims")}
@@ -63,8 +87,19 @@ def propose(context, *, model, embedder, scope):
         "The world engine alone determines whether the action succeeds."
     ), tag="edward_intention"))
     try:
-        proposal = json.loads(action.strip())
+        raw = action.strip()
+        if planning and raw.startswith(actor + " "):
+            raw = raw[len(actor)+1:].strip()
+        proposal = json.loads(raw)
     except (ValueError, AttributeError) as exc:
         raise ContextError("Concordia did not return valid JSON; no action executed") from exc
     envelope = {"actor": actor, "context_hash": context["hash"], "proposal": proposal}
-    return validate_proposal(envelope, context)
+    decision = validate_proposal(envelope, context)
+    if not planning:
+        return decision
+    plan = entity.get_component("Plan").get_state()["current_plan"]
+    if not isinstance(plan, str) or not plan.strip() or len(plan) > 12000:
+        raise ContextError("Invalid native plan")
+    record = {"actor": actor, "revision": own["revision"], "plan": plan}
+    return {"decision": decision, "private_plan": {"packet": record, "hash": digest(record)},
+            "world_changed": False, "action_executed": False}
