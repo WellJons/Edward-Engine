@@ -208,13 +208,13 @@ def load_regional_recall(conn,world):
     from core.regional_recall import build_recall,FIELDS
     revision=scalar(conn,'SELECT revision FROM engine.worlds WHERE id=%s',(world,))
     keys=('actor','card_id','card_hash','card_location','card_date',
-        'runtime_location','region','profile_card_hash','profile_location',
+        'runtime_location','region','activation_hash','profile_card_hash','profile_location',
         'scene_id','scene_hash','verified_scene_hash','goal','boundary','concern')
     assert set(keys)==FIELDS
     rows=conn.execute('''
       SELECT x.id,c.source_id,s.content_hash,s.properties->>'Текущая локация',
              s.properties->>'Точка канона',x.location,
-             p.region_anchor,p.source_hash,p.location_evidence,p.scene_source,p.scene_hash,
+             p.region_anchor,a.source_hash,p.source_hash,p.location_evidence,p.scene_source,p.scene_hash,
              ss.content_hash,g.goal,g.boundary,g.current_concern
       FROM engine.actors x
       LEFT JOIN engine.canon_character_state c ON (c.world,c.actor)=(x.world,x.id)
