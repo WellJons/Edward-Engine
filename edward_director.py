@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.10.0'
+VERSION = '0.11.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -178,9 +178,25 @@ def main():
     sub.add_parser('world-audit')
     p = sub.add_parser('world-rehearsal')
     p.add_argument('--minutes', type=int, default=1440)
+    p = sub.add_parser('integration-check')
+    p.add_argument('--request', required=True)
+    p.add_argument('--astra', action='store_true')
+    p.add_argument('--notion-read', action='store_true')
     a = parser.parse_args()
     try:
-        if a.command in ('world-audit','world-rehearsal'):
+        if a.command == 'integration-check':
+            from core.integration_check import integration_check
+            notion_http = None
+            if a.notion_read:
+                from integrations.notion_stage import NotionHTTP
+                notion_http = NotionHTTP(getpass.getpass('Notion integration token (local): '))
+            if a.astra and not bridge_state().get('fresh'):
+                print('Warning: Astra bridge heartbeat not fresh; pending requests may require Astra to be running.',flush=True)
+            print('Integration request:',a.request,flush=True)
+            with connect() as conn:
+                result = integration_check(ROOT,conn,WORLD,a.request,use_astra=a.astra,notion_http=notion_http)
+            journal('integration_check',result)
+        elif a.command in ('world-audit','world-rehearsal'):
             from integrations.postgres_autonomy import audit,rehearse
             with connect() as conn:
                 if a.command == 'world-audit':
