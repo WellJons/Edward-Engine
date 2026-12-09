@@ -1,0 +1,133 @@
+"""Crash-aware client for the existing Astra bridge.
+
+A request ID is immutable. A timeout does not imply failure: inspect or
+resume the same ID, never submit it again automatically. The shared Astra
+conversation is not an isolated NPC execution environment.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+import uuid
+from pathlib import Path
+
+ID_RE = re.compile(r'[A-Za-z0-9_-]{1,80}\Z')
+
+
+class ProviderError(RuntimeError):
+    pass
+
+
+class ProviderPending(ProviderError):
+    pass
+
+
+class AstraClient:
+    isolated_context = False
+
+    def __init__(self, bridge_dir):
+        self.root = Path(bridge_dir)
+        self.requests = self.root / 'requests'
+
+    def _id(self, ident):
+        if not isinstance(ident,str) or not ID_RE.fullmatch(ident):
+            raise ProviderError('Invalid request ID')
+        return ident
+
+    def _path(self, phase, ident):
+        return self.root / phase / (self._id(ident) + '.json')
+
+    @staticmethod
+    def _read(path):
+        return json.loads(path.read_text(encoding='utf-8-sig'))
+
+    def status(self, ident):
+        self._id(ident)
+        if self._path('outbox',ident).exists():
+            return 'complete'
+        if self._path('processing',ident).exists():
+            return 'processing'
+        if self._path('inbox',ident).exists():
+            return 'queued'
+        if self._path('requests',ident).exists():
+            return 'uncertain'
+        return 'new'
+
+    def submit(self, ident, prompt, *, scope):
+        self._id(ident)
+        if scope != 'synthetic':
+            raise ProviderError('Shared provider context: private/canonical requests disabled')
+        if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>100000:
+            raise ProviderError('Invalid prompt')
+        data=json.dumps({'id':ident,'prompt':prompt},ensure_ascii=False).encode('utf-8')
+        if len(data)>512000:
+            raise ProviderError('Request exceeds bridge byte limit')
+        self.requests.mkdir(parents=True,exist_ok=True)
+        for folder in ('inbox','processing','outbox'):
+            (self.root/folder).mkdir(parents=True,exist_ok=True)
+        marker=self._path('requests',ident)
+        identity={'id':ident,'prompt_sha256':hashlib.sha256(prompt.encode('utf-8')).hexdigest(),'scope':scope}
+        # Existing requests from another client must not be overwritten.
+        if not marker.exists() and self.status(ident)!='new':
+            raise ProviderError('Unowned request ID')
+        try:
+            with marker.open('x',encoding='utf-8') as stream:
+                json.dump(identity,stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except FileExistsError:
+            if self._read(marker)!=identity:
+                raise ProviderError('Request ID reused with different input')
+            state=self.status(ident)
+            if state=='uncertain':
+                raise ProviderPending('Request interrupted before queue confirmation; manual inspection required')
+            return state
+        # The marker is written before the queue item. If the process crashes
+        # in between, it is intentionally not safe to resubmit automatically.
+        temp=self.root/(ident+'.'+uuid.uuid4().hex+'.tmp')
+        try:
+            with temp.open('xb') as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp,self._path('inbox',ident))
+        finally:
+            temp.unlink(missing_ok=True)
+        return 'queued'
+
+    def result(self, ident, timeout=200):
+        self._id(ident)
+        if not self._path('requests',ident).exists():
+            raise ProviderError('Unknown request')
+        end=time.monotonic()+max(0,timeout)
+        while True:
+            path=self._path('outbox',ident)
+            if path.exists():
+                response=self._read(path)
+                if not isinstance(response,dict) or response.get('id')!=ident:
+                    raise ProviderError('Response identity mismatch')
+                if response.get('status')!='success':
+                    raise ProviderError('Bridge returned failure; no automatic retry')
+                text=response.get('text')
+                if not isinstance(text,str) or not text.strip():
+                    raise ProviderError('Empty response')
+                return response
+            if time.monotonic()>=end:
+                raise ProviderPending('Result not available; resume this same ID')
+            time.sleep(0.25)
+
+    def json_result(self, ident, timeout=200):
+        response=self.result(ident,timeout)
+        raw=response['text'].strip()
+        if raw.startswith('\x60\x60\x60json\n') and raw.endswith('\n\x60\x60\x60'):
+            raw=raw[8:-4]
+        try:
+            payload=json.loads(raw)
+        except ValueError as exc:
+            raise ProviderError('Malformed JSON response') from exc
+        if not isinstance(payload,dict):
+            raise ProviderError('Expected JSON object')
+        return payload
