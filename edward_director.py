@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.7.0'
+VERSION = '0.8.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -174,9 +174,17 @@ def main():
     p.add_argument('--request', required=True)
     p.add_argument('--origin', choices=['fixture','astra'], default='fixture')
     p.add_argument('--send-to-notion-stage', action='store_true')
+    sub.add_parser('memory-audit')
     a = parser.parse_args()
     try:
-        if a.command == 'archive-rehearsal':
+        if a.command == 'memory-audit':
+            from integrations.postgres_continuity import memory_audit
+            with connect() as conn:
+                conn.execute('SET TRANSACTION READ ONLY')
+                result = memory_audit(conn,WORLD)
+                conn.rollback()
+            journal('memory_audit', result)
+        elif a.command == 'archive-rehearsal':
             from core.archive import make_envelope, ArchiveOutbox, RELATION_FIELDS, DELTA_FIELDS
             from core.turns import TurnStore
             root = ROOT / ('astra-rehearsal' if a.origin == 'astra' else 'synthetic-rehearsal')
