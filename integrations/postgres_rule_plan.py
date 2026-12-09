@@ -125,21 +125,24 @@ def rehearse_rules(conn,world,config,minutes):
           FROM engine.events e LEFT JOIN engine.event_audience a
             ON (a.world,a.event_seq)=(e.world,e.seq) AND a.actor IN
                 (SELECT id FROM engine.actors WHERE world=e.world AND controller='player')
-          WHERE e.world=%s AND e.seq>%s AND e.kind LIKE 'agenda_%%'
+          WHERE e.world=%s AND e.seq>%s AND left(e.kind,7)='agenda_'
           GROUP BY e.kind ORDER BY e.kind
         ''',(world,baseline)).fetchall()
         # Verify the actual causal chain, not just numbers of events.
         missing=scalar(conn,'''SELECT count(*) FROM engine.events e
-           WHERE e.world=%s AND e.seq>%s AND e.kind LIKE 'agenda_%%'
+           WHERE e.world=%s AND e.seq>%s AND left(e.kind,7)='agenda_'
              AND e.kind<>'agenda_observation' AND NOT EXISTS
                 (SELECT 1 FROM engine.event_causes c WHERE (c.world,c.event_seq)=(e.world,e.seq))
         ''',(world,baseline))
-        if missing or any(r[2] for r in rows):
+        missing_followups=scalar(conn,'''SELECT count(*) FROM engine.agenda_followup_origins f
+          WHERE f.world=%s AND NOT EXISTS (SELECT 1 FROM engine.event_causes c
+            WHERE (c.world,c.event_seq)=(f.world,f.observation_event))''',(world,))
+        if missing or missing_followups or any(r[2] for r in rows):
             raise ContextError('Causality or private audience verification failed')
         result={'accepted':True,'mode':'ROLLBACK_CANON_RULE_PLAN','plan_hash':bundle['hash'],
                 'registered_tasks':len(registered),'potential_contention':len(plan['potential_contention']),
                 'hypothetical_resources':len(resources),'events':{k:n for k,n,_ in rows},
-                'all_agenda_events_private':True,'causal_links_verified':True,
+                'no_player_visible_agenda_events':True,'causal_links_verified':True,
                 'provider_called':False,'canonical_write':False,'independent_review':False,**timing}
     finally:
         conn.rollback()
