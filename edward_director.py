@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.1.0'
+VERSION = '0.2.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -156,9 +156,18 @@ def main():
     p = sub.add_parser('rehearsal')
     p.add_argument('--minutes', type=int, default=60)
     sub.add_parser('probe')
+    p = sub.add_parser('context-rehearsal')
+    p.add_argument('--minutes', type=int, default=1)
+    p.add_argument('--session', default='rehearsal')
     a = parser.parse_args()
     try:
-        result = doctor() if a.command == 'doctor' else rehearsal(a.minutes) if a.command == 'rehearsal' else bridge_probe()
+        if a.command == 'context-rehearsal':
+            from integrations.postgres_context import prepare_rehearsal
+            with connect() as conn:
+                result = prepare_rehearsal(conn, WORLD, a.session, a.minutes)
+            journal('context_rehearsal', result)
+        else:
+            result = doctor() if a.command == 'doctor' else rehearsal(a.minutes) if a.command == 'rehearsal' else bridge_probe()
         print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
         return 0 if result.get('accepted', True) else 2
     except Exception as exc:
