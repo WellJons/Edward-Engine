@@ -118,7 +118,7 @@ class NotionStage:
     def read(self,ident):
         ident=uuid_id(ident)
         page=self.http.call('GET','/pages/'+ident)
-        if page.get('archived') or page.get('in_trash') or page.get('parent',{}).get('data_source_id')!=self.source:
+        if page.get('archived') or page.get('is_archived') or page.get('in_trash') or page.get('parent',{}).get('data_source_id')!=self.source:
             raise ArchiveError('Wrong or archived staging page')
         props=page['properties']
         key=plain(props[KEY]['title'])
