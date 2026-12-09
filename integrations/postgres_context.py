@@ -7,6 +7,7 @@ from __future__ import annotations
 import uuid
 from core.context import compile_director_context, ordered_manifest, ContextError
 from core.retrieval import split_sources, verify_coverage, source_batches
+from integrations.postgres_threads import load_threads
 
 
 def scalar(conn, query, params):
@@ -48,6 +49,7 @@ def prepare_rehearsal(conn, world, session, minutes=1, budget=65000):
             raise ContextError('Scene preparation stopped: ' + str(ready.get('status')))
         scene = ready['scene']
         manifest = ordered_manifest(scene['source_manifest'])
+        thread_ledger = load_threads(conn,world,scene['source_manifest'])
         sources = []
         for source in manifest:
             sources.append(scalar(conn, 'SELECT engine.director_read_source(%s,%s,%s)',
@@ -64,6 +66,9 @@ def prepare_rehearsal(conn, world, session, minutes=1, budget=65000):
                    'source_chunks': len(chunks),
                    'source_batches': len(batches),
                    'coverage_verified': True,
+                   'registered_threads':len(thread_ledger['packet']['threads']),
+                   'active_threads':sum(t['status']=='Активна' for t in thread_ledger['packet']['threads']),
+                   'thread_ledger_hash':thread_ledger['hash'],
                    'source_ranks': [s['rank'] for s in manifest],
                    'simulated_minutes': tick.get('minute'),
                    'model_called': False}
