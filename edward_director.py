@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = '0.8.0'
+VERSION = '0.9.0'
 ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
 WORLD = 'rehearsal_live294'
 HOST = 'aws-0-eu-central-1.pooler.supabase.com'
@@ -175,9 +175,22 @@ def main():
     p.add_argument('--origin', choices=['fixture','astra'], default='fixture')
     p.add_argument('--send-to-notion-stage', action='store_true')
     sub.add_parser('memory-audit')
+    sub.add_parser('world-audit')
+    p = sub.add_parser('world-rehearsal')
+    p.add_argument('--minutes', type=int, default=1440)
     a = parser.parse_args()
     try:
-        if a.command == 'memory-audit':
+        if a.command in ('world-audit','world-rehearsal'):
+            from integrations.postgres_autonomy import audit,rehearse
+            with connect() as conn:
+                if a.command == 'world-audit':
+                    conn.execute('SET TRANSACTION READ ONLY')
+                    result = audit(conn,WORLD)
+                    conn.rollback()
+                else:
+                    result = rehearse(conn,WORLD,a.minutes)
+            journal(a.command,result)
+        elif a.command == 'memory-audit':
             from integrations.postgres_continuity import memory_audit
             with connect() as conn:
                 conn.execute('SET TRANSACTION READ ONLY')
