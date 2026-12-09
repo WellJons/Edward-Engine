@@ -50,6 +50,11 @@ def register_observed_task(conn,world,request,spec):
     a live turn. Only calibrated motive keys and a confirmed zone qualify.
     """
     from psycopg.types.json import Jsonb
+    if not isinstance(spec,dict):
+        raise ContextError('Invalid observed task proposal')
+    # Serialize registration with opening/closing the same story turn.
+    if not conn.execute("SELECT 1 FROM engine.live_story_runtime WHERE world=%s AND status='turn_open' AND active_request=%s FOR UPDATE",(world,request)).fetchone():
+        raise ContextError('Active sandbox request required')
     status=scalar(conn,'SELECT engine.live_story_status(%s)',(world,))
     if status['world']['mode']!='sandbox' or status['runtime']['status']!='turn_open' or status['runtime']['active_request']!=request or not request:
         raise ContextError('Active sandbox request required')
@@ -94,3 +99,91 @@ def register_observed_task(conn,world,request,spec):
     return {'opportunity':ident,'actor':actor,'source_event':event[0],
             'proposal_hash':verified['hash'],'intention_executed':False,
             'requires_semantic_review':True}
+
+
+def rehearse_local_agendas(conn,world):
+    """Actual DB rehearsal with two calibrated NPCs and invented test tasks.
+
+    Select co-located characters with opposite duty/discovery rankings.
+    No canon prose or live player action. Everything is rolled back.
+    """
+    import uuid
+    from psycopg.types.json import Jsonb
+    before=None
+    audit_before=None
+    try:
+        conn.execute("SET LOCAL statement_timeout = '60s'")
+        conn.execute("SET LOCAL lock_timeout = '5s'")
+        before=scalar(conn,'SELECT engine.live_story_status(%s)',(world,))
+        if before['world']['mode']!='sandbox' or before['runtime']['status']!='await_player':
+            raise ContextError('Unsafe rehearsal checkpoint')
+        audit_before=audit_agendas(conn,world)
+        # No other tasks may compete in this narrow diagnostic.
+        if audit_before['registered_opportunities'] or audit_before['perceptions'] or audit_before['intentions']:
+            raise ContextError('Diagnostic requires an empty agenda ledger; do not clear existing tasks')
+        pair=conn.execute('''
+          WITH ranked AS (
+            SELECT a.id,a.location,
+                   max(m.weight) FILTER (WHERE m.motive='duty') AS duty,
+                   max(m.weight) FILTER (WHERE m.motive='discovery') AS discovery
+            FROM engine.actors a JOIN engine.rehearsal_presence p
+              ON (p.world,p.actor,p.zone)=(a.world,a.id,a.location)
+            JOIN engine.effective_agenda_motives m ON (m.world,m.actor)=(a.world,a.id)
+            WHERE a.world=%s AND a.controller='world' AND a.alive
+            GROUP BY a.id,a.location
+          )
+          SELECT d.id,c.id FROM ranked d JOIN ranked c ON d.location=c.location
+          WHERE d.duty>d.discovery AND c.discovery>c.duty
+          ORDER BY (d.duty-d.discovery)+(c.discovery-c.duty) DESC,d.id,c.id LIMIT 1
+        ''',(world,)).fetchone()
+        if not pair:
+            raise ContextError('No calibrated co-located test pair')
+        request='agenda-diag-'+uuid.uuid4().hex
+        opened=scalar(conn,'SELECT engine.live_story_open_turn(%s,%s,%s,%s)',
+            (world,request,before['world']['revision'],'Technical agenda diagnostic only; not a canonical action.'))
+        if opened.get('status')!='turn_open':
+            raise ContextError('Could not open agenda rehearsal')
+        minute=before['world']['minute']
+        choices=[]
+        for actor,expected in zip(pair,('duty','discovery')):
+            ids={}
+            for motive in ('duty','discovery'):
+                ident=request+'-'+actor+'-'+motive
+                title='Technical '+motive+' test only'
+                report='Technical observation of a competing task; not canon.'
+                event=scalar(conn,'SELECT engine.add_event(%s,%s,%s,%s,%s)',
+                    (world,minute,'agenda_observation',Jsonb({'subject':ident,'request':request,
+                     'risk':0,'available':True,'report':report}),[actor]))
+                register_observed_task(conn,world,request,{'actor':actor,'source_event':event,
+                    'excerpt':report,'title':title,'benefits':{motive:100},'burden':{},'risk':0})
+                ids[motive]=ident
+            ranked=scalar(conn,'SELECT engine.agenda_candidates(%s,%s)',(world,actor))
+            eligible=[x for x in ranked if x['blocked'] is None and x['action']!='wait']
+            if {x['opportunity'] for x in eligible}!=set(ids.values()):
+                raise ContextError('Actor options do not match observations')
+            event=scalar(conn,'SELECT engine.agenda_tick(%s,%s,%s)',(world,actor,minute+1))
+            picked=conn.execute('''SELECT opportunity,status FROM engine.agenda_intentions
+                WHERE world=%s AND actor=%s AND last_event=%s''',(world,actor,event)).fetchone()
+            if picked!=(ids[expected],'planned'):
+                raise ContextError('Expected motive ranking did not determine intention')
+            if not conn.execute('SELECT 1 FROM engine.event_causes WHERE world=%s AND event_seq=%s',(world,event)).fetchone():
+                raise ContextError('Causal source missing')
+            if conn.execute('''SELECT 1 FROM engine.event_audience
+                 WHERE world=%s AND event_seq=%s AND actor<>%s''',(world,event,actor)).fetchone():
+                raise ContextError('Private intention exposed to another actor')
+            choices.append(expected)
+        result={'mode':'ROLLBACK_LOCAL_AGENDA_REHEARSAL','distinct_choices':choices,
+                'actor_count':2,'registered_test_tasks':4,'causal_intentions':2,
+                'private_intentions_verified':True,'provider_called':False,
+                'canonical_write':False}
+    finally:
+        conn.rollback()
+    conn.execute('SET TRANSACTION READ ONLY')
+    try:
+        after=scalar(conn,'SELECT engine.live_story_status(%s)',(world,))
+        audit_after=audit_agendas(conn,world)
+    finally:
+        conn.rollback()
+    if before!=after or audit_before!=audit_after:
+        raise ContextError('Checkpoint differs after rollback')
+    return result|{'checkpoint_unchanged':True}
