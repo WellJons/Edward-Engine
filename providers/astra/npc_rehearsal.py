@@ -6,6 +6,7 @@ durable bridge results. No actual NPC memory or canon goes to Astra.
 import re
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 from core.npc_rehearsal import ACTORS,VIEWER,initial_state,actor_packet,resolve_choice,visible_events
 from core.turns import digest,canonical_json
 from core.context import ContextError
@@ -57,7 +58,7 @@ def rehearsal(client,root,request,timeout=45):
             'player_visible_events':visible_events(state,VIEWER),
             'event_count':len(state['events']),'state_hash':digest(state),
             'semantic_review_required':True}
-    with sqlite3.connect(base/'receipts.sqlite3') as db:
+    with closing(sqlite3.connect(base/'receipts.sqlite3')) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, hash TEXT NOT NULL, state TEXT NOT NULL)')
         db.execute('BEGIN IMMEDIATE')
         row=db.execute('SELECT hash,state FROM receipts WHERE id=?',(request,)).fetchone()
