@@ -56,3 +56,8 @@ class AgentTests(unittest.TestCase):
         self.response['proposal']['outcome']='I win'
         with self.assertRaises(ContextError):
             validate_proposal(self.response,self.context)
+
+    def test_director_memory_not_in_actor_context(self):
+        own=self.own|{'presence_memory':{'scope':'director_only','memories':['private direction']}}
+        context=decision_context('guard',own,[],['merchant'])
+        self.assertNotIn('presence_memory',context['packet']['own_state'])
