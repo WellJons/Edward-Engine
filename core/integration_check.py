@@ -38,10 +38,16 @@ def synthetic_check(root,request,use_astra=False,client=None,transport=None):
     out={'mode':'astra' if use_astra else 'fixture','phase':result['phase'],
          'pending':result.get('pending',False),'request':request,
          'independent_review':False,'canonical_write':False}
-    if result['phase']!='published':
-        return out
     t=store.get(ident)
     history={h['phase']:h['payload'] for h in t['history']}
+    out['draft_attempts']=sum(h['phase']=='draft_received' for h in t['history'])
+    out['revised']='revision_requested' in history
+    if result['phase']!='published':
+        if result['phase'] in ('rejected','failed'):
+            out['failure']=history[result['phase']]
+        return out
+    if 'revision_requested' in history:
+        out['revision_reason']=history['revision_requested']['reason']
     draft=history['draft_received']['draft']
     receipt=history['committed']['receipt_data']
     if receipt.get('synthetic') is not True or receipt.get('draft_hash')!=digest(draft):
