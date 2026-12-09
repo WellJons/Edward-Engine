@@ -1,0 +1,87 @@
+# Edward / Concordia / Talemate
+
+Both upstream projects are real Git submodules, not reimplemented copies.
+The pinned source versions are in external-engines.lock.json and .gitmodules.
+
+## Responsibility boundaries
+
+- Edward PostgreSQL remains the authoritative world, clock, resources, actions,
+  evidence, and revision. Notion remains the canonical narrative archive.
+- Concordia is the generative NPC decision layer: entity prefabs, perception,
+  private observations and memory. It proposes intentions, not world changes.
+  The existing Edward validation contract still permits observe, prepare,
+  gesture and communicate only. Expanding that contract to general executable
+  intentions is separate work, not a formula per human motive.
+- Talemate is a separate narrative service. Its native narrator can rewrite
+  an approved passage into a draft. It never advances Edward's clock, saves
+  Edward canon or controls the player's choices. The existing Edward review
+  must approve drafts before publication.
+- Each process has its own environment. One model endpoint may serve both
+  if configured, but prompts and sessions must stay separate. Do not feed real
+  canon to an unverified provider or the shared Astra conversation.
+
+## Installation
+
+Use Git and Python 3.12 (both pinned projects permit it), plus uv for Talemate.
+The user can choose local Ollama/Qwen or a supported remote model later.
+No keys, personal histories, or database credentials belong in this repo.
+
+From the integration branch:
+
+    python scripts/external_engines.py fetch
+    python scripts/external_engines.py install-concordia
+    python scripts/external_engines.py install-talemate
+
+The first command initializes full source checkouts and verifies commits.
+Concordia uses .venv-concordia; Talemate uses its own upstream .venv and
+uv.lock. Concordia's transitive pip dependencies are not yet locked for
+all platforms. Talemate includes large ML/audio dependencies; its full install
+and GPU support must be verified separately (particularly on macOS and older
+GPUs). Do not install all environments into the existing director-venv.
+
+Optional Talemate backend launch:
+
+    python scripts/external_engines.py launch-talemate
+
+The backend is local-only, port 8765. The frontend and model configuration
+follow the pinned upstream instructions. Configure Ollama via Settings /
+Connections / Clients / Ollama and choose a model already installed locally.
+Do not expose the backend or model endpoint publicly.
+
+## Actual adapters
+
+integrations/concordia_provider.py invokes the native Concordia basic Entity
+prefab and associative memory. It adapts the result to core.agents.validate_proposal.
+The synthetic gate prevents a premature live cutover. It does not execute SQL.
+The smoke test uses a fake LLM and embedding intentionally; it tests real
+Concordia code, not the quality of a real model.
+
+integrations/talemate_provider.py defines a hash-bound handoff and calls the
+native NarratorAgent.paraphrase on an initialized isolated synthetic scene.
+The adapter returns a draft pending Edward review, not a committed event.
+It still needs a process transport and native scene lifecycle integration;
+installing the submodule does not complete that integration.
+
+## Acceptance gates
+
+1. Install/check both pinned sources; test the native Concordia prefab.
+2. Run an actual local model in isolated actor contexts; prove no cross-actor
+   knowledge leaks and validate proposals from multiple independent agents.
+3. Connect the Talemate process and renderer; ensure no independent canonical
+   state changes and no accidental control of Edward.
+4. Integrate open-ended proposals with the authoritative action resolver and
+   the live scene transaction, then test in rollback-only scenes.
+5. Enable only after end-to-end verification, with no change to the current
+   story checkpoint before approval.
+
+## License
+
+Concordia: Apache-2.0. Talemate: AGPL-3.0. Their original source and licenses
+are retained in their submodule checkouts. Talemate is deliberately a separate
+service, not copied into Edward's proprietary/core files. Any redistribution
+or modification must comply with its AGPL obligations, including corresponding
+source where applicable; service separation is not an automatic legal exemption.
+See vendor/concordia/LICENSE and vendor/talemate/LICENSE.
+
+Sources: [Concordia](https://github.com/google-deepmind/concordia) and
+[Talemate](https://github.com/vegu-ai/talemate).

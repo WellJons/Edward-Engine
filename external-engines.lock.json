@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "engines": {
+    "concordia": {
+      "path": "vendor/concordia",
+      "url": "https://github.com/google-deepmind/concordia.git",
+      "commit": "d9024c0591384bc3d9434c3c709aeef562ea9973",
+      "version": "2.4.0",
+      "license": "Apache-2.0",
+      "python": "3.12"
+    },
+    "talemate": {
+      "path": "vendor/talemate",
+      "url": "https://github.com/vegu-ai/talemate.git",
+      "commit": "1c38956cc390d7481181c20419d89254a4018c4d",
+      "version": "0.40.1",
+      "license": "AGPL-3.0",
+      "python": "3.12"
+    }
+  }
+}
