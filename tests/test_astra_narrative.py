@@ -1,4 +1,9 @@
 import unittest
+import tempfile
+from pathlib import Path
+from core.turns import TurnStore
+from core.runtime import TurnRuntime
+from core.synthetic import SyntheticArchive
 
 from core.synthetic import SyntheticWorld
 from core.turns import digest
@@ -60,3 +65,26 @@ class NarrativeTests(unittest.TestCase):
         self.client.result=self.review
         self.assertTrue(reviewer.review(self.context,self.draft)['accepted'])
         self.assertEqual(1,len(self.client.sent))
+
+
+    def test_complete_runtime_with_model_transport_double(self):
+        class ModelTransport(FakeClient):
+            def json_result(inner, ident, timeout):
+                if ident.startswith('scene-'):
+                    return self.draft
+                return self.review
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            world=SyntheticWorld(root/'world.sqlite3')
+            store=TurnStore(root/'turns.sqlite3')
+            archive=SyntheticArchive(root/'archive.sqlite3')
+            transport=ModelTransport()
+            runtime=TurnRuntime(store,world,AstraSceneProvider(transport),AstraSceneReviewer(transport),archive)
+            runtime.begin('synthetic-demo',0,'I approach the bridge','astra-test')
+            self.assertEqual('published',runtime.run('astra-test')['phase'])
+            self.assertEqual(2,len(transport.sent))
+            self.assertEqual(1,world.revision())
+            self.assertEqual(self.draft['text'],runtime.visible('astra-test'))
+            runtime.run('astra-test')
+            self.assertEqual(1,world.revision())
+            self.assertEqual(2,len(transport.sent))
