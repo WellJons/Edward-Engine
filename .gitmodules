@@ -1,0 +1,6 @@
+[submodule "vendor/concordia"]
+	path = vendor/concordia
+	url = https://github.com/google-deepmind/concordia.git
+[submodule "vendor/talemate"]
+	path = vendor/talemate
+	url = https://github.com/vegu-ai/talemate.git
