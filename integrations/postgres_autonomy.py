@@ -27,6 +27,8 @@ def audit(conn,world):
         (SELECT minute FROM engine.worlds WHERE id=%s)) GROUP BY subsystem ORDER BY subsystem''',(world,world)).fetchall()
     out['scheduled']=[{'subsystem':s,'jobs':n,'first_due':d} for s,n,d in rows]
     out['npc_coverage']=coverage(conn,world)
+    from core.regional_recall import summarize_recall
+    out['regional_recall']=summarize_recall(load_regional_recall(conn,world))
     return out
 
 
@@ -194,3 +196,34 @@ def prepare_observed_task(conn,world,actor,spec):
     motives=conn.execute('SELECT motive FROM engine.effective_agenda_motives WHERE world=%s AND actor=%s',(world,actor)).fetchall()
     result=observed_task(spec,seen[0],actor,{r[0] for r in motives})
     return result|{'revision':row[2],'scope':'director_only','executed':False}
+
+
+
+def load_regional_recall(conn,world):
+    """Use existing historical population anchors and exact card snapshots.
+
+    Caller owns the read-only, repeatable-read transaction. The dossier is
+    private; audit returns counts, never character plans or source text.
+    """
+    from core.regional_recall import build_recall,FIELDS
+    revision=scalar(conn,'SELECT revision FROM engine.worlds WHERE id=%s',(world,))
+    keys=('actor','card_id','card_hash','card_location','card_date',
+        'runtime_location','region','profile_card_hash','profile_location',
+        'scene_id','scene_hash','verified_scene_hash','goal','boundary','concern')
+    assert set(keys)==FIELDS
+    rows=conn.execute('''
+      SELECT x.id,c.source_id,s.content_hash,s.properties->>'Текущая локация',
+             s.properties->>'Точка канона',x.location,
+             p.region_anchor,p.source_hash,p.location_evidence,p.scene_source,p.scene_hash,
+             ss.content_hash,g.goal,g.boundary,g.current_concern
+      FROM engine.actors x
+      LEFT JOIN engine.canon_character_state c ON (c.world,c.actor)=(x.world,x.id)
+      LEFT JOIN engine.canon_agent_grounding g ON (g.world,g.actor,g.source_id,g.batch)=(c.world,c.actor,c.source_id,c.batch)
+      LEFT JOIN engine.canon_source_snapshots s ON (s.batch,s.source_id,s.content_hash)=(c.batch,c.source_id,g.source_hash)
+      LEFT JOIN engine.canon_population_activations a ON (a.world,a.actor)=(x.world,x.id)
+      LEFT JOIN engine.canon_population_profiles p ON p.source_id=a.source_id AND p.actor_id=x.id AND p.source_hash=a.source_hash
+      LEFT JOIN engine.canon_source_snapshots ss ON (ss.batch,ss.source_id,ss.content_hash)=(p.batch,p.scene_source,p.scene_hash)
+      WHERE x.world=%s AND x.controller='world' AND x.alive AND x.location LIKE '%%unconfirmed%%'
+      ORDER BY x.id
+    ''',(world,)).fetchall()
+    return build_recall(revision,[dict(zip(keys,r)) for r in rows])
