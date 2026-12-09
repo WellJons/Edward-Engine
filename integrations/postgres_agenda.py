@@ -51,8 +51,10 @@ def register_observed_task(conn,world,request,spec):
     """
     from psycopg.types.json import Jsonb
     status=scalar(conn,'SELECT engine.live_story_status(%s)',(world,))
-    if status['world']['mode']!='sandbox' or status['runtime']['active_request']!=request or not request:
+    if status['world']['mode']!='sandbox' or status['runtime']['status']!='turn_open' or status['runtime']['active_request']!=request or not request:
         raise ContextError('Active sandbox request required')
+    if conn.execute('SELECT 1 FROM engine.story_sessions WHERE world=%s AND pending_scene IS NOT NULL',(world,)).fetchone():
+        raise ContextError('Scene already prepared')
     actor=spec.get('actor')
     row=conn.execute('''
        SELECT a.location FROM engine.actors a JOIN engine.rehearsal_presence p
@@ -66,8 +68,8 @@ def register_observed_task(conn,world,request,spec):
        SELECT e.seq,e.payload FROM engine.events e JOIN engine.event_audience a
          ON (a.world,a.event_seq)=(e.world,e.seq)
        WHERE e.world=%s AND e.seq=%s AND a.actor=%s
-         AND e.kind='agenda_observation' AND e.minute<=%s
-    ''',(world,spec.get('source_event'),actor,status['world']['minute'])).fetchone()
+         AND e.kind='agenda_observation' AND e.minute<=%s AND e.payload->>'request'=%s
+    ''',(world,spec.get('source_event'),actor,status['world']['minute'],request)).fetchone()
     if not event:
         raise ContextError('Actor has no matching observation')
     ident=event[1].get('subject')
