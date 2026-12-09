@@ -7,10 +7,18 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from contextlib import contextmanager, closing
 from core.turns import canonical_json, digest
 from core.agents import decision_context, validate_proposal
 from core.direction import director_brief
 from core.runtime import RuntimeErrorState
+
+
+@contextmanager
+def database(path):
+    with closing(sqlite3.connect(path, timeout=10)) as db:
+        with db:
+            yield db
 
 
 class SyntheticWorld:
@@ -19,13 +27,13 @@ class SyntheticWorld:
     def __init__(self,path):
         self.path=Path(path)
         self.path.parent.mkdir(parents=True,exist_ok=True)
-        with sqlite3.connect(self.path) as db:
+        with database(self.path) as db:
             db.execute('CREATE TABLE IF NOT EXISTS world_state (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL)')
             db.execute('INSERT OR IGNORE INTO world_state VALUES (1,0)')
             db.execute('CREATE TABLE IF NOT EXISTS receipts (turn_id TEXT PRIMARY KEY, draft_hash TEXT NOT NULL, context_hash TEXT NOT NULL, receipt TEXT NOT NULL)')
 
     def revision(self):
-        with sqlite3.connect(self.path) as db:
+        with database(self.path) as db:
             return db.execute('SELECT revision FROM world_state WHERE id=1').fetchone()[0]
 
     def prepare(self,t):
@@ -55,7 +63,7 @@ class SyntheticWorld:
         if review.get('accepted') is not True or review.get('draft_hash')!=dh or review.get('context_hash')!=ch:
             raise RuntimeErrorState('Unreviewed commit')
         receipt='synthetic-receipt-'+digest(t['id'])[:24]
-        with sqlite3.connect(self.path,timeout=10) as db:
+        with database(self.path) as db:
             db.execute('BEGIN IMMEDIATE')
             old=db.execute('SELECT draft_hash,context_hash,receipt FROM receipts WHERE turn_id=?',(t['id'],)).fetchone()
             if old:
@@ -101,14 +109,14 @@ class SyntheticArchive:
     def __init__(self,path):
         self.path=Path(path)
         self.path.parent.mkdir(parents=True,exist_ok=True)
-        with sqlite3.connect(self.path) as db:
+        with database(self.path) as db:
             db.execute('CREATE TABLE IF NOT EXISTS scenes (turn_id TEXT PRIMARY KEY, receipt TEXT NOT NULL, body TEXT NOT NULL, hash TEXT NOT NULL)')
     def sync(self,ident,receipt,draft):
         body=canonical_json(draft)
         h=digest(draft)
         if receipt.get('draft_hash')!=h:
             raise RuntimeErrorState('Archive draft mismatch')
-        with sqlite3.connect(self.path,timeout=10) as db:
+        with database(self.path) as db:
             db.execute('BEGIN IMMEDIATE')
             old=db.execute('SELECT receipt,body,hash FROM scenes WHERE turn_id=?',(ident,)).fetchone()
             row=(receipt['id'],body,h)
