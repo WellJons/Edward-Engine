@@ -1,0 +1,170 @@
+"""Edward Director 0.1: local controller, read-only status, rollback rehearsal,
+Astra protocol probe, durable local diagnostic journal. No canonical writes.
+Python 3.12; psycopg[binary] 3.2.13. Database password is prompted, not saved.
+"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import sqlite3
+import time
+import uuid
+from pathlib import Path
+
+VERSION = '0.1.0'
+ROOT = Path(os.environ.get('EDWARD_ROOT', r'C:\EdwardDirector'))
+WORLD = 'rehearsal_live294'
+HOST = 'aws-0-eu-central-1.pooler.supabase.com'
+USER = 'postgres.kerayvtrdpnxkxkgimkx'
+
+
+def as_json(value):
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def journal(kind, payload):
+    ROOT.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(ROOT / 'director.sqlite3') as db:
+        db.execute('CREATE TABLE IF NOT EXISTS diagnostics (id TEXT PRIMARY KEY, created REAL NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL)')
+        db.execute('INSERT INTO diagnostics VALUES (?, ?, ?, ?)', (uuid.uuid4().hex, time.time(), kind, as_json(payload)))
+
+
+def bridge_state():
+    path = ROOT / 'bridge' / 'ready.json'
+    try:
+        value = json.loads(path.read_text(encoding='utf-8-sig'))
+        age = round(time.time() - float(value['time']), 1)
+        return {'status': value.get('status'), 'version': value.get('version'), 'pid': value.get('pid'), 'heartbeat_age_seconds': age, 'fresh': 0 <= age < 15}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {'status': 'not_ready', 'fresh': False}
+
+
+def connect():
+    import psycopg
+    password = getpass.getpass('Supabase database password: ')
+    # TLS encrypts traffic. Set EDWARD_SSLROOTCERT to a trusted Supabase CA
+    # before persistent use to enforce certificate/hostname verification.
+    ca = os.environ.get('EDWARD_SSLROOTCERT')
+    tls = {'sslmode': 'verify-full', 'sslrootcert': ca} if ca else {'sslmode': 'require'}
+    return psycopg.connect(host=HOST, port=5432, dbname='postgres', user=USER,
+                           password=password, connect_timeout=10, **tls)
+
+
+def db_status(conn):
+    result = conn.execute('SELECT engine.live_story_status(%s)', (WORLD,)).fetchone()
+    if not result or not isinstance(result[0], dict):
+        raise RuntimeError('World not found')
+    return result[0]
+
+
+def compact(s):
+    return {'world': s['world']['id'], 'revision': s['world']['revision'], 'minute': s['world']['minute'],
+            'scene': s['runtime']['source_scene'], 'status': s['runtime']['status'],
+            'actors': s['actor_count'], 'motives': s['motive_count'], 'factions': s['factions'],
+            'psych_profiles': s['psych_profiles'], 'active_numeric_npcs': s['generated_npcs'],
+            'agenda_enabled': s['agenda_enabled'], 'personality_learning': s['personality_learning']}
+
+
+def doctor():
+    with connect() as conn:
+        conn.execute('SET TRANSACTION READ ONLY')
+        result = {'director': VERSION, 'database': compact(db_status(conn)), 'astra': bridge_state(), 'sqlite': sqlite3.sqlite_version}
+        conn.rollback()
+    journal('doctor', result)
+    return result
+
+
+def rehearsal(minutes):
+    if not 1 <= minutes <= 1440:
+        raise ValueError('Rehearsal duration must be 1..1440 minutes')
+    with connect() as conn:
+        try:
+            conn.execute("SET LOCAL statement_timeout = '60s'")
+            conn.execute("SET LOCAL lock_timeout = '5s'")
+            before = db_status(conn)
+            if before['runtime']['status'] != 'await_player' or before['world']['mode'] != 'sandbox':
+                raise RuntimeError('World is not at a safe checkpoint; rehearsal refused')
+            request = 'local-rehearsal-' + uuid.uuid4().hex
+            opened = conn.execute('SELECT engine.live_story_open_turn(%s,%s,%s,%s)',
+                (WORLD, request, before['world']['revision'], 'Technical rollback rehearsal. Not a canonical player action.')).fetchone()[0]
+            if opened.get('status') != 'turn_open':
+                raise RuntimeError('Could not open rehearsal')
+            tick = conn.execute('SELECT engine.live_story_advance(%s,%s,%s)', (WORLD, request, minutes)).fetchone()[0]
+            during = db_status(conn)
+        finally:
+            conn.rollback()  # No scene, event or time from this test is committed.
+        conn.execute('SET TRANSACTION READ ONLY')
+        after = db_status(conn)
+        conn.rollback()
+    unchanged = all(before['world'][k] == after['world'][k] for k in ('revision','minute')) and before['runtime'] == after['runtime']
+    result = {'mode': 'ROLLBACK_REHEARSAL', 'before': compact(before), 'during': compact(during),
+              'after': compact(after), 'checkpoint_unchanged': unchanged,
+              'tick_result_type': type(tick).__name__,
+              'tick_result_fields': sorted(tick.keys()) if isinstance(tick, dict) else []}
+    journal('rehearsal', result)
+    if not unchanged:
+        raise RuntimeError('Checkpoint differs; stop and inspect concurrent changes')
+    return result
+
+
+def bridge_probe():
+    # Synthetic test only: no private canon, credentials, or DB tools in prompt.
+    state = bridge_state()
+    if not state.get('fresh') or state.get('status') != 'ready':
+        raise RuntimeError('Astra bridge not ready; check Astra plugin')
+    root = ROOT / 'bridge'
+    request = 'director-probe-' + uuid.uuid4().hex
+    prompt = ('Return only a JSON object with exactly two fields: "kind": "narrative_probe", '
+              '"text": a fictional Russian dialogue of 3-5 sentences between a tired guard and an old friend. '
+              'Return the text directly, not a document or a report. Do not use any tools, files or computer actions. '
+              'Do not continue any other conversation. This is a standalone test.')
+    tmp = root / (request + '.tmp')
+    tmp.write_text(as_json({'id': request, 'prompt': prompt}), encoding='utf-8')
+    os.replace(tmp, root / 'inbox' / (request + '.json'))
+    output = root / 'outbox' / (request + '.json')
+    start = time.monotonic()
+    while not output.exists() and time.monotonic() - start < 200:
+        time.sleep(0.5)
+    if not output.exists():
+        result = {'id': request, 'status': 'timeout', 'accepted': False, 'retry': 'manual inspection only'}
+    else:
+        response = json.loads(output.read_text(encoding='utf-8-sig'))
+        result = {'id': request, 'status': response.get('status'), 'elapsed_seconds': response.get('elapsed_seconds'), 'accepted': False}
+        try:
+            if response.get('id') != request or response.get('status') != 'success':
+                raise ValueError('Bridge response failed')
+            raw = response['text'].strip()
+            if raw.startswith('```json\n') and raw.endswith('\n```'):
+                raw = raw[8:-4]
+            payload = json.loads(raw)
+            if not isinstance(payload, dict) or set(payload) != {'kind','text'} or payload['kind'] != 'narrative_probe' or not isinstance(payload['text'],str) or not payload['text'].strip():
+                raise ValueError('Unexpected response schema')
+            result.update(accepted=True, text=payload['text'])
+        except (ValueError, KeyError, TypeError):
+            result['reason'] = 'Invalid structured narrative; rejected'
+            result['response_preview'] = str(response.get('text', response.get('error', '')))[:500]
+    journal('bridge_probe', result)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='command', required=True)
+    sub.add_parser('doctor')
+    p = sub.add_parser('rehearsal')
+    p.add_argument('--minutes', type=int, default=60)
+    sub.add_parser('probe')
+    a = parser.parse_args()
+    try:
+        result = doctor() if a.command == 'doctor' else rehearsal(a.minutes) if a.command == 'rehearsal' else bridge_probe()
+        print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+        return 0 if result.get('accepted', True) else 2
+    except Exception as exc:
+        # Never output a connection string or credential.
+        print(f'ERROR: {type(exc).__name__}: {exc}')
+        return 1
+
+if __name__ == '__main__':
+    raise SystemExit(main())
