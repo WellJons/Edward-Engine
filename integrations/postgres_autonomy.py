@@ -87,9 +87,10 @@ def state(conn,world):
     return scalar(conn,'SELECT engine.live_story_status(%s)',(world,))
 
 
-def rehearse(conn,world,minutes=1440):
-    if type(minutes) is not int or not 1<=minutes<=1440:
-        raise ValueError('Rehearsal duration must be 1..1440 minutes')
+def rehearse(conn,world,minutes=1440,project_plan=None):
+    if type(minutes) is not int or not 1<=minutes<=10080:
+        raise ValueError('Rehearsal duration must be 1..10080 minutes')
+    project=None
     try:
         conn.execute("SET LOCAL statement_timeout = '120s'")
         conn.execute("SET LOCAL lock_timeout = '5s'")
@@ -122,7 +123,7 @@ def rehearse(conn,world,minutes=1440):
           WHERE e.world=%s AND e.seq>%s GROUP BY e.kind ORDER BY e.kind
         ''',(viewer,world,baseline)).fetchall()
         actual_new=scalar(conn,'SELECT count(*) FROM engine.events WHERE world=%s AND seq>%s',(world,scheduler_baseline))
-        if tick.get('new_events')!=actual_new:
+        if tick.get('new_events',0)!=actual_new:
             raise ContextError('Scheduler event receipt mismatch')
         total=sum(r[1] for r in rows)
         visible=sum(r[2] for r in rows)
