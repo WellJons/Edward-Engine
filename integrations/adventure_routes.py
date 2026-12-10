@@ -235,6 +235,18 @@ class RouteBinding:
                 raise RouteViolation("Movement does not match the authorized delta")
             return self._original_move(entity_name,target)
 
+    def choose_warm(self,director,npc):
+        from integrations.adventure_offscreen import choose
+        if director._ledger is not self.world or self._closed:
+            raise RouteViolation("Mismatched offscreen director")
+        return choose(director,npc)
+
+    def resolve_warm(self,director,actor,move,action,location):
+        from integrations.adventure_offscreen import resolve
+        if director is None or director._ledger is not self.world or self._closed:
+            raise RouteViolation("Mismatched offscreen director")
+        return resolve(director,actor,move,action,location)
+
     def snapshot_routes(self):
         with self.world.lock:
             if self._last_rejection is not None:
