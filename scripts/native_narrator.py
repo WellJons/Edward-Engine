@@ -57,7 +57,7 @@ async def render_isolated(turn,*,client,workspace,context=None,embedding_functio
             entries=[]
             recent=project_character_history(history_scene,p['viewer'],
                     budget=min(budget,4096),entries=entries)
-            recent_ids={str(e["id"]) for e in entries if e["type"]=="message"}
+            recent_ids={str(e["id"]) for e in entries if e["type"]=="dialogue"}
             # First reserve space for recent scene continuity, then use a
             # bounded prefix of relevant older episodes. Do not lose all
             # matches merely because one later item does not fit.
