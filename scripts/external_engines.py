@@ -132,7 +132,7 @@ def install_concordia():
     py = concordia_python()
     if not py.exists():
         run(sys.executable, "-m", "venv", ROOT / ".venv-concordia")
-    run(py, "-m", "pip", "install", "-e", str(ROOT / "vendor/concordia") + "[ollama]")
+    run(py, "-m", "pip", "install", "-e", str(ROOT / "vendor/concordia") + "[ollama]", "PyYAML")
     run(py, "-m", "pip", "check")
     run(py, "-c", "from concordia.prefabs.entity.basic import Entity; print('Concordia imported')")
 
