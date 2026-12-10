@@ -923,13 +923,13 @@ class NativeTurnReviewTests(unittest.TestCase):
             "native_offer":w.story.storylets["make_offer"].effects,
             "offer_log":[e for e in w.get_narrative_log() if e["kind"]=="offscreen_resolution"]}
 
-    def _political_beat(self,w,id,actor,conditions,effect,tags):
+    def _political_beat(self,w,id,actor,conditions,effect,tags,*,location="watch_house"):
         from examples.adventure.story_state import Storylet
         fact="edward.offscreen.event."+id
         w.set_world_fact(fact,"open")
         beat=Storylet(id=id,trigger="warm",once=True,beat="Private local choice "+id,
             tags=["edward-offscreen",*tags],
-            preconditions=[{"npc_present":actor},{"location_is":"watch_house"},
+            preconditions=[{"npc_present":actor},{"location_is":location},
                 {"fact_is":[fact,"open"]},*conditions],
             effects=[{"set_fact":[fact,"resolved"]},effect])
         w.story.storylets[id]=beat
@@ -1289,6 +1289,149 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertIn(terms["terms"],str(fork[0].observation_queue.get_all().get("Oren",[])))
             self.assertNotIn(terms["terms"],str(fork[0].observation_queue.get_all().get(fw.player_name,[])))
             self.assertEqual(fw.to_dict()["world_facts"][key],"repudiated:"+h)
+            self.assertEqual(notices.received(recipient),"")
+        finally:
+            if fork is not None: close(fork)
+            close(s)
+
+
+    def test_native_treaty_courier_choice_and_remote_reaction_are_independent(self):
+        import json
+        import time
+        from concordia.components.game_master.switch_act import DEFAULT_RESOLUTION_COMPONENT_KEY
+        from concordia.typing.entity import free_action_spec
+        from examples.adventure.runner import RichLocalMockModel
+        from examples.adventure.world_ledger import NpcTier
+        from integrations.adventure_checkpoint import restore
+        from integrations.adventure_couriers import CourierBinding
+        from integrations.adventure_journeys import JourneyBinding,transit_id
+        from integrations.adventure_transport import Channel,NoticeBinding
+        from integrations.adventure_travel_policy import TravelPolicy
+        from scripts.native_session_rehearsal import initial,close,snapshot,factory
+        from integrations.adventure_talemate_knowledge import export_received_report
+        class ChoiceModel(RichLocalMockModel):
+            choice="DEFER NOW"
+            def sample_text(self,prompt,**kwargs):
+                if ("EXECUTE entrust_treaty_report" in prompt
+                    or "EXECUTE acknowledge_treaty_report" in prompt):
+                    return self.choice
+                return super().sample_text(prompt,**kwargs)
+        model=ChoiceModel()
+        s=self._local_political_fixture(treaty=True,session=initial([],model=model,diplomacy_fixture=True))
+        fork=None
+        def choose(session,name):
+            sim=session[0]
+            w=sim.ledger
+            for other in w.npcs_in_tier(NpcTier.WARM):
+                if other.name!=name:
+                    sim.roster.hibernate_to_cold(other.name)
+            sim.roster.demote_to_warm(name)
+            return w.director.choose_warm_move(w.get_npc(name))
+        def offered(move,id):
+            return id in [x[0] for x in getattr(move,"offered",())]
+        def decide(session,name,decision,move=None):
+            sim=session[0]
+            move=choose(session,name) if move is None else move
+            model.choice=decision
+            actor=sim.roster.get_live_entity(name)
+            action=actor.act(free_action_spec(call_to_action=move.call_to_action,tag="diagnostic"))
+            self.assertIn(decision,action)
+            resolver=sim.game_master.get_component(DEFAULT_RESOLUTION_COMPONENT_KEY)
+            resolver._resolve_warm_turn(name,action,move,sim.ledger.get_npc(name).location_id,time.perf_counter())
+        try:
+            sim,res,routes,old,macro=s
+            w=sim.ledger
+            self.assertEqual(w.get_npc("Lio").location_id,"storehouse")
+            self.assertEqual(w.get_npc("Oren").location_id,"watch_house")
+            self.assertFalse(routes.journeys.pending())
+            routes.journeys.close()
+            policy=TravelPolicy(routes,res,[{"origin":"watch_house","destination":"storehouse",
+                "mode":"foot","provisions":{"food":2}}],{"Oren":{"holder":"npc:oren","modes":["foot"]}},
+                scope="synthetic")
+            journeys=JourneyBinding(routes,scope="synthetic",policy=policy)
+            sender="integration-test-treaty-courier-author"
+            recipient="integration-test-treaty-courier-recipient"
+            mid="integration-test-treaty-courier-mission"
+            old.close()
+            notices=NoticeBinding(w,[Channel(sender,recipient,0,mode="contact")],scope="synthetic",
+                                  simulation=sim,recipient_entities={recipient:"Lio"})
+            s=(sim,res,routes,notices,macro)
+            couriers=CourierBinding(journeys,notices,{sender:"Mera"},scope="synthetic")
+            res.ledger.deposit("npc:oren","food",1)
+            terms,key,h=self._install_local_agreement(s,"treaty")
+            dispatch={"answer":"accept_offer","id":mid,"sender":sender,"courier":"Oren",
+                      "recipient":recipient,"destination":"storehouse","lifetime":480}
+            self._political_beat(w,"entrust_treaty_report","Mera",[{"npc_present":"Oren"}],
+                {"edward_treaty_dispatch":dispatch},["edward-treaty-dispatch"])
+            self._political_beat(w,"acknowledge_treaty_report","Lio",[],
+                {"edward_treaty_reaction":mid},["edward-treaty-reaction"],location="storehouse")
+            send_fact="edward.offscreen.event.entrust_treaty_report"
+            response_fact="edward.offscreen.event.acknowledge_treaty_report"
+            self.assertFalse(offered(choose(s,"Mera"),"entrust_treaty_report"))
+            self.assertFalse(offered(choose(s,"Lio"),"acknowledge_treaty_report"))
+            self._political_execute(s,"Tarin","make_offer",native=True)
+            self._political_execute(s,"Mera","accept_offer",native=True)
+            self.assertEqual(w.to_dict()["world_facts"][key],"signed:"+h)
+            self.assertFalse(offered(choose(s,"Mera"),"entrust_treaty_report"))  # closed road
+            routes.set_open("watch_house","storehouse",True)
+            move=choose(s,"Mera")
+            self.assertTrue(offered(move,"entrust_treaty_report"))
+            decide(s,"Mera","DEFER NOW",move)
+            self.assertIsNone(couriers.mission(mid))
+            self.assertEqual(w.to_dict()["world_facts"][send_fact],"open")
+            decide(s,"Mera","EXECUTE entrust_treaty_report")
+            self.assertIsNone(couriers.mission(mid))  # insufficient supplies
+            self.assertEqual(res.ledger.stock("npc:oren","food"),1)
+            self.assertEqual(w.story.fired.get("entrust_treaty_report",0),0)
+            res.ledger.deposit("npc:oren","food",4)
+            decide(s,"Mera","EXECUTE entrust_treaty_report")
+            mission=couriers.mission(mid)
+            self.assertIsNotNone(mission)
+            self.assertEqual(mission.status,"traveling")
+            self.assertEqual(res.ledger.stock("npc:oren","food"),3)
+            self.assertEqual(w.get_npc("Oren").location_id,transit_id("Oren"))
+            self.assertEqual(w.story.fired["entrust_treaty_report"],1)
+            self.assertFalse(offered(choose(s,"Mera"),"entrust_treaty_report"))
+            self.assertFalse(offered(choose(s,"Lio"),"acknowledge_treaty_report"))
+            self.assertEqual(notices.received(recipient),"")
+            # Actual repudiation after dispatch cannot rewrite the sealed report.
+            self._political_execute(s,"Mera","repudiate_offer",native=True)
+            self.assertEqual(w.to_dict()["world_facts"][key],"repudiated:"+h)
+            routes.set_open("watch_house","storehouse",False)
+            saved=snapshot(s)
+            fork=restore(json.loads(json.dumps(saved)),
+                         factory=lambda:factory([],model=model,diplomacy_fixture=True),scope="synthetic")
+            fresh,stock,rr,nn,mm=fork
+            fw=fresh.ledger
+            cc=rr.journeys.couriers
+            fw.advance_clock(10)
+            self.assertEqual(cc.mission(mid).status,"traveling")
+            self.assertFalse(offered(choose(fork,"Lio"),"acknowledge_treaty_report"))
+            self.assertEqual(nn.received(recipient),"")
+            rr.set_open("watch_house","storehouse",True)
+            remaining=rr.journeys.pending()["Oren"].due-fw.clock_minutes
+            fw.advance_clock(remaining-1)
+            self.assertEqual(nn.received(recipient),"")
+            fw.advance_clock(1)
+            delivered=cc.mission(mid)
+            self.assertEqual(delivered.status,"delivered")
+            packet=export_received_report(nn,run_id="integration-test-treaty-courier-run",
+                recipient=recipient,message_id=delivered.receipt,scope="synthetic")["packet"]
+            self.assertEqual(packet["actor"],"Lio")
+            self.assertEqual(packet["report"]["claim"],mission.claim)
+            self.assertEqual(packet["report"]["contact"]["author"],"Mera")
+            self.assertEqual(packet["report"]["contact"]["courier"],"Oren")
+            self.assertIn(terms["terms"],str(fresh.observation_queue.get_all().get("Lio",[])))
+            self.assertNotIn(terms["terms"],str(fresh.observation_queue.get_all().get(fw.player_name,[])))
+            self.assertEqual(fw.to_dict()["world_facts"][response_fact],"open")
+            decide(fork,"Lio","DEFER NOW")
+            self.assertEqual(fw.to_dict()["world_facts"][response_fact],"open")
+            decide(fork,"Lio","EXECUTE acknowledge_treaty_report")
+            self.assertEqual(fw.to_dict()["world_facts"][response_fact],"resolved")
+            self.assertEqual(fw.story.fired["acknowledge_treaty_report"],1)
+            self.assertEqual(fw.to_dict()["world_facts"][key],"repudiated:"+h)
+            self.assertEqual(stock.ledger.stock("npc:oren","food"),3)
+            self.assertEqual(couriers.mission(mid).status,"traveling")
             self.assertEqual(notices.received(recipient),"")
         finally:
             if fork is not None: close(fork)

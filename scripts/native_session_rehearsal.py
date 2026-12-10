@@ -27,7 +27,7 @@ PRIVATE="REMOTE_PRIVATE_SESSION_478"
 REJECTED="UNREVIEWED_MOVEMENT_478"
 
 
-def factory(actions,*,model=None,embedder=None):
+def factory(actions,*,model=None,embedder=None,diplomacy_fixture=False):
     from examples.adventure import runner,story_state
     from concordia.components.agent.human_act_component import HumanActComponent
     from integrations.adventure_emotions import make_emotional_adventure
@@ -62,6 +62,12 @@ def factory(actions,*,model=None,embedder=None):
     for seed in bible.seed_npcs:
         if seed.name=="Oren":
             seed.location_name="Watch House"
+            if diplomacy_fixture:
+                seed.routine=[]
+    if diplomacy_fixture:
+        bible.seed_npcs.append(story_state.SeedNpc(name="Lio",role_summary="Diagnostic distant clerk",
+            goal="Verify reports before committing the archive.",traits="Skeptical and terse",
+            location_name="Storehouse",tier="cold",faction="watch"))
     def reader(_):
         if not actions:
             raise AssertionError("Unexpected extra human input")
@@ -76,8 +82,8 @@ def factory(actions,*,model=None,embedder=None):
     return sim
 
 
-def initial(actions,*,model=None,embedder=None):
-    sim=factory(actions,model=model,embedder=embedder)
+def initial(actions,*,model=None,embedder=None,diplomacy_fixture=False):
+    sim=factory(actions,model=model,embedder=embedder,diplomacy_fixture=diplomacy_fixture)
     w=sim.ledger
     resources=ResourceBinding(w,scope="synthetic",minutes_per_tick=60)
     routes=RouteBinding(w,[Route("river_station","watch_house",15),

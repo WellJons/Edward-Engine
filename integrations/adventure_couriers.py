@@ -96,7 +96,7 @@ class CourierBinding:
         JourneyBinding/TravelPolicy at actual dispatch, not this preview.
         """
         with self.world.lock:
-            if (self._closed or self._broken or self.journeys._broken
+            if (self._closed or self._broken or self.notices._closed or self.journeys._broken
                 or not _identity(id) or id in self._missions
                 or not self._channel(sender,recipient)
                 or type(lifetime) is not int or not 1<=lifetime<=43200):
@@ -118,7 +118,7 @@ class CourierBinding:
         location when the carrier departs.
         """
         with self.world.lock:
-            if self._closed or self._broken or self.journeys._broken:
+            if self._closed or self._broken or self.notices._closed or self.journeys._broken:
                 raise ValueError("Courier session unavailable")
             if not _identity(id) or not self._channel(sender,recipient):
                 raise ValueError("Physical channel and synthetic dispatch ID required")

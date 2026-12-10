@@ -209,6 +209,45 @@ def choice_text(beat):
     return beat.beat
 
 
+def _verified_treaty_dispatch(world,mission):
+    """Match physical custody to an actual completed native dispatch decision."""
+    for e in reversed(world.get_narrative_log()):
+        if (e["kind"]!="offscreen_resolution" or e["actor"]!=mission.author
+            or e["location_id"]!=mission.origin):
+            continue
+        data=json.loads(e["text"])
+        p=data.get("political",{})
+        if p.get("kind")!="treaty_dispatch" or p.get("mission_id")!=mission.id:
+            continue
+        beat_id=data.get("beat")
+        original=world.story.storylets.get(beat_id)
+        if (original is None or world.story.fired.get(beat_id,0)!=1
+            or not any(f["storylet_id"]==beat_id and f["source"]==mission.author
+                       for f in world.story.fired_log)):
+            return False
+        for effect in original.effects:
+            v=effect.get("edward_treaty_dispatch")
+            if not isinstance(v,dict) or v.get("id")!=mission.id:
+                continue
+            if (not shape(effect,mission.origin,original)
+                or p.get("started")!=mission.started
+                or p.get("dispatch")!={"id":mission.id,"sender":mission.sender,
+                    "courier":mission.courier,"recipient":mission.recipient,
+                    "destination":mission.destination,"lifetime":mission.expires-mission.started,
+                    "claim":mission.claim,"evidence":mission.evidence}):
+                return False
+            # Verify the retained original acceptance too. If the journal
+            # has evicted it, do not reconstruct an alleged political fact.
+            matches=[x for x in world.get_narrative_log()
+                     if x["id"]==p.get("source_event") and x["kind"]=="offscreen_resolution"
+                     and x["actor"]==mission.author
+                     and json.loads(x["text"]).get("beat")==v["answer"]]
+            return (len(matches)==1 and
+                    mission.evidence==f"native-political:{matches[0]['id']}:{digest(matches[0])}")
+        return False
+    return False
+
+
 def plan(world,beat,effect,source,location):
     o=_offscreen()
     key=next(iter(effect))
@@ -241,7 +280,7 @@ def plan(world,beat,effect,source,location):
         courier=routes.journeys.couriers if routes.journeys else None
         mission=courier.mission(effect[key]) if courier else None
         if (mission is None or mission.status!="delivered" or mission.target!=source
-            or not mission.evidence.startswith("native-political:")):
+            or not _verified_treaty_dispatch(world,mission)):
             return False
         # Verify the actual delivered digest. No message means no
         # opportunity, even if a global world fact says the treaty exists.
