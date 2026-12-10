@@ -602,3 +602,75 @@ and after execution, and unchanged original fork. CI 48563478621 and
 expanded native cross-engine CI 48563464015 pending at writing; general
 engine checks 48563463873 passed. Real LLM, extensive world timeline and
 canon migration not tested. No PC/live DB/main changes.
+
+
+## Actual stock-backed causal consequences (2026-12-10)
+
+Previous native timed CI 48563478621 succeeded. The cross-engine
+48563464015 failed the old hinge recall assertion intermittently again,
+despite the earlier native semantic search pass. Do not claim stable
+approximate recall from a single successful run. Commit 4d92071e uses
+the original native Talemate audience_operation reconciliation, Chroma
+audience_where and original stored vectors, with exact cosine ranking
+for the bounded immutable diagnostic archive (max 8448 indexed rows).
+Verify indexed IDs exactly match authorized native audience_documents,
+finite and nonzero vectors, matching dimensions, deterministic source
+ID tie-break, native MemoryDocument/date formatting, original source
+checks and token budget. No new vector database or persisted cache.
+This small exact ranking extension addresses a concrete recurring
+omission; it is not proof of the underlying ANN root cause. Full native
+Talemate CI 48568190489 passed normal and rollover qualifications after
+the change. Real model retrieval quality and indexing cost still need
+measurement; this is not unlimited history retrieval.
+
+Upstream-first audit: original
+concordia/contrib/components/game_master/stock_flow_ledger.py Ledger
+already owns stock, conserved transfer, flow audit, native partial
+policy, recipes and delayed link shipment/capacity. Existing
+ResourceBinding.apply_resolved is the reviewed effect seam.
+TravelPolicy already consumes native stock for departures. No new
+economy, duplicated balances or model-created arbitrary effects.
+
+ResourceBinding registers one runtime authority on the original
+WorldLedger and removes it on close; paired capture verifies the
+saved binding is the active one. Existing native resource restore
+reconstructs the binding, no new persisted copy. Guarded StoryDirector
+condition evaluation adds stock_at_least and stock_below for an exact
+established local holder, named resource and integer threshold.
+Unknown holder is not inferred as empty; no resource access through
+an unguarded director. Trusted authored Warm or timed storylets may
+include at most one edward_transfer=[source,target,resource,amount],
+in addition to an existing bounded fact transition. Both holders
+must already exist in the native ledger, have exact site:<location>:<id>
+names at the authored location, distinct identities, finite positive
+integer amount <= 1e9. The naming scheme is a diagnostic authored
+locality convention, not a proof of real ownership, authority or
+physical contact. The author still establishes permission and source.
+
+Recheck all native conditions at resolution. Apply the original
+ResourceBinding.apply_resolved transfer (nonpartial native transfer)
+only when source stock suffices. Commit the native storylet fact
+changes and fired ID only after successful full movement; exact
+before/after balances and native flow reason link the transfer to
+its private offscreen/timed journal. Insufficient stock leaves the
+commitment open; a separate eligible shortage storylet can fire.
+Warm blocked outcome is private to the acting NPC. Other characters
+learn nothing automatically. No remote transfer by renaming a
+destination, no unsupported shipment/war resource effects. Unexpected
+failure marks the existing RouteBinding rejected; capture must fail
+and caller discard the candidate, rather than pretend a distributed
+transaction was rolled back. Existing native checkpoint and approved
+base remain the rollback mechanism. No broad autonomous fiscal or
+political simulation yet.
+
+Native regression at 10f3a502: source grain 5, local reserve 1,
+independent remote reserve 1. At +10 transfer exactly 4 to local
+reserve; at +15 shortage becomes active; subsequent obligation for
+2 remains open, remote destination and unknown stock holder effects
+blocked; conservation, private journal, native restore before and
+after execution and independent original fork checked. Follow-up
+022bb7c5 verifies native transfer flow audit and injected failure
+between native transfer and storylet fire cannot publish partial
+branch. Engine checks 48568646348 succeeded. Native Adventure CI
+48568646290 / 48568989627 and cross-engine 48568635817 pending at
+writing. No real language model, PC, live DB, main or canon changed.
