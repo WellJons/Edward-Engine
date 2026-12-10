@@ -106,6 +106,39 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     context=export_context(candidate,approval,base=first_pair)
     assert checked_context(context)["prior"]==[first]
     assert checked_context(context)["turn"]==second
+    from integrations.adventure_scene_quality import prepare,review,readout,CRITERIA
+    qdraft=copy.deepcopy(draft)
+    qdraft["history_hash"]=digest([first])
+    brief=prepare(context,witnesses=[],motifs=[],previous_pressure="low",recent_modes=[])
+    b=brief["packet"]
+    event_ids=[e["id"] for e in p["consequences"]]
+    direction={"brief_hash":b["direction"]["hash"],"mode":"investigation",
+        "beats":[{"event_ids":event_ids,"emphasis":"Observe the actual ferry fittings."}],
+        "stop_reason":"natural_pause"}
+    continuity={"brief_hash":b["continuity"]["hash"],"entry_pressure":"low","exit_pressure":"low",
+        "presence_beats":[],"motif_beats":[],"hook":{"mode":"investigation","event_ids":event_ids,
+        "stake":"The crossing remains unresolved.","open_question":"What can the traveler learn next?",
+        "next_pressure":"Only a genuine next choice may advance."}}
+    ref={"id":qdraft["blocks"][0]["id"],"excerpt":qdraft["blocks"][0]["text"][:1000]}
+    judgments={k:{"verdict":"pass","reason":"Fixture-only reviewed source and exact performance.",
+        "evidence":[ref]} for k in CRITERIA}
+    kw=dict(direction=direction,continuity=continuity,assessment=judgments,
+        witness_performance=[],reviewer="fixture:quality contract, not live inference")
+    quality=review(context,brief,qdraft,**kw)
+    assert readout(pair,context,brief,quality)["quality_reviewed"] is True
+    assert "witness_performance" not in readout(pair,context,brief,quality)
+    with pytest.raises(ValueError):
+        readout(pair,context,brief,receipt)
+    bad_judgments=copy.deepcopy(judgments)
+    bad_judgments["immersion"]["verdict"]="fail"
+    rejected=review(context,brief,qdraft,**(kw|{"assessment":bad_judgments}))
+    assert rejected["status"]=="rejected"
+    with pytest.raises(ValueError):
+        readout(pair,context,brief,rejected)
+    changed_draft=copy.deepcopy(qdraft)
+    changed_draft["history_hash"]=digest([])
+    with pytest.raises(ValueError,match="history"):
+        review(context,brief,changed_draft,**kw)
     assert "REMOTE_PRIVATE_SESSION_478" not in json.dumps(context)
     assert "UNREVIEWED_MOVEMENT_478" not in json.dumps(context)
     assert "native_adventure" not in json.dumps(context)
