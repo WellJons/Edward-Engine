@@ -197,3 +197,45 @@ core smoke. No new code activated in a live world. Real model inference,
 automatic selection of relevant personal source/arc opportunities,
 reviewed psychological profile updates, successor migration, military
 operations, canonical migration and local deployment remain open.
+
+
+## 2026-12-11 — native formation aftermath (synthetic only)
+
+The complete progression and conditional arc qualification on d17671a9
+passed all four required workflows. Native Talemate 48612520533 includes
+three progression tests, both independent acquisition/restore cases,
+including persistent illness, and the conditional arc regression.
+
+Pinned source trees were checked for a dedicated military simulation.
+Deep Time has polities, settlements, economic flows, treaties and crises,
+but no dedicated army/battle module was identified in the inspected
+trees. The new narrow adapter does not invent an alternative combat
+engine. c4e83e44 uses the original StockFlowLedger Recipe and established
+faction asset/locality facts to record independently reviewed fictional
+aggregate outcomes on a restored fixture fork. Fit personnel are
+converted into wounded, missing or dead; named actors remain in the
+existing PhysicalBinding. Food, medicine and equipment expenditure
+uses the same conserved native stock ledger. No automatic battle
+outcome, strength rating, healing, resurrection, deployment or conquest.
+Exact native journal source and one persistent formation/source receipt
+prevent duplicate accounting. Director must establish the causal outcome
+and exclude individually tracked characters; hashes do not prove this.
+No hidden military journal is a player-visible source.
+
+2da6b9f3 registers a seventeenth capability, military-aftermath, in
+the existing Astra catalog and adds a typed reviewed host route. The
+private historical report verifies the exact retained receipt, fact and
+native stock-flow records, uses the existing directed NoticeBinding,
+and requires explicit trusted sender authority. Duplicate delivery
+requests are rejected. Only the recipient may receive its claim; the
+world-only time step uses existing autonomous review. No automatic
+global military awareness. Retained-source/flow eviction refuses a
+report rather than fabricating proof.
+
+Core and External smoke on c4e83e44 passed. Dedicated native tests
+48613680065 and expanded 48613929429 / 48613929401 are pending at
+documentation time. Formation movement, actual NPC command decisions,
+macro population linkage, replenishment/recovery, morale, battlefield
+adjudication and successor-controller migration are not implemented
+by this adapter. No real model, canonical state, main, live DB, PC or UI
+changes.
