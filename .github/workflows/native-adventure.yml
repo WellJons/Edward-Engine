@@ -1,0 +1,33 @@
+name: Native Adventure foundation
+on:
+  push:
+    branches: [integration/concordia-talemate]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-adventure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/external_engines.py check
+      - run: python -m pip install -e ./vendor/concordia pytest-xdist
+      - name: Upstream world, director, autonomous playtests and human input tests
+        working-directory: vendor/concordia
+        run: python -m pytest -n0 -q examples/adventure/story_state_test.py examples/adventure/story_director_test.py concordia/components/agent/human_act_component_test.py concordia/contrib/components/game_master/stock_flow_ledger_test.py concordia/contrib/components/game_master/numeric_time_test.py
+      - name: Run our noncanonical Adventure world using upstream CLI
+        run: python scripts/adventure.py playtest --steps 8
+      - name: Preserve diagnostic reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-adventure-diagnostics
+          path: external-runtime/adventure/
+          if-no-files-found: ignore

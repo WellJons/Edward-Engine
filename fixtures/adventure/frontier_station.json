@@ -1,0 +1,166 @@
+{
+  "title": "NONCANONICAL: Frontier Station Diagnostic",
+  "premise": "A fictional medieval river crossing used solely to test the upstream engine. Rain has damaged a ferry landing. The ferrymen and town watch disagree about reopening the crossing. No characters, geography or events belong to the Chronicles.",
+  "opening": "You stand at {start_name}. The rain has stopped. A ferryman is counting wet ropes; a watch officer is waiting near a closed gate. You decide what to do.",
+  "tone": {
+    "name": "grounded fantasy diagnostic",
+    "prose_register": "Immediate sensory observations and natural speech. Do not decide the player's choices or internal thoughts. No assumed heroism.",
+    "npc_lie_probability": 0.3,
+    "reveal_strictness": "strict",
+    "doom_hard": false,
+    "clean_endings": false,
+    "inner_voices": false
+  },
+  "player_voices": {},
+  "starting_location": {
+    "name": "River Station",
+    "description": "A stone landing beside a swollen river. Wet ropes hang from posts.",
+    "affordances": [
+      "a repair notice",
+      "a wet rope",
+      "a closed ferry gate"
+    ],
+    "exits": {
+      "north": "Watch House",
+      "east": "Ferry Workshop",
+      "west": "Storehouse"
+    }
+  },
+  "starting_inventory": [
+    "travel cloak",
+    "bread ration"
+  ],
+  "factions": [
+    {
+      "id": "ferrymen",
+      "name": "Ferrymen",
+      "aim": "Repair the crossing and preserve wages.",
+      "standing_with_player": 0,
+      "standing": {
+        "watch": -1
+      },
+      "assets": [
+        "repair workshop"
+      ]
+    },
+    {
+      "id": "watch",
+      "name": "Town Watch",
+      "aim": "Prevent unsafe departures.",
+      "standing_with_player": 0,
+      "standing": {
+        "ferrymen": -1
+      },
+      "assets": [
+        "gate",
+        "watch house"
+      ]
+    }
+  ],
+  "seed_npcs": [
+    {
+      "name": "Tarin",
+      "role_summary": "A tired ferry repairer with calloused hands.",
+      "goal": "Obtain enough rope and paid help to repair the landing before evening.",
+      "traits": "Practical, impatient with grand speeches, protective of workers.",
+      "location_name": "River Station",
+      "tier": "hot",
+      "faction": "ferrymen",
+      "secret": "Privately promised wages he cannot yet pay.",
+      "wound": "Fears losing workers who depend on the ferry.",
+      "formative_memories": [
+        "Rain broke a mooring last night.",
+        "The last repair consumed the reserve rope."
+      ],
+      "relationships": {
+        "Mera": "Respects her caution but resents the closed gate."
+      }
+    },
+    {
+      "name": "Mera",
+      "role_summary": "A watch officer guarding the river crossing.",
+      "goal": "Keep the landing closed until the repair is safe.",
+      "traits": "Patient, precise, distrusts rushed repairs.",
+      "location_name": "River Station",
+      "tier": "hot",
+      "faction": "watch",
+      "formative_memories": [
+        "A damaged ferry sank during a previous flood."
+      ],
+      "relationships": {
+        "Tarin": "He works hard but underestimates danger."
+      }
+    },
+    {
+      "name": "Oren",
+      "role_summary": "A storekeeper tending the supply shelves.",
+      "goal": "Keep enough provisions for the next storm.",
+      "traits": "Quiet, careful, knows inventory.",
+      "location_name": "Storehouse",
+      "tier": "warm",
+      "faction": "ferrymen",
+      "formative_memories": [
+        "The workshop has requested rope."
+      ],
+      "routine": [
+        {
+          "start_hour": 6,
+          "end_hour": 18,
+          "location_name": "Storehouse",
+          "activity": "counting supplies"
+        }
+      ]
+    }
+  ],
+  "truths": [],
+  "clues": [],
+  "storylets": [
+    {
+      "id": "repair_disagreement",
+      "trigger": "scene",
+      "weight": 1,
+      "once": true,
+      "preconditions": [
+        {
+          "npc_present": "Tarin"
+        },
+        {
+          "npc_present": "Mera"
+        }
+      ],
+      "beat": "Tarin and Mera disagree about when the ferry can reopen. Their disagreement concerns safety and wages, not the traveler.",
+      "effects": [
+        {
+          "tension": 1
+        }
+      ],
+      "tags": [
+        "diagnostic"
+      ]
+    }
+  ],
+  "doom": {
+    "name": "evening inspection",
+    "total_minutes": 1440,
+    "stages": [
+      {
+        "index": 0,
+        "name": "day",
+        "at_fraction": 0,
+        "world_effect": "The landing is damaged."
+      },
+      {
+        "index": 1,
+        "name": "evening",
+        "at_fraction": 1,
+        "world_effect": "The watch reassesses the crossing."
+      }
+    ]
+  },
+  "acts": [
+    {
+      "act": 1,
+      "tone_note": "Ordinary work and disagreement. No forced resolution."
+    }
+  ]
+}
