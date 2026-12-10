@@ -158,3 +158,58 @@ class NativeRouteTests(unittest.TestCase):
         finally:
             bound.close()
             world.bus.close()
+
+
+    def test_detached_legacy_topology_keeps_cyrillic_names_and_no_invented_edges(self):
+        from test_canon_migration_geography import geography_fixture
+        from test_canon_migration_mapping import pack
+        from integrations.canon_migration_mapping import prepare_mapping
+        from integrations.canon_migration_geography import prepare_geography,review_route_durations
+        from integrations.adventure_migration_topology import build_topology
+        data=geography_fixture()
+        data["places"][0]["name"]="Гавань"
+        data["places"][1]["name"]="Холм"
+        data["travel_routes"]=[]
+        capture=pack(data)
+        identities=prepare_mapping(capture,identities={"human":"Путник","n1":"Моряк","n2":"Писарь"},
+            reviewer="fixture identity review")
+        mapping=prepare_geography(capture,reviewer="fixture geography review")
+        rp=review_route_durations(capture,mapping,locations={"harbor":"harbor","hill":"hill"},
+            reviews=[],reviewer="fixture no current routes")
+        world,guard=build_topology(capture,mapping,rp,identities,scope="synthetic")
+        try:
+            self.assertEqual(world.player_name,"Путник")
+            self.assertEqual(world.get_location("harbor").name,"Гавань")
+            self.assertEqual(world.get_location("hill").name,"Холм")
+            self.assertEqual(world.player_location_id,"harbor")
+            self.assertEqual(set(world.to_dict()["locations"]),{"harbor","hill"})
+            self.assertEqual(guard.snapshot_routes(),[])
+            with self.assertRaises(RouteViolation):
+                world.move_entity("Путник","hill")
+            self.assertEqual(world.clock_minutes,0)
+        finally:
+            guard.close()
+            world.bus.close()
+        bad=review_route_durations(capture,mapping,locations={"harbor":"Гавань","hill":"Холм"},
+            reviews=[],reviewer="fixture bad slugs")
+        with self.assertRaises(ValueError):
+            build_topology(capture,mapping,bad,identities,scope="synthetic")
+        # A reviewed current route may be represented; historical travel
+        # records still cannot produce additional edges or reverse routes.
+        data=geography_fixture()
+        capture=pack(data)
+        identities=prepare_mapping(capture,identities={"human":"Traveler","n1":"Sailor","n2":"Clerk"},
+            reviewer="fixture identity")
+        mapping=prepare_geography(capture,reviewer="fixture geography")
+        row=next(r for r in mapping["packet"]["routes"] if r["id"]=="foot")
+        rp=review_route_durations(capture,mapping,locations={"harbor":"harbor","hill":"hill"},
+            reviews=[{"route":"foot","source_hash":row["source_hash"],"minutes":60,"evidence":"fixture duration"}],
+            reviewer="fixture route review")
+        world,guard=build_topology(capture,mapping,rp,identities,scope="synthetic")
+        try:
+            self.assertEqual(world.get_location("harbor").exits,{"hill":"hill"})
+            self.assertEqual(world.get_location("hill").exits,{})
+            self.assertEqual(len(guard.snapshot_routes()),1)
+        finally:
+            guard.close()
+            world.bus.close()
