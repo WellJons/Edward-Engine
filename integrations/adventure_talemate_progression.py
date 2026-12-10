@@ -47,9 +47,11 @@ def prepare(world,*,actor,reviewed_hashes,reviewer,scope):
     own=physical["profiles"][actor]["abilities"]
     known={k:{"status":v["status"],"limits":v["limits"]} for k,v in own.items()
            if v["status"] in ("established","conditional")}
+    conditions=[{k:i[k] for k in ("description","kind","blocks","lost_parts")}
+        for i in physical["injuries"] if i["actor"]==actor and i["recovered"] is None]
     return _seal({"scope":scope,"world":world["sha256"],"minute":w["minute"],
         "actor":actor,"is_player":actor==w["player"],"sources":sources,
-        "abilities":known,"reviewer":reviewer})
+        "abilities":known,"own_conditions":conditions,"reviewer":reviewer})
 
 def _check_brief(world,brief):
     p=brief["packet"]
@@ -127,7 +129,8 @@ async def propose(world,brief,*,scene,scope):
         "what changed, its limits and causal basis. Existing power has no arbitrary level cap, "
         "but extraordinary transformations require explicit evidence and do not imply immortality. "
         "Never declare an ability acquired, remove injury or grant resources. "
-        "All changes remain proposals pending independent world review.")
+        "All changes remain proposals pending independent world review. "
+        "Current own physical conditions: "+__import__("json").dumps(p["own_conditions"],ensure_ascii=False))
     native=await agent.determine_character_development(character,instructions=instructions)
     calls=_calls(native)
     if character.model_dump(mode="json")!=before:
@@ -186,7 +189,11 @@ def stage_ability(world,brief,proposal,*,uid,profile,basis,source_id,reviewer,pr
     if model_profile(world["packet"])!={"mode":"fixture"}:
         raise ValueError("Only fixture world forks are qualified")
     ability=name[9:]
-    ref="native-progression:"+digest(source)
+    if ability!=ability.strip():
+        raise ValueError("Exact ability name required")
+    # Keep the actual physical source and the selected proposal bound in
+    # the acquisition receipt. A model's prose is not an authoritative profile.
+    ref="native-progression:"+digest(source)+":"+proposal["hash"]
     record=copy.deepcopy(profile)|{"source":ref}
     ident="integration-test-progression-"+digest({"brief":brief["hash"],"uid":uid})[:30]
     session=restore(copy.deepcopy(world),factory=factory or (lambda:fixture_factory([])),scope=scope)

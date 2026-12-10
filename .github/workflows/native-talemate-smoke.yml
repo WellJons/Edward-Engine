@@ -123,18 +123,24 @@ jobs:
           cp ../../tests/native_talemate_courier.py tests/test_edward_native_courier.py
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_courier.py
 
-      - name: Generate exact native character practice evidence
-        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_progression_handoff generate --world "${{ runner.temp }}/progression-world.json" --request "${{ runner.temp }}/progression-request.json"
+      - name: Generate exact native character development evidence
+        run: |
+          PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_progression_handoff --out "${{ runner.temp }}/progression-input.json"
+          PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_progression_handoff --kind transformation --out "${{ runner.temp }}/transformation-input.json"
       - name: Original Talemate progression suggestions only
         working-directory: vendor/talemate
         env:
-          EDWARD_PROGRESSION_REQUEST: "${{ runner.temp }}/progression-request.json"
+          EDWARD_PROGRESSION_INPUT: "${{ runner.temp }}/progression-input.json"
           EDWARD_PROGRESSION_PROPOSAL: "${{ runner.temp }}/progression-proposal.json"
+          EDWARD_PROGRESSION_INPUT_TRANSFORMATION: "${{ runner.temp }}/transformation-input.json"
+          EDWARD_PROGRESSION_PROPOSAL_TRANSFORMATION: "${{ runner.temp }}/transformation-proposal.json"
         run: |
           cp ../../tests/native_talemate_progression.py tests/test_edward_native_progression.py
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_progression.py
       - name: Review native progression and restore independently in Adventure
-        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_progression_handoff verify --world "${{ runner.temp }}/progression-world.json" --request "${{ runner.temp }}/progression-request.json" --proposal "${{ runner.temp }}/progression-proposal.json"
+        run: |
+          PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_progression_handoff --input "${{ runner.temp }}/progression-input.json" --proposal "${{ runner.temp }}/progression-proposal.json" --out "${{ runner.temp }}/progression-reviewed.json"
+          PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_progression_handoff --input "${{ runner.temp }}/transformation-input.json" --proposal "${{ runner.temp }}/transformation-proposal.json" --out "${{ runner.temp }}/transformation-reviewed.json"
 
       - name: Run unified native session qualification command
         run: |
