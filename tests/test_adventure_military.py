@@ -517,7 +517,7 @@ class MilitaryTests(unittest.TestCase):
 
     def test_native_successor_handoff_preserves_own_memory_without_old_player_knowledge(self):
         from scripts.native_session_rehearsal import initial,snapshot,close
-        from integrations.adventure_successor import prepare_handoff,build_detached_human
+        from integrations.adventure_successor import prepare_handoff,build_detached_human,review_perspective
         from integrations.adventure_turn_review import prepare_successor
         from examples.adventure import roster_manager
         from concordia.typing.entity import free_action_spec
@@ -567,6 +567,15 @@ class MilitaryTests(unittest.TestCase):
                 self.assertNotIn("MERA_PRIVATE_516",str(roster_manager.extract_entity_memories(human)))
                 human.act(free_action_spec(call_to_action="What does {name} do?",tag="diagnostic"))
                 self.assertEqual(actions,[])
+                perspective=review_perspective(base,handoff,selection=selection,
+                    reviewed_hashes=[digest(marker)],reviewer="fixture exact own recollection",scope="synthetic")["packet"]
+                self.assertEqual(perspective["memories"],[{"hash":digest(marker),"text":marker}])
+                self.assertNotIn("FORMER_PLAYER_SECRET_442",str(perspective))
+                self.assertNotIn("MERA_PRIVATE_516",str(perspective))
+                self.assertNotIn("emotional_state",perspective)
+                with self.assertRaises(ValueError):
+                    review_perspective(base,handoff,selection=selection,
+                        reviewed_hashes=[digest("FORMER_PLAYER_SECRET_442")],reviewer="fixture",scope="synthetic")
                 changed=copy.deepcopy(handoff)
                 changed["packet"]["actor"]="Mera"
                 changed["hash"]=digest(changed["packet"])
