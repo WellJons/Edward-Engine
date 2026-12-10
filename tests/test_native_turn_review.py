@@ -211,3 +211,80 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertNotIn(marker,str(sim.observation_queue.get_all().get("Mera",[])))
         finally:
             close(session)
+
+
+    def test_native_independent_deadlines_survive_restore_without_global_finale(self):
+        import json
+        from examples.adventure.story_state import Storylet
+        from scripts.native_session_rehearsal import initial,close,snapshot,factory
+        from integrations.adventure_checkpoint import restore
+        session=initial([])
+        fork=None
+        try:
+            world=session[0].ledger
+            start=world.clock_minutes
+            loc="watch_house"
+            # An old short-adventure countdown must not end the saga or
+            # broadcast its authored secret atmosphere.
+            world.story.doom.total_minutes=10
+            world.story.tone.doom_hard=True
+            world.story.doom.stages[-1].world_effect="PRIVATE_GLOBAL_DOOM_814"
+            keys={name:"edward.offscreen."+name for name in
+                  ("pledge","council","cancelled","expired","unsafe")}
+            for key in keys.values():
+                world.set_world_fact(key,"open")
+            def add(name,due,value,extra=(),effects=None):
+                key=keys[name]
+                beat=Storylet(id="deadline_"+name,trigger="doom",once=True,
+                    tags=["edward-timed"],beat="PRIVATE_TIMED_BEAT_"+name,
+                    preconditions=[{"location_is":loc},{"clock_minute_gte":due},
+                                   {"fact_is":[key,"open"]},*extra],
+                    effects=effects if effects is not None else [{"set_fact":[key,value]}])
+                world.story.storylets[beat.id]=beat
+            add("pledge",start+10,"lapsed")
+            add("council",start+20,"convened",
+                extra=[{"fact_is":[keys["pledge"],"lapsed"]}])
+            add("cancelled",start+10,"lapsed")
+            add("expired",start+12,"occurred",extra=[{"clock_minute_lt":start+15}])
+            add("unsafe",start+10,"closed",effects=[{"end_run":"failure"}])
+            # Deliberately separate an independent cancelled cause.
+            world.set_world_fact(keys["cancelled"],"fulfilled")
+            world.advance_clock(9)
+            self.assertEqual(world.to_dict()["world_facts"][keys["pledge"]],"open")
+            saved=snapshot(session)
+            fork=restore(json.loads(json.dumps(saved)),factory=lambda:factory([]),scope="synthetic")
+            w=fork[0].ledger
+            self.assertEqual(w.clock_minutes,start+9)
+            w.advance_clock(1)
+            facts=w.to_dict()["world_facts"]
+            self.assertEqual(facts[keys["pledge"]],"lapsed")
+            self.assertEqual(facts[keys["council"]],"open")
+            self.assertEqual(facts[keys["cancelled"]],"fulfilled")
+            self.assertFalse(w.story.ended)
+            self.assertEqual(world.to_dict()["world_facts"][keys["pledge"]],"open")
+            w.advance_clock(10)  # expired interval is not reconstructed
+            self.assertEqual(w.to_dict()["world_facts"][keys["council"]],"convened")
+            self.assertEqual(w.to_dict()["world_facts"][keys["expired"]],"open")
+            self.assertEqual(w.to_dict()["world_facts"][keys["unsafe"]],"open")
+            w.advance_clock(1)
+            events=[e for e in w.get_narrative_log() if e["kind"]=="timed_resolution"]
+            self.assertEqual([json.loads(e["text"])["beat"] for e in events],
+                             ["deadline_pledge","deadline_council"])
+            self.assertEqual([json.loads(e["text"])["minute"] for e in events],
+                             [start+10,start+20])
+            self.assertTrue(all(e["location_id"]==loc for e in events))
+            self.assertFalse(w.story.ended)
+            self.assertNotIn("PRIVATE_GLOBAL_DOOM_814",w.build_scene_context())
+            self.assertNotIn("PRIVATE_TIMED_BEAT",w.build_scene_context())
+            self.assertNotIn("PRIVATE_TIMED_BEAT",str(w.get_narrative_log()))
+            self.assertNotIn("deadline_council",str(fork[0].observation_queue.get_all()))
+            saved2=snapshot(fork)
+            close(fork)
+            fork=None
+            fork=restore(json.loads(json.dumps(saved2)),factory=lambda:factory([]),scope="synthetic")
+            fork[0].ledger.advance_clock(1)
+            self.assertEqual(sum(e["kind"]=="timed_resolution"
+                for e in fork[0].ledger.get_narrative_log()),2)
+        finally:
+            if fork: close(fork)
+            close(session)
