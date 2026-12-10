@@ -92,3 +92,37 @@ def checked_public_text(policy,text):
         if not a["name_known"] and _contains_identity(text,a):
             raise ValueError("Undisclosed identity in public projection")
     return text
+
+
+def bind_encounter(capture,identities,plan,source,review,*,scope):
+    """Tie complete placed roster review to an exact stopped plan."""
+    if scope!="synthetic":
+        raise ValueError("Canonical encounter not activated")
+    p=plan["packet"]
+    if (digest(p)!=plan["hash"] or p["capture"]!=capture["hash"] or p["identities"]!=identities["hash"]
+        or p["boundary"]!=source["packet"]["boundary"] or p["canonical_activation_allowed"] is not False):
+        raise ValueError("Encounter belongs to another source plan")
+    q=review["packet"]
+    if review!=review_encounter(capture,identities,source,decisions=q["decisions"],reviewer=q["reviewer"]):
+        raise ValueError("Changed encounter review")
+    actors={a["actor"]:a for a in q["actors"]}
+    placed={a["actor"]:a for a in p["seeds"]}
+    if not set(placed)<=set(actors):
+        raise ValueError("Every placed NPC requires an explicit encounter disposition")
+    for a in placed.values():
+        reviewed=actors[a["actor"]]
+        if (reviewed["native_name"]!=a["native_name"]
+            or (reviewed["access"] in ("same_room","adjacent_visible") and a["location"]!=p["player_location"])):
+            raise ValueError("Native placement differs from reviewed encounter")
+    # Include explicitly withheld identities even for unplaced actors.
+    # An unreviewed NPC may not silently become publicly known by default.
+    hidden=[a for a in source["packet"]["candidates"] if a["controller"]=="world"
+        and (a["actor"] not in actors or not actors[a["actor"]]["name_known"])]
+    return _seal({"scope":scope,"capture":capture["hash"],"plan":plan["hash"],
+        "source":source["hash"],"review":review,"hidden":hidden,
+        "status":"private_fixed_encounter_policy","canonical_activation_allowed":False})
+
+def verify_bound_encounter(capture,identities,plan,source,binding,*,scope):
+    if binding!=bind_encounter(capture,identities,plan,source,binding["packet"]["review"],scope=scope):
+        raise ValueError("Changed encounter binding")
+    return binding["packet"]
