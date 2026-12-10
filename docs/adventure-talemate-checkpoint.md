@@ -55,3 +55,44 @@ world restore with the matching factory, completes the journey after its
 remaining time, verifies the shipment and report, and checks that no extra
 provisions are consumed. No real model or canon involved. This round trip
 is still not an atomic multi-store transaction or continuous narrator loop.
+
+
+## Cumulative native session rehearsal (2026-12-10)
+
+First-play gate: use the original Adventure human input, asynchronous play
+loop and saved state, not a bespoke turn engine. The original Talemate
+Scene.insert_message_at, TimePassageMessage, perspective APIs and
+load_scene_from_data continue a restored native scene. The new bounded
+schema-2 session envelope links the existing native checkpoints and reviewed
+turns rather than storing another narrative or clock implementation.
+
+`python -m scripts.native_session_rehearsal --out external-runtime/adventure/native-session.json`
+runs in the fully prepared Concordia environment. It attaches emotional
+NPC components, physical context, resources, route/journey binding, private
+notice transport and macro clock before the first turn. A deterministic
+fixture model supplies two admissible nonmovement actions and one rejected
+unauthorized movement proposal between them. The rejected branch cannot be
+captured, and the next turn restores the previously approved native world
+with fresh human input. The first turn and the final world are exported
+privately; the fixture review does not generalize to real model output.
+
+The cross-engine CI imports the first reviewed turn into Talemate, restores
+the first paired native checkpoint, appends the second reviewed turn with
+a native time passage derived from the exact world boundary, then saves
+and restores the cumulative native scene. Every approved human action must
+match the actual world journal; no skipped/unreviewed human action, changed
+source, changed time passage or extra archive message is permitted. The
+first session source IDs and exact messages remain intact. Each turn also
+runs through the original narrator prompt with a mocked model response;
+drafts are not inserted into the approved history. The final paired save
+is passed back to a fresh Concordia process for a third human turn.
+
+The Concordia two-turn rehearsal passed in native CI 227dc06c
+(48511154875). The cumulative Talemate pipeline and subsequent third-turn
+restore are separate updated CI coverage. This is a bounded eight-turn
+synthetic archive (no journal eviction); not a continuous interactive
+narrator process, real-model rehearsal, canonical migration, independent
+semantic review or atomic multi-store publication. The elapsed time
+message represents the difference between reviewed boundaries, not exact
+subscene action timing. The fixed fixture cannot establish narrative
+quality, autonomous offscreen macro behavior, or model performance.
