@@ -220,6 +220,8 @@ class MacroTests(unittest.TestCase):
             restored=MacroBinding.restore(fresh,saved,scope="synthetic")
             roundtrip=restored.snapshot()
             self.assertIsNone(compare_saved_macro(saved,roundtrip))
+            self.assertIsNone(compare_saved_macro(saved,restored.snapshot()))
+            self.assertIsNone(compare_saved_macro(saved,macro.snapshot()))
             native=json.loads(saved["native_checkpoint_json"])
             reordered=copy.deepcopy(saved)
             reordered["native_checkpoint_json"]=json.dumps(native,sort_keys=True)
