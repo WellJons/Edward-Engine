@@ -80,7 +80,15 @@ class MilitaryTests(unittest.TestCase):
                 stage_commander_initiative(result["world"],**cmd)
             with self.assertRaises(ValueError):
                 stage_commander_initiative(p["world"],**(cmd|{"formation":"another_formation"}))
-            command=stage_commander_initiative(p["world"],**cmd)["packet"]
+            from integrations.adventure_agenda import discover,stage
+            before_agenda=discover(result["world"],boundary="continue_world",scope="synthetic")
+            self.assertFalse(any(o["kind"]=="commander_initiative" for o in before_agenda["packet"]["options"]))
+            agenda=discover(p["world"],boundary="continue_world",scope="synthetic")
+            choices=[o for o in agenda["packet"]["options"] if o["kind"]=="commander_initiative"]
+            self.assertEqual(len(choices),1)
+            picked=stage(p["world"],agenda,choice=choices[0]["id"],
+                reviewer="fixture: world-only initiative",scope="synthetic")["packet"]
+            command=picked["result"]["packet"]
             self.assertEqual(command["actor"],"Tarin")
             self.assertEqual(command["step"]["human_steps"],0)
             self.assertFalse(command["publication_allowed"])
@@ -263,7 +271,18 @@ class MilitaryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stage_arrival(snapshot(traveling),**arrival_kw)
             advance_world_step(a,minutes=1,scope="synthetic")
-            done=stage_arrival(snapshot(traveling),**arrival_kw)["packet"]
+            from integrations.adventure_agenda import discover,stage
+            ready=snapshot(traveling)
+            agenda=discover(ready,boundary="continue_world",scope="synthetic")
+            choice=next(o for o in agenda["packet"]["options"] if o["kind"]=="formation_arrival")
+            stopped=discover(ready,boundary="player_decision",scope="synthetic")
+            self.assertEqual(stopped["packet"]["options"],[])
+            with self.assertRaises(ValueError):
+                stage(ready,stopped,choice=choice["id"],reviewer="fixture review",scope="synthetic")
+            with self.assertRaises(ValueError):
+                stage(departed["world"],agenda,choice=choice["id"],reviewer="fixture review",scope="synthetic")
+            done=stage(ready,agenda,choice=choice["id"],reviewer=arrival_kw["reviewer"],
+                scope="synthetic")["packet"]["result"]["packet"]
             self.assertEqual(done["trip"]["status"],"arrived")
             self.assertEqual(done["trip"]["arrived"]-done["trip"]["started"],35)
             arrived=restore(done["world"],factory=lambda:factory([]),scope="synthetic")
