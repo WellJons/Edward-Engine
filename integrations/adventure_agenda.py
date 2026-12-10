@@ -255,3 +255,112 @@ def stage_no_development(base,agenda,*,choice,reason,reviewer,scope,factory=None
             "receipt":receipt,"status":"candidate_needs_director_review","publication_allowed":False})
     finally:
         close(session)
+
+
+def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=None):
+    """Bounded private multi-step chain; caller owns independent review.
+
+    The callback receives exact private candidate and current checkpoint
+    copies, not public/shared provider input. It returns an explicitly
+    bound decision; no arbitrary world replacement is accepted. A rejected
+    step never advances the accepted checkpoint. A psychological proposal
+    pauses for the existing detached Talemate process unless the reviewer
+    explicitly confirms that no durable development occurred. No publication
+    or paired narrative archive is performed by this function.
+    """
+    from integrations.adventure_turn_review import approve_autonomous,_native_ledger
+    from integrations.adventure_talemate_checkpoint import match_journal_extension
+    if (scope!="synthetic" or boundary not in ("continue_world","player_decision","successor_choice")
+        or type(limit) is not int or not 1<=limit<=8 or not callable(review)
+        or not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>256):
+        raise ValueError("Bounded independently reviewed synthetic sequence required")
+    current=copy.deepcopy(base)
+    steps=[]
+    visible=[]
+    status="budget_exhausted"
+    pending=None
+    for _ in range(limit):
+        agenda=discover(current,boundary=boundary,scope=scope,factory=factory)
+        p=agenda["packet"]
+        if p["status"]!="ready":
+            status=p["status"]
+            break
+        choice=p["options"][0]
+        candidate=stage(current,agenda,choice=choice["id"],reviewer=reviewer,
+            scope=scope,factory=factory)
+        # A separate host review, never a self-approval inferred from the
+        # model response or simply because stage() returned successfully.
+        decision=review(copy.deepcopy(current),copy.deepcopy(candidate))
+        if (not isinstance(decision,dict)
+            or set(decision)!={"candidate_hash","decision","boundary","evidence","visible"}
+            or decision["candidate_hash"]!=candidate["hash"]
+            or decision["decision"] not in ("accept","reject","defer","no_development")
+            or decision["boundary"] not in ("continue_world","player_decision","successor_choice")
+            or not isinstance(decision["evidence"],str) or not decision["evidence"].strip()
+            or len(decision["evidence"])>1000 or not isinstance(decision["visible"],dict)):
+            raise ValueError("Exact independent candidate review required")
+        d=decision["decision"]
+        if d in ("reject","defer"):
+            if decision["visible"]:
+                raise ValueError("Rejected or deferred candidate has no approved observations")
+            status="review_rejected" if d=="reject" else "review_deferred"
+            pending=candidate
+            break
+        kind=choice["kind"]
+        payload=candidate["packet"]["result"]
+        approval=None
+        if kind=="psychology_proposal":
+            if d!="no_development":
+                if decision["visible"]:
+                    raise ValueError("Psychology proposals are private")
+                status="psychology_proposal_pending"
+                pending=candidate
+                break
+            if decision["visible"]:
+                raise ValueError("Private no-development review cannot publish observations")
+            resolved=stage_no_development(current,agenda,choice=choice["id"],
+                reason=decision["evidence"],reviewer=reviewer,scope=scope,factory=factory)
+            world=resolved["packet"]["world"]
+            approval=resolved["hash"]
+        elif d!="accept":
+            raise ValueError("No-development decision requires a personal opportunity")
+        elif kind=="formation_arrival":
+            if decision["visible"]:
+                raise ValueError("Aggregate arrival review is private, not witnessed narration")
+            world=payload["packet"]["world"]
+            approval=payload["hash"]
+        else:
+            auto=(payload["packet"]["candidate"] if kind=="commander_initiative"
+                  else payload["candidate"])
+            world=auto["packet"]["world"]
+            approved=approve_autonomous(auto,base=current,world_hash=world["sha256"],
+                reviewed_hashes=decision["visible"],boundary=decision["boundary"],
+                evidence=decision["evidence"],scope=scope)
+            approval=approved["sha256"]
+            visible.extend(approved["packet"]["visible"])
+        old,old_log=native_journal(current)
+        new,new_log=native_journal(world)
+        before,after=_native_ledger(old),_native_ledger(new)
+        if (world["sha256"]==current["sha256"] or new["minute"]<old["minute"]
+            or new["player"]!=old["player"] or model_profile(new)!=model_profile(old)
+            or any(before[k]!=after[k] for k in ("player_location_id","player_inventory","player_status"))):
+            raise ValueError("Sequence changed protected player state or did not progress")
+        added=match_journal_extension(old_log,new_log) if old_log else new_log
+        if any(e["kind"]=="player_action" for e in added):
+            raise ValueError("Sequence cannot invent a human action")
+        dead=any(x["actor"]==new["player"] for x in (new.get("physical") or {}).get("deaths",[]))
+        boundary=decision["boundary"]
+        if dead:
+            boundary="successor_choice"
+        elif boundary=="successor_choice":
+            raise ValueError("Living player cannot require successor selection")
+        steps.append({"kind":kind,"choice":choice["id"],"base":current["sha256"],
+            "candidate":candidate["hash"],"approval":approval,"review":copy.deepcopy(decision),
+            "world":world["sha256"]})
+        current=copy.deepcopy(world)
+        if boundary!="continue_world":
+            status=boundary
+            break
+    return _seal({"scope":scope,"base":base["sha256"],"world":current,
+        "steps":steps,"visible":visible,"pending":pending,"status":status,
+        "boundary":boundary,"publication_allowed":False})
