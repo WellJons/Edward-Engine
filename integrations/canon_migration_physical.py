@@ -144,3 +144,35 @@ def physical_summary(mapping):
         "unresolved":sum(bool(r["issues"]) for r in p["capabilities"]),"calibrations":len(p["calibrations"]),
         "actors_with_physical_fields":sum(bool(r["physical_fields"]) for r in p["conditions"]),
         "legacy_wounds":len(p["legacy_physical_records"]["wounds"]),"canonical_activation_allowed":False}
+
+
+def review_condition(capture,identities,mapping,*,actor,field,source_hash,blocks,
+                     prevents_movement,min_recovery_minutes,evidence,reviewer):
+    """Preserve an independently established current effect, not its onset.
+
+    Unknown, recovered, or merely historical conditions are not eligible
+    unless a reviewer establishes a present limitation from the exact source.
+    No duration, lost body part or historical attacker is inferred.
+    """
+    if mapping!=prepare_physical(capture,identities,reviewer=mapping["packet"]["reviewer"]):
+        raise ValueError("Stale physical migration mapping")
+    a=next((x for x in mapping["packet"]["conditions"] if x["actor"]==actor),None)
+    if a is None or a["alive"] is not True or field not in a["physical_fields"]:
+        raise ValueError("Expected living source actor and exact physical field")
+    source={"actor":actor,"field":field,"value":a["physical_fields"][field],"actor_hash":a["actor_hash"]}
+    value=source["value"]
+    if (source_hash!=digest(source) or not isinstance(value,str) or not value.strip()
+        or len(value.strip())>4000 or not isinstance(blocks,list)
+        or any(not isinstance(b,str) or not b.strip() or b!=b.strip() or len(b)>256 for b in blocks)
+        or len(set(blocks))!=len(blocks) or type(prevents_movement) is not bool
+        or (min_recovery_minutes is not None and (type(min_recovery_minutes) is not int
+            or not 1<=min_recovery_minutes<=525600))
+        or not isinstance(evidence,str) or not evidence.strip() or len(evidence)>256 or evidence!=evidence.strip()
+        or not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>500):
+        raise ValueError("Explicit current physical effect review required")
+    # Keep an unknown recovery horizon distinct from a claim of permanent injury.
+    return _seal({"capture":capture["hash"],"identities":identities["hash"],"mapping":mapping["hash"],
+        "actor":actor,"native_name":a["native_name"],"field":field,"source_hash":source_hash,
+        "blocks":sorted(blocks),"prevents_movement":prevents_movement,"min_recovery_minutes":min_recovery_minutes,
+        "evidence":evidence,"reviewer":reviewer,"description":value.strip(),
+        "status":"private_reviewed_prior_condition","publication_allowed":False})
