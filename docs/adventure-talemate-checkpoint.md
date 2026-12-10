@@ -1149,3 +1149,49 @@ on 7601b382 passed. The new native suite and cross-engine
 qualification (48595561500 and 48595561461) were still running
 when this entry was drafted; verify results before calling them
 passed. No live model or canonical data used.
+
+
+## Saga quality gate and continuity across scene fragments
+
+All four CI workflows on 1d6468b1 passed (including the stopped autonomous
+world step and successor-selection preflight). That is not live controller
+migration. 1ab69ebc records the future private LAN client plan, no frontend.
+
+467bd4be, a4c7e84f: the new native scene-quality adapter reuses the existing
+core.direction and core.continuity contracts. It binds a reviewed native
+turn, exact retained approved history, individual witnesses/communication
+modes, previous emotional pressure and earned motif setup to a trusted
+director brief. Native NPC performers may not be omitted. The review
+requires explicit judgments for eleven criteria: agency, knowledge,
+identity, emotional debt, event weight, initiative, variety, payoff,
+immersion, endpoint, causality. Each judgment cites an exact draft excerpt.
+A failed criterion or incompatible reviewed communication mode rejects
+publication. A structurally valid but emotionally flattened passage is
+not automatically accepted. prepare_next derives pressure and recent
+modes from an exact immediately preceding quality approval, not a fresh
+model's guess. Witness knowledge and source applicability still need
+trusted review; retained viewer history does not prove a witness knew it.
+
+aefaa346: the original Talemate narrator receives earlier already approved
+observations of the current scene, within a bounded token budget, rather
+than isolated fragments with no immediate continuity. No future source
+or private state is added. Russian rendering instructions favor immediate
+experience and grounded emotion, not invented drama or a recap.
+Verbatim resolved NPC behavior remains unchanged; source-level mistakes
+must be corrected in a disposable native candidate, not hidden by prose.
+
+2ebf2329 tests the strict saga readout on the actual native paired save:
+a rejected or legacy diagnostic receipt cannot publish through this path.
+All four workflows on this version passed. 2eb7a339 and cf2641e3 add
+14 synthetic regression cases for the failure classes and a native
+prompt-context test. Engine tests on cf2641e3 passed on Windows and Linux
+(351 discovered tests, including all 14 quality cases; native-only
+tests can be skipped). Native Talemate 48602802003 still running at
+documentation time; earlier real paired-save smoke 48602184168 passed.
+45b65769 adds the director-private CLI scripts.native_scene_quality
+(prepare, review, readout). It is synthetic and rejects continuation
+without prior quality files. A separate model-based reviewer, live canon
+source import, autonomous selection of emotional debts/opportunities,
+and a production caller that always uses this strict path remain open.
+Neither a hash, reviewer attestation, nor a passing fixture proves
+dramatic quality on a real model. No real saga content, DB or PC changes.
