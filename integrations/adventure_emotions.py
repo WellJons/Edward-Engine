@@ -12,7 +12,7 @@ EMOTIONAL_KEYS=("RelevantMemories","WorkingMemory","EmotionalExperience",
 
 def make_emotional_adventure(*, model, player_act_component, bible, scope,
                               embedder=None, player_name="Diagnostic traveler",
-                              max_hot_npcs=2,max_warm_npcs=1):
+                              max_hot_npcs=2,max_warm_npcs=1,physical_context=False):
     """Build a fresh synthetic simulation; use the same factory on restore.
 
     This pinned Adventure version has extra_components on NpcEntity but
@@ -22,6 +22,8 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
     """
     if scope!="synthetic" or not str(getattr(bible,"title","")).startswith("NONCANONICAL:"):
         raise ValueError("Only a marked noncanonical diagnostic WorldBible is allowed")
+    if type(physical_context) is not bool:
+        raise ValueError("Explicit physical context configuration required")
     if not bible.seed_npcs:
         raise ValueError("Diagnostic requires authored NPC seeds")
     from examples.adventure import adventure_prefab
@@ -61,6 +63,9 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
                     "SelfPerception":question_of_recent_memories.SelfPerception(
                         model=model,components=["WorkingMemory"],num_memories_to_retrieve=10),
                 }
+                if physical_context:
+                    from integrations.adventure_physical import PHYSICAL_REPORT_KEY,make_own_physical_component
+                    extra[PHYSICAL_REPORT_KEY]=make_own_physical_component(self.ledger,record.name)
                 npc=adventure_prefab.NpcEntity(params={
                     "name":record.name,"record":record,"bus":self.ledger.bus,
                     "ledger":self.ledger,"latency_tracker":self.latency_tracker,
