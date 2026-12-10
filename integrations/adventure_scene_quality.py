@@ -18,6 +18,8 @@ CRITERIA={
     "agency":"No new voluntary protagonist action, promise, thought or decision.",
     "knowledge":"Only personally available knowledge; rumors remain claims.",
     "identity":"Established speech mode, voice, behavior and relationships remain distinct.",
+    "character_discovery":"Reveal new characters by observable conduct, voice, actions and earned introductions; never expose private traits, goals, hidden power or dossier.",
+    "felt_danger":"Serious danger has grounded visible stakes, uncertainty, tactics and consequences; no automatic victory, random nerf, prescribed fear or invented harm.",
     "emotional_debt":"Earned history changes individual reactions; no premature debrief.",
     "event_weight":"Revelations, loss, battles and miracles receive earned scale and consequences.",
     "initiative":"NPCs and institutions have own goals and initiative, not an obedient chorus.",
@@ -35,7 +37,48 @@ def _seal(p):
     p=copy.deepcopy(p)
     return {"packet":p,"hash":digest(p)}
 
-def prepare(context,*,witnesses,motifs,previous_pressure,recent_modes):
+def turning_points_from_world(context,world):
+    """Select exact private perception receipts for the current visible events.
+
+    Not a narrator input. Never infer that all local NPCs witnessed an event.
+    Recompute against the final native save at publication.
+    """
+    import json
+    from integrations.adventure_talemate_checkpoint import native_journal
+    from integrations.adventure_talemate_scene import _entry
+    from integrations.adventure_emotions import SALIENT_KINDS
+    c=checked_context(context)
+    turn=c["turn"]["packet"]
+    p,log=native_journal(world)
+    if p["player"]!=turn["viewer"] or p["minute"]!=turn["minute"]:
+        raise ValueError("Turning-point world and scene boundary mismatch")
+    sources={e["id"]:e for e in turn["consequences"]}
+    actual={e["id"]:e for e in log}
+    if any(i not in actual or _entry(actual[i])!=e for i,e in sources.items()):
+        raise ValueError("Turning-point scene source absent from native world")
+    selected=[]
+    seen=set()
+    for e in log:
+        if e["kind"]!="salience_review":
+            continue
+        r=json.loads(e["text"])
+        if r["source_id"] not in sources:
+            continue
+        source=sources[r["source_id"]]
+        key=(r["source_id"],r["viewer"])
+        if (set(r)!={"viewer","source_id","source_hash","kind","evidence"}
+            or r["viewer"]!=e["actor"] or r["source_hash"]!=digest(source)
+            or r["kind"] not in SALIENT_KINDS or e["id"]<=r["source_id"]
+            or e["location_id"]!=source["location_id"] or e["tick"]!=source["tick"]
+            or e["clock"]!=source["clock"] or key in seen):
+            raise ValueError("Invalid native turning-point receipt")
+        seen.add(key)
+        selected.append({k:r[k] for k in ("viewer","source_id","source_hash","kind")}
+                        |{"receipt_id":e["id"],"receipt_hash":digest(_entry(e))})
+    return selected
+
+
+def prepare(context,*,witnesses,motifs,previous_pressure,recent_modes,turning_points=None):
     """Reuse the existing dramatic contracts on actual approved native sources.
 
     Witness knowledge and prior-source applicability must be reviewed by the
@@ -63,6 +106,24 @@ def prepare(context,*,witnesses,motifs,previous_pressure,recent_modes):
             or any(not isinstance(i,str) or i not in earlier for i in w["personal_scenes"])):
             raise ValueError("Witness continuity requires actual retained sources and communication profile")
         normalized.append({k:v for k,v in w.items() if k not in ("communication","voice")})
+    if turning_points is None:
+        turning_points=[]
+    if not isinstance(turning_points,list) or len(turning_points)>128:
+        raise ValueError("Expected bounded reviewed turning points")
+    known={w["actor"]:w["known_events"] for w in normalized}
+    indexed={e["id"]:e for e in events}
+    seen_points=set()
+    for r in turning_points:
+        if (not isinstance(r,dict) or set(r)!={"viewer","source_id","source_hash","kind","receipt_id","receipt_hash"}
+            or type(r["source_id"]) is not int or r["source_id"] not in indexed
+            or r["source_hash"]!=digest(indexed[r["source_id"]])
+            or r["kind"] not in ("extraordinary","danger","loss","revelation","relationship")
+            or type(r["receipt_id"]) is not int or r["receipt_id"]<=r["source_id"]
+            or not isinstance(r["receipt_hash"],str) or len(r["receipt_hash"])!=64
+            or r["viewer"] not in known or r["source_id"] not in known[r["viewer"]]
+            or (r["viewer"],r["source_id"]) in seen_points):
+            raise ValueError("Confirmed turning-point witness omitted or source changed")
+        seen_points.add((r["viewer"],r["source_id"]))
     expected_speakers={e["actor"] for e in events if e["kind"]=="npc_resolution"}
     if not expected_speakers <= {w["actor"] for w in normalized}:
         raise ValueError("Visible native NPC speaker omitted from witness review")
@@ -77,14 +138,15 @@ def prepare(context,*,witnesses,motifs,previous_pressure,recent_modes):
     return _seal({"scope":"director_only","context_hash":context["hash"],
         "turn_hash":c["turn"]["hash"],"witnesses":witnesses,"motifs":motifs,
         "previous_pressure":previous_pressure,"recent_modes":recent_modes,
-        "direction":direction,"continuity":continuity})
+        "direction":direction,"continuity":continuity,"turning_points":turning_points})
 
 def _check_brief(context,brief):
     if not isinstance(brief,dict) or set(brief)!={"packet","hash"}:
         raise ValueError("Missing director brief")
     b=brief["packet"]
     if prepare(context,witnesses=b["witnesses"],motifs=b["motifs"],
-        previous_pressure=b["previous_pressure"],recent_modes=b["recent_modes"])!=brief:
+        previous_pressure=b["previous_pressure"],recent_modes=b["recent_modes"],
+        turning_points=b["turning_points"])!=brief:
         raise ValueError("Changed director brief or source context")
     return b
 
@@ -160,6 +222,9 @@ def readout(pair,context,brief,receipt):
     c=checked_context(context)
     if saved["turns"]!=[*c["prior"],c["turn"]]:
         raise ValueError("Saga context does not match approved native session")
+    b=_check_brief(context,brief)
+    if b["turning_points"]!=turning_points_from_world(context,saved["world"]):
+        raise ValueError("Omitted or changed actual turning-point witnesses")
     if (not isinstance(receipt,dict) or set(receipt)!={"packet","hash"}
         or digest(receipt["packet"])!=receipt["hash"]):
         raise ValueError("Saga quality approval required")
@@ -176,7 +241,8 @@ def readout(pair,context,brief,receipt):
     return approved_readout(pair,native)|{"quality_reviewed":True}
 
 
-def prepare_next(context,*,previous_context,previous_brief,previous_receipt,witnesses,motifs):
+def prepare_next(context,*,previous_context,previous_brief,previous_receipt,witnesses,motifs,
+                 turning_points=None):
     """Derive the next scene's pressure/modes from an exact prior approval.
 
     Previous emotional momentum must not be reset just because the next
@@ -199,4 +265,5 @@ def prepare_next(context,*,previous_context,previous_brief,previous_receipt,witn
         raise ValueError("Changed prior quality approval")
     modes=[*previous_brief["packet"]["recent_modes"],r["direction"]["mode"]][-5:]
     return prepare(context,witnesses=witnesses,motifs=motifs,
-        previous_pressure=r["continuity"]["exit_pressure"],recent_modes=modes)
+        previous_pressure=r["continuity"]["exit_pressure"],recent_modes=modes,
+        turning_points=turning_points)

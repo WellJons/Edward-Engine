@@ -127,6 +127,9 @@ async def render_isolated(turn,*,client,workspace,context=None,embedding_functio
         "silences, interrupted speech and consequences carry emotions when supported. "
         "Do not flatten a major event into a routine briefing, invent a reaction to increase drama, "
         "make everyone agree, invent knowledge, add a new decision for the protagonist, "
+        "Show unfamiliar characters through what the protagonist can see and hear, never a hidden dossier. "
+        "Use grounded stakes, uncertain outcomes and concrete sensory consequences for serious danger; "
+        "do not tell the player what to feel or create injuries, victory or defeat for effect. "
         "or resolve an unresolved threat. Earlier events are context, not events to repeat. "
         "Do not add an artificial question or game menu at the end.")
     editor=EditorAgent(client=client)

@@ -6,7 +6,7 @@ All private inputs and receipts remain director-side.
 """
 import argparse
 import json
-from integrations.adventure_scene_quality import prepare,prepare_next,review,readout
+from integrations.adventure_scene_quality import prepare,prepare_next,review,readout,turning_points_from_world
 from scripts.native_turn import read,write_new
 
 
@@ -19,6 +19,7 @@ def main():
     p.add_argument("--previous-context")
     p.add_argument("--previous-brief")
     p.add_argument("--previous-receipt")
+    p.add_argument("--world",help="Private approved native world checkpoint for exact turning-point receipts")
     p.add_argument("--out",required=True)
     r=sub.add_parser("review")
     for field in ("context","brief","draft","assessment","out"):
@@ -30,18 +31,20 @@ def main():
     context=read(a.context)
     if a.command=="prepare":
         inputs=read(a.inputs)
+        points=turning_points_from_world(context,read(a.world)) if a.world else []
         previous=[a.previous_context,a.previous_brief,a.previous_receipt]
         if any(previous):
             if not all(previous) or set(inputs)!={"witnesses","motifs"}:
                 parser.error("Continuation needs all prior review files and only new witness/motif inputs")
             result=prepare_next(context,previous_context=read(previous[0]),
-                previous_brief=read(previous[1]),previous_receipt=read(previous[2]),**inputs)
+                previous_brief=read(previous[1]),previous_receipt=read(previous[2]),
+                turning_points=points,**inputs)
         else:
             if set(inputs)!={"witnesses","motifs","previous_pressure","recent_modes"}:
                 parser.error("Explicit bootstrap direction inputs required")
             if context["packet"]["prior"]:
                 parser.error("Existing history requires the prior quality review for continuation")
-            result=prepare(context,**inputs)
+            result=prepare(context,turning_points=points,**inputs)
         status="director_brief"
     elif a.command=="review":
         result=review(context,read(a.brief),read(a.draft),**read(a.assessment))

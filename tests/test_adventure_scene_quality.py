@@ -155,3 +155,25 @@ class SagaQualityTests(unittest.TestCase):
         altered["hash"]=digest(altered["packet"])
         with self.assertRaises(ValueError):
             prepare_next(context,**(kw|{"previous_receipt":altered}))
+
+
+    def test_confirmed_turning_point_cannot_omit_actual_witness(self):
+        source=self.context["packet"]["turn"]["packet"]["consequences"][0]
+        point={"viewer":"Healer","source_id":5,"source_hash":digest(source),"kind":"extraordinary",
+            "receipt_id":8,"receipt_hash":"a"*64}
+        kw=dict(witnesses=self.witnesses,motifs=self.motifs,
+            previous_pressure="high",recent_modes=[],turning_points=[point])
+        with self.assertRaisesRegex(ValueError,"turning-point witness omitted"):
+            prepare(self.context,**kw)  # her knowledge currently lists only event 7
+        self.witnesses[0]["known_events"].append(5)
+        result=prepare(self.context,**kw)
+        self.assertEqual(result["packet"]["turning_points"],[point])
+        point["source_hash"]="wrong"
+        with self.assertRaisesRegex(ValueError,"turning-point witness omitted"):
+            prepare(self.context,**kw)
+
+    def test_dossier_and_empty_danger_rejected(self):
+        for k in ("character_discovery","felt_danger"):
+            self.assessment[k]["verdict"]="fail"
+        result=self.run_review()
+        self.assertEqual(result["failed"],["character_discovery","felt_danger"])
