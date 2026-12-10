@@ -14,6 +14,7 @@ from integrations.adventure_talemate_checkpoint import (
 )
 from integrations.adventure_checkpoint import _digest
 from integrations.adventure_turn_review import stage,approve,archive_candidate
+from integrations.adventure_narrative_context import export_context,checked_context
 from core.turns import digest
 from integrations.adventure_talemate_scene import draft_turn,review_draft,approved_readout
 from .test_edward_native_scene import mock_scene,active_context,narrator_agent,setup_agents
@@ -25,7 +26,7 @@ def source():
     return json.loads(Path(os.environ["EDWARD_NATIVE_SESSION"]).read_text(encoding="utf-8"))
 
 @pytest.mark.asyncio
-async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory):
+async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory,monkeypatch):
     data=source()
     first,second=data["turns"]
     viewer=first["packet"]["viewer"]
@@ -102,6 +103,42 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     assert approved_readout(pair,receipt)["player_action"]==p["action"]["text"]
     with pytest.raises(ValueError):
         approved_readout(first_pair,receipt)
+    context=export_context(candidate,approval,base=first_pair)
+    assert checked_context(context)["prior"]==[first]
+    assert checked_context(context)["turn"]==second
+    assert "REMOTE_PRIVATE_SESSION_478" not in json.dumps(context)
+    assert "UNREVIEWED_MOVEMENT_478" not in json.dumps(context)
+    assert "native_adventure" not in json.dumps(context)
+    changed=copy.deepcopy(context)
+    changed["packet"]["prior"]=[]
+    changed["hash"]=digest(changed["packet"])
+    with pytest.raises(ValueError):
+        checked_context(changed)
+    from talemate.client.ollama import OllamaClient
+    from scripts.native_narrator import render_local
+    seen=[]
+    async def response(self,prompt,*args,**kwargs):
+        seen.append(str(prompt))
+        return "The ferry fittings are visible."
+    monkeypatch.setenv("OLLAMA_HOST","http://127.0.0.1:11434")
+    monkeypatch.setattr(OllamaClient,"send_prompt",response)
+    rendered=await render_local(second,model="diagnostic",max_context=4096,context=context)
+    assert rendered["history_hash"]==digest([first])
+    assert seen
+    for prompt in seen:
+        assert first["packet"]["consequences"][0]["text"] in prompt
+        assert "REMOTE_PRIVATE_SESSION_478" not in prompt
+        assert "UNREVIEWED_MOVEMENT_478" not in prompt
+        assert "Observe the brass hinge." not in prompt
+    receipt=review_draft(second,rendered,reviewed_hash=digest(rendered),
+                        evidence="fixture:reviewed continuity",scope="synthetic")
+    assert approved_readout(pair,receipt)["revision"]==2
+    altered=copy.deepcopy(rendered)
+    altered["history_hash"]=digest([])
+    receipt=review_draft(second,altered,reviewed_hash=digest(altered),
+                        evidence="fixture:wrong history",scope="synthetic")
+    with pytest.raises(ValueError,match="history"):
+        approved_readout(pair,receipt)
     if os.getenv("EDWARD_SESSION_OUTPUT"):
         Path(os.environ["EDWARD_SESSION_OUTPUT"]).write_text(json.dumps(pair,allow_nan=False),encoding="utf-8")
 
