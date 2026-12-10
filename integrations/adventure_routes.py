@@ -235,6 +235,10 @@ class RouteBinding:
                 raise RouteViolation("Movement does not match the authorized delta")
             return self._original_move(entity_name,target)
 
+    def mandate_is(self,value,location,npc_name):
+        from integrations.adventure_offscreen import mandate_is
+        return mandate_is(self.world,value,location,npc_name)
+
     def shipment_delivered(self,value,location):
         from integrations.adventure_offscreen import shipment_delivered
         return shipment_delivered(self.world,value,location)
