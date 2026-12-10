@@ -1,0 +1,132 @@
+"""Native Adventure graph, clock and resource-binding route tests."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import unittest
+
+from integrations.adventure_routes import Route, RouteBinding, RouteViolation
+
+native = importlib.util.find_spec("concordia") is not None
+if os.getenv("EDWARD_REQUIRE_NATIVE_CONCORDIA") == "1" and not native:
+    raise RuntimeError("Native Concordia required")
+
+
+class ContractTests(unittest.TestCase):
+    def test_canon_disabled(self):
+        with self.assertRaises(RouteViolation):
+            RouteBinding(None,[],scope="canonical")
+
+
+@unittest.skipUnless(native,"Native Concordia dependency in dedicated CI")
+class NativeRouteTests(unittest.TestCase):
+    def world(self):
+        from examples.adventure.world_ledger import WorldLedger
+        world = WorldLedger(premise="Diagnostic only",player_name="Traveler",
+            starting_location_name="Station",starting_exits={"north":"Hill","east":"Port"})
+        world.expand_location("Hill",description="Hill",exits={"south":"Station"})
+        world.expand_location("Port",description="Port")
+        world.ensure_stub_location("Far capital")
+        return world
+
+    def binding(self, world):
+        return RouteBinding(world,[Route("station","hill",20),
+                                   Route("hill","station",20),
+                                   Route("station","port",240)],scope="synthetic")
+
+    def test_invalid_moves_are_rejected_before_native_mutation(self):
+        world = self.world()
+        bound = self.binding(world)
+        try:
+            before = world.to_dict()
+            for delta in (
+                {"move_to":"Far capital","advance_minutes":300},
+                {"move_to":"Unknown city","advance_minutes":300},
+                {"move_to":"Port","advance_minutes":2},
+                {"move_to":"north","advance_minutes":-1},
+                {"move_to":"north","advance_minutes":True},
+                {"new_exits":{"magic road":"Far capital"},"advance_minutes":10},
+            ):
+                with self.assertRaises(RouteViolation):
+                    world.apply_delta(delta,acting_entity="Traveler",narrative_event="Unconfirmed")
+                self.assertEqual(world.to_dict(),before)
+            with self.assertRaises(RouteViolation):
+                world.move_entity("Traveler","port")
+            self.assertEqual(world.to_dict(),before)
+            bound.set_open("station","port",False)
+            with self.assertRaises(RouteViolation):
+                world.apply_delta({"move_to":"east","advance_minutes":240},
+                                  acting_entity="Traveler",narrative_event="Blocked")
+            self.assertEqual(world.to_dict(),before)
+        finally:
+            bound.close()
+
+    def test_native_clock_route_and_stock_flow_share_elapsed_time(self):
+        from integrations.adventure_resources import ResourceBinding
+        from concordia.contrib.components.game_master.stock_flow_ledger import Link
+        world = self.world()
+        routes = self.binding(world)
+        stock = ResourceBinding(world,scope="synthetic",minutes_per_tick=60)
+        try:
+            stock.ledger.deposit("station","grain",5)
+            stock.ledger.add_link(Link("delivery","station","port","grain",capacity=3,latency=4))
+            stock.apply_resolved({"kind":"ship","link":"delivery","amount":3,"evidence":"fixture:dispatch"})
+            start = world.clock_minutes
+            with self.assertRaises(RouteViolation):
+                world.apply_delta({"move_to":"east","advance_minutes":239},
+                    acting_entity="Traveler",narrative_event="Unconfirmed arrival")
+            self.assertEqual(stock.ledger.tick,0)
+            self.assertEqual(stock.ledger.in_transit("grain"),3)
+            result=world.apply_delta({"move_to":"east","advance_minutes":240},
+                    acting_entity="Traveler",narrative_event="The traveler reaches the port.")
+            self.assertEqual(result["moved_to"],"port")
+            self.assertEqual(world.player_location_id,"port")
+            self.assertEqual(world.clock_minutes-start,240)
+            self.assertEqual(stock.ledger.tick,4)
+            self.assertEqual(stock.ledger.stock("port","grain"),3)
+            self.assertTrue(stock.ledger.is_conserved())
+            checkpoint=json.loads(json.dumps(stock.snapshot(),allow_nan=False))
+            restored=ResourceBinding.restore(self.world(),checkpoint,scope="synthetic")
+            restored_routes=RouteBinding(restored.world,
+                [Route(**r) for r in routes.snapshot_routes()],scope="synthetic")
+            try:
+                self.assertEqual(restored.world.player_location_id,"port")
+                self.assertEqual(restored.ledger.stock("port","grain"),3)
+                with self.assertRaises(RouteViolation):
+                    restored.world.move_entity("Traveler","station")
+            finally:
+                restored_routes.close()
+                restored.close()
+        finally:
+            routes.close()
+            stock.close()
+
+    def test_real_adventure_npc_route_uses_same_guard(self):
+        from examples.adventure import adventure_prefab, runner, story_state
+        from concordia.components.agent.human_act_component import HumanActComponent
+        root=Path(__file__).resolve().parents[1]
+        bible=story_state.WorldBible.from_json_path(str(root/"fixtures"/"adventure"/"frontier_station.json"))
+        sim=adventure_prefab.AdventureSimulation(model=runner.RichLocalMockModel(),
+            player_act_component=HumanActComponent(input_reader=lambda _: "Look."),
+            enable_async_npc_plan=False,bible=bible)
+        world=sim.ledger
+        bound=RouteBinding(world,[Route("river_station","watch_house",15)],scope="synthetic")
+        try:
+            self.assertEqual(world.get_npc("Tarin").location_id,"river_station")
+            before=world.to_dict()
+            with self.assertRaises(RouteViolation):
+                world.move_entity("Tarin","watch_house")
+            self.assertEqual(world.to_dict(),before)
+            with self.assertRaises(RouteViolation):
+                world.apply_delta({"move_to":"north","advance_minutes":1},
+                    acting_entity="Tarin",narrative_event="Unconfirmed movement")
+            self.assertEqual(world.to_dict(),before)
+            t=world.clock_minutes
+            world.apply_delta({"move_to":"north","advance_minutes":15},
+                acting_entity="Tarin",narrative_event="Tarin walks to the watch house.")
+            self.assertEqual(world.get_npc("Tarin").location_id,"watch_house")
+            self.assertEqual(world.clock_minutes-t,15)
+            self.assertEqual(world.player_location_id,"river_station")
+        finally:
+            bound.close()
+            sim.stop()
