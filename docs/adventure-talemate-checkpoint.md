@@ -674,3 +674,70 @@ between native transfer and storylet fire cannot publish partial
 branch. Engine checks 48568646348 succeeded. Native Adventure CI
 48568646290 / 48568989627 and cross-engine 48568635817 pending at
 writing. No real language model, PC, live DB, main or canon changed.
+
+
+## Native trade shipments and alternative Warm decisions (2026-12-10)
+
+Previous stock-backed effect and failed-branch qualification
+48568989627 and cross-engine 48568635817 completed successfully.
+
+Upstream-first audit: original stock_flow_ledger.Link, Ledger.ship,
+remaining_capacity, advance, shipments and flows already provide
+capacity-limited transport, in-transit stock and delivery receipts.
+Existing ResourceBinding.apply_resolved is the same trusted seam.
+RouteBinding owns actual directed road availability/duration; native
+CourierBinding is for individual message carriers, not duplicate
+economic stock. No second trade balance, market or transport clock.
+
+Trusted existing scoped Warm/timed storylets may now use one
+edward_ship=[native_link_name, positive_integer_amount] instead of
+the previous optional local edward_transfer, alongside a bounded
+native fact transition. Exact existing local source and remote target
+holders, direct existing directed route, established native link with
+finite positive capacity, positive native tick latency, and available
+stock are required. Dispatch checks route open and full remaining
+capacity. Native ship allows partial shipment normally; the adapter
+requires an entire reviewed amount before calling it and rejects
+any unexpected partial outcome. Earliest actual arrival from the
+current minute must be >= authored route duration; the native tick
+is floor-based, so insufficient latency at a late tick phase blocks
+dispatch instead of delivering too soon. The existing native fired
+ID prevents duplicate departures. Actual shipment and exact native
+receipt reference remain in private journal and native checkpoint;
+the original departure and delivery audit flows are preserved.
+
+Native condition shipment_delivered=[dispatch_storylet_id, link, amount]
+requires the actual fired authored dispatch, matching native ship and
+deliver audit flows (stable storylet-shipment:<id> reason, link,
+resource, quantity, tick difference and actual destination). Already
+existing goods at the destination are not proof that this shipment
+arrived. Aged-out native audit evidence fails closed, not inferred
+success. No automatic recipient knowledge. This is diagnostic
+scheduled point-to-point cargo, not a physical caravan agent:
+closure prevents new dispatches, but native in-transit cargo is not
+intercepted/rerouted if a road closes later. Dynamic hazards, trade
+prices, negotiation and authorization from canon still need work.
+
+Native regression 821c4465 (CI 48570172039 success, 8/8 native turn
+review tests) exercises closed road, insufficient remaining tick
+latency, two shipments sharing capacity, native checkpoint mid-transit,
+correct stock/conservation, receipt for the exact shipment/destination,
+no early receipt even with prior destination stock, and no duplicates
+after restore. Engine tests 48570171903 success. Cross-engine
+48570012647 still running at writing.
+
+Native WarmMove is a transient in-flight decision of the original
+scheduler, not a persisted source of authority. The existing adapter
+now offers up to four currently eligible authored alternatives in
+native priority order, not only the first. A local immutable subclass
+binds exact actor, location, and tuple of offered storylet IDs/content
+digests. The native NPC can explicitly choose any offered ID or defer;
+the chosen beat must still match its original digest and be eligible
+after time advances. No new scheduler or automatic political decision
+formula. New c795b03d regression uses actual native NPC act with a
+controlled model selecting a lower-weight retain-reserve alternative,
+rejects altered offer content, checks the competing choice remains
+unfired. CI 48570557935 pending at writing. These choices are trusted
+authored opportunities, not a claim that arbitrary political decisions,
+real-model behavior or a canonical war/economic simulation is ready.
+Main, user PC, live DB and story canon unchanged.
