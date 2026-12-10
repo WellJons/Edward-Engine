@@ -326,3 +326,62 @@ deduplication tests are pending final CI verification. The increased
 archive. Long-range semantic recall, native reviewed summary
 coverage, performance and real-model narrative evaluation remain
 separate requirements.
+
+
+## Semantic recall of older approved viewer events
+
+The earlier NPC recall qualification (48528310949) completed successfully.
+For narrator recall, the pinned Talemate source already provides
+`knowledge/memory.py:audience_documents`,
+`agents/memory/audiences.py:AudienceMemoryMixin` (revision-aware index
+reconciliation and fail-closed audience query), and
+`agents/memory/__init__.py:ChromaDBMemoryAgent.multi_query` (native
+semantic ranking, recency/diversity, multi-query merge and token
+budget). Its `rag.py` normal agent flow is designed around the live
+scene and may derive queries from other history or authored information.
+The isolated paraphrase template receives context through
+`scene.context_history`, not through a normal live RAG action.
+Reuse the native lower-level retrieval path with the exact current
+reviewed player action and up to three approved consequence cues.
+
+`integrations/adventure_narrative_recall.py` builds an ephemeral
+Chroma collection in the narrator's existing temporary workspace.
+Only the detached viewer-only approved history scene is indexed.
+The actual native audience reconciliation and `multi_query(viewer=...,
+typ="history")` are used; disable recency penalty and optional
+downloadable reranker to allow older matching episodes. Cross-check
+every retrieved document against native audience_documents and the
+original reviewed message marker; ignore synthetic elapsed-time
+markers. Cap at 768 native tokens and eight distinct original
+entry IDs. No database is retained as a second authority.
+The optional recall section takes at most one third of the currently
+available context budget; chronological native perspective history
+continues to supply the remainder. Recalled events are explicitly
+labelled past, not current actions. The active renderer scene remains
+empty and the narrative is still a draft.
+
+`native_narrator --embedding-model INSTALLED_LOCAL_EMBEDDING` enables
+this path when passed a reviewed continuation packet exported with
+`native_turn export-reviewed --with-history`. The optional Chroma
+EmbeddingFunction delegates to the existing installed local Ollama
+embedding API, checks model artifact digest before and after each
+embedding operation, no download. Default behavior without this flag
+remains recent perspective history. Native recall reports original
+entry ID + reviewed entry digest in the draft (retrieved candidates,
+not a claim that every candidate was inserted into every prompt).
+`review_draft` validates the shape and prior ordering; approved_readout
+checks exact source digests against the sealed prior turn sequence.
+This is source binding, not independent semantic review, perfect
+information isolation, or an authentication mechanism.
+
+Expanded fixture test: actual native Chroma retrieval against the
+previously paired source and negative wrong source digest; separate
+25-turn synthetic approved-envelope history with long unrelated
+reports pushes the original brass-hinge passage beyond recent
+context. Compare prompts with and without native semantic recall,
+check retrieved original ID, and no private/rejected marker. Only
+embedding and generation are controlled fixtures; no 26-turn world
+simulation or real language model. Native CI 48531561221 is pending.
+General tests 48531390549 passed. The transient index is rebuilt each
+render; indexing latency and long-range context quality require actual
+model/hardware measurement before production use.
