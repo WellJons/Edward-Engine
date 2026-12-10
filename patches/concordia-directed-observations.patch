@@ -1,6 +1,18 @@
 diff --git a/examples/adventure/world_ledger.py b/examples/adventure/world_ledger.py
 --- a/examples/adventure/world_ledger.py
 +++ b/examples/adventure/world_ledger.py
+@@ -1392,1 +1392,1 @@
+-        f'scene.{start_id}',
++        f'scene.{start_id}.event',
+@@ -1587,1 +1587,1 @@
+-            f'scene.{loc_id}',
++            f'scene.{loc_id}.event',
+@@ -1643,1 +1643,1 @@
+-            f'scene.{loc_id}',
++            f'scene.{loc_id}.event',
+@@ -2191,1 +2191,1 @@
+-      self._bus.publish(f'scene.{norm_id}', cleaned, source=source)
++      self._bus.publish(f'scene.{norm_id}.event', cleaned, source=source)
 @@ -2201,1 +2201,1 @@
 -    """Records an off-screen rumor/event and publishes to `world.rumors`."""
 +    """Records an off-screen report in the director-only journal."""
@@ -32,10 +44,10 @@ diff --git a/examples/adventure/roster_manager.py b/examples/adventure/roster_ma
 +++ b/examples/adventure/roster_manager.py
 @@ -374,1 +374,1 @@
 -          (f'scene.{loc_id}', 'world.rumors'),
-+          (f'scene.{loc_id}',),
++          (f'scene.{loc_id}.',),
 @@ -386,1 +386,1 @@
 -          (f'scene.{location_id}', 'world.rumors'),
-+          (f'scene.{location_id}',),
++          (f'scene.{location_id}.',),
 @@ -570,5 +570,1 @@
 -      recent_local = (
 -          loc_node.recent_events[-2:]
@@ -72,7 +84,7 @@ diff --git a/examples/adventure/adventure_specific_components.py b/examples/adve
 +++ b/examples/adventure/adventure_specific_components.py
 @@ -763,1 +763,1 @@
 -              prefixes=(f'scene.{rec.location_id}', 'world.rumors')
-+              prefixes=(f'scene.{rec.location_id}',)
++              prefixes=(f'scene.{rec.location_id}.',)
 @@ -1017,27 +1017,2 @@
 -        last_full_npc_text = ''
 -        last_npc_tick = 0
@@ -219,3 +231,28 @@ diff --git a/examples/adventure/adventure_specific_components.py b/examples/adve
 +          and str(entry.get('text', '')).strip()
 +      ):
 +        last_npc_res = str(entry.get('text', '')).strip()
+diff --git a/examples/adventure/adventure_prefab.py b/examples/adventure/adventure_prefab.py
+--- a/examples/adventure/adventure_prefab.py
++++ b/examples/adventure/adventure_prefab.py
+@@ -159,6 +159,4 @@
+-    rumor_sub = bus.make_subscriber(
+-        'world.rumors',
+-        subscriber_name=record.name,
+-        initial_value='No recent rumors heard.',
+-        pre_act_label='\nCirculating World Rumors',
+-    )
++    rumor_sub = agent_components.constant.Constant(
++        state='Learn distant reports only through received observations.',
++        pre_act_label='\nReceived World Reports',
++    )
+@@ -258,6 +256,4 @@
+-        'Rumors': bus.make_subscriber(
+-            'world.rumors',
+-            subscriber_name=player_name,
+-            initial_value='None heard yet.',
+-            pre_act_label='\nWorld Rumors',
+-        ),
++        'Rumors': agent_components.constant.Constant(
++            state='Learn distant reports only through received observations.',
++            pre_act_label='\nReceived World Reports',
++        ),

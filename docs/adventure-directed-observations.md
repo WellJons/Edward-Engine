@@ -19,9 +19,10 @@ delivery/encounter route. No new memory, agents or scheduler.
 The patch additionally removes the stock GM instruction forcing an
 unrequested mechanical pivot. This is a prompt improvement, NOT an
 enforceable agency validator. Native logs and director-only state remain
-private. Existing direct rumor subscribers are inert for this producer;
-other arbitrary publications and native prefix matching still require
-audit. Existing non-patched saves are not safe to load blindly; a policy
+private. Native Rumors components are now original Constant components, not direct
+subscribers. All Adventure scene publications use a delimited room topic
+and the native prefix grants end with the delimiter, preventing neighboring
+room IDs with matching prefixes from receiving the same events. Existing non-patched saves are not safe to load blindly; a policy
 marker and combined-checkpoint profile check prevent mixing. Native generic
 set_state can swallow exceptions: use the combined guarded restore.
 
@@ -29,7 +30,7 @@ CI uses actual native emotional Adventure NPCs, observes a directed notice,
 checks the council against a remote action, cold rehydration, restored
 memory, and two human-input turns. Tests are synthetic with fixture model.
 No live canon enabled, no claim of complete privacy: GM generated prose,
-adjacent spillover, local topic prefix collisions, other director knowledge,
+adjacent spillover, stale location grants during movement, other director knowledge,
 arbitrary physical outcomes and real LLM still need audit. Apply only to the
 exact pinned source with git apply --check --unidiff-zero; do not mutate
 the gitlink or upstream project. No production installer change yet.
