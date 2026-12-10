@@ -2,7 +2,7 @@
 import json
 from integrations.canon_migration_history import review_history
 
-def import_history(capture,inventory,review,*,scene,scope):
+def import_history(capture,inventory,review,*,scene,scope,live_supplement=None):
     from talemate.tale_mate import Scene
     from talemate.knowledge.mode import character_knowledge_enabled
     from talemate.knowledge.perspectives import set_source_perspectives,validate_saved_knowledge
@@ -11,7 +11,7 @@ def import_history(capture,inventory,review,*,scene,scope):
         raise ValueError("Canonical historical archive not activated")
     p=review["packet"]
     if review!=review_history(capture,inventory,viewer=p["viewer"],
-            decisions=p["decisions"],reviewer=p["reviewer"]):
+            decisions=p["decisions"],reviewer=p["reviewer"],live_supplement=live_supplement):
         raise ValueError("Changed historical perspective review")
     if (not isinstance(scene,Scene) or not character_knowledge_enabled(scene)
         or p["viewer"] not in scene.character_data
