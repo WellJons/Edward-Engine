@@ -93,7 +93,8 @@ EMOTIONAL_KEYS=("RelevantMemories","WorkingMemory","EmotionalExperience",
 
 def make_emotional_adventure(*, model, player_act_component, bible, scope,
                               embedder=None, player_name="Diagnostic traveler",
-                              max_hot_npcs=2,max_warm_npcs=1,physical_context=False):
+                              max_hot_npcs=2,max_warm_npcs=1,physical_context=False,
+                              reviewed_resume_observation=None):
     """Build a fresh synthetic simulation; use the same factory on restore.
 
     This pinned Adventure version has extra_components on NpcEntity but
@@ -211,8 +212,10 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
             self.roster._entity_builder=build
             return super()._seed_npcs_from_bible(authored)
 
+    resume={} if reviewed_resume_observation is None else {
+        "reviewed_resume_observation":reviewed_resume_observation}
     return EmotionalAdventure(model=model,embedder=embedder,
         player_name=player_name,player_act_component=player_act_component,
         bible=bible,enable_async_npc_plan=False,
         max_hot_npcs=max_hot_npcs,max_warm_npcs=max_warm_npcs,
-        enable_parallel_submind_prompts=False)
+        enable_parallel_submind_prompts=False,**resume)
