@@ -203,3 +203,35 @@ class MacroTests(unittest.TestCase):
             if restored: restored.close()
             notice.close()
             macro.close()
+
+
+    def test_native_macro_comparison_does_not_ignore_restored_world_changes(self):
+        from integrations.adventure_macro import compare_saved_macro
+        import copy
+        w=self.world()
+        macro=MacroBinding(w,minutes_per_cycle=60,scope="synthetic")
+        restored=None
+        try:
+            w.advance_clock(60)
+            macro.sync()
+            saved=macro.snapshot()
+            fresh=self.world()
+            fresh.load_dict(w.to_dict())
+            restored=MacroBinding.restore(fresh,saved,scope="synthetic")
+            roundtrip=restored.snapshot()
+            self.assertIsNone(compare_saved_macro(saved,roundtrip))
+            native=json.loads(saved["native_checkpoint_json"])
+            reordered=copy.deepcopy(saved)
+            reordered["native_checkpoint_json"]=json.dumps(native,sort_keys=True)
+            self.assertIsNone(compare_saved_macro(saved,reordered))
+            gm=next(iter(native["game_masters"].values()))
+            gm["component_info"]={"diagnostic":"inspection only"}
+            reordered["native_checkpoint_json"]=json.dumps(native)
+            self.assertIsNone(compare_saved_macro(saved,reordered))
+            gm["components"]["context_components"]["__next_acting__"]["world"]["seed"]=999
+            reordered["native_checkpoint_json"]=json.dumps(native)
+            self.assertTrue(compare_saved_macro(saved,reordered).endswith(".world.seed"))
+            self.assertEqual(compare_saved_macro(saved,saved|{"cycle":2}),"macro.cycle")
+        finally:
+            if restored: restored.close()
+            macro.close()
