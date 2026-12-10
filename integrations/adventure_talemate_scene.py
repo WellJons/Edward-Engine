@@ -35,39 +35,48 @@ def export_reviewed_turn(sim, *, run_id, action_id, reviewed_hashes, scope):
     and absence of private motives/player choices before supplying these
     hashes. Native journal kinds are only a structural additional restriction.
     """
-    if scope!="synthetic" or not isinstance(run_id,str) or not _ID.fullmatch(run_id):
-        raise ValueError("Canonical scene export not approved")
     from examples.adventure.adventure_prefab import AdventureSimulation
     if not isinstance(sim,AdventureSimulation):
         raise TypeError("Expected original AdventureSimulation")
+    with sim.ledger.lock:
+        return _reviewed_log_turn(sim.ledger.get_narrative_log(),
+            viewer=sim.ledger.player_name,minute=sim.ledger.clock_minutes,
+            revision=sim.player_steps_completed,run_id=run_id,action_id=action_id,
+            reviewed_hashes=reviewed_hashes,scope=scope)
+
+
+def _reviewed_log_turn(log,*,viewer,minute,revision,run_id,action_id,reviewed_hashes,scope):
+    """Same exact journal projection for a sealed stopped native snapshot."""
+    if scope!="synthetic" or not isinstance(run_id,str) or not _ID.fullmatch(run_id):
+        raise ValueError("Canonical scene export not approved")
     if (type(action_id) is not int or action_id<1 or not isinstance(reviewed_hashes,dict)
         or not reviewed_hashes or len(reviewed_hashes)>32
         or any(type(i) is not int or i<=action_id or not isinstance(h,str)
                for i,h in reviewed_hashes.items())):
         raise ValueError("Explicit reviewed consequence IDs and hashes required")
-    with sim.ledger.lock:
-        log=sim.ledger.get_narrative_log()
-        actions=[_entry(e) for e in log if e["kind"]=="player_action"]
-        if not actions or actions[-1]["id"]!=action_id:
-            raise ValueError("Expected latest native player turn")
-        action=actions[-1]
-        if action["actor"]!=sim.ledger.player_name or sim.player_steps_completed<1:
-            raise ValueError("No completed human turn")
-        chosen={}
-        for raw in log:
-            if raw["id"] not in reviewed_hashes: continue
-            e=_entry(raw)
-            if e["kind"] not in _KINDS or digest(e)!=reviewed_hashes[e["id"]]:
-                raise ValueError("Unsafe or changed reviewed entry")
-            if e["id"] in chosen:
-                raise ValueError("Ambiguous native entry")
-            chosen[e["id"]]=e
-        if set(chosen)!=set(reviewed_hashes):
-            raise ValueError("Missing or evicted reviewed entry")
-        packet={"scope":scope,"run_id":run_id,"viewer":sim.ledger.player_name,
-                "minute":sim.ledger.clock_minutes,"revision":sim.player_steps_completed,
-                "action":action,"consequences":[chosen[i] for i in sorted(chosen)]}
-        return {"packet":packet,"hash":digest(packet)}
+    actions=[_entry(e) for e in log if e["kind"]=="player_action"]
+    if not actions or actions[-1]["id"]!=action_id:
+        raise ValueError("Expected latest native player turn")
+    action=actions[-1]
+    if action["actor"]!=viewer or revision<1:
+        raise ValueError("No completed human turn")
+    chosen={}
+    for raw in log:
+        if raw["id"] not in reviewed_hashes: continue
+        e=_entry(raw)
+        if e["kind"] not in _KINDS or digest(e)!=reviewed_hashes[e["id"]]:
+            raise ValueError("Unsafe or changed reviewed entry")
+        if e["id"] in chosen:
+            raise ValueError("Ambiguous native entry")
+        chosen[e["id"]]=e
+    if set(chosen)!=set(reviewed_hashes):
+        raise ValueError("Missing or evicted reviewed entry")
+    packet={"scope":scope,"run_id":run_id,"viewer":viewer,
+            "minute":minute,"revision":revision,
+            "action":action,"consequences":[chosen[i] for i in sorted(chosen)]}
+    envelope={"packet":packet,"hash":digest(packet)}
+    checked_turn(envelope)
+    return envelope
 
 
 def checked_turn(envelope):
