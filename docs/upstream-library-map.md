@@ -118,3 +118,16 @@ described as passing. No credentials, real models or canon in CI.
 
 Do not turn this audit into a requirement to integrate every demo. Prefer a
 small number of native components with tested responsibilities.
+
+## First expanded audit results (f5c9ecf9)
+
+- 40 original simulated-time and transport tests passed. The native Deep Time
+  fire_and_iron scenario completed six mock-model ticks with three polity
+  agents, production and a saved diagnostic report. No macro/local integration.
+- Talemate: two native narrator adapter tests and 28 original perspective,
+  memory, revision and harness-configuration tests passed.
+- The three original Island E2E tests were skipped (not passed): the pinned
+  checkout does not contain its separately shipped Brecksville cohort. That
+  dataset is not needed for a fantasy population. Add a direct native ESA test
+  with two independent synthetic agents and verify emotions and memory state;
+  this does not establish full Island day/night simulation or model quality.

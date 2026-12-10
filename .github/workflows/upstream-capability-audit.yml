@@ -50,3 +50,7 @@ jobs:
       - name: Original Island persona and day-night simulations (mock model)
         working-directory: vendor/concordia
         run: python -m pytest -n0 -q -rs examples/concordia_island/concordia_island_e2e_test.py -k 'test_run_esa_pipeline or test_async_smoke_day_night_day_with_dates or test_consecutive_gms_island_x_and_marketplace'
+      - name: Native ESA with independent synthetic profiles (no population download)
+        env:
+          PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
+        run: python -m unittest discover -s tests -p native_island_esa_audit.py -v
