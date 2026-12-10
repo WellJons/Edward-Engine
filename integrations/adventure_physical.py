@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass,asdict,replace
 import math
+import json
 import copy
 from integrations.adventure_routes import RouteBinding,RouteViolation
 from integrations.adventure_resources import ResourceBinding
@@ -294,3 +295,60 @@ class PhysicalBinding:
             self._permit=None
             if self.routes.physical is self:
                 self.routes.physical=None
+
+
+PHYSICAL_REPORT_KEY="OwnPhysicalCondition"
+
+
+def own_physical_report(world,actor):
+    """Read-only native NPC context, never a world effect or a second ledger.
+
+    Resolve the binding at call time (including after cold rehydration and
+    checkpoint restore). Concordia evaluates components on worker threads;
+    do not block on a world lock which the calling thread might hold.
+    """
+    if actor==world.player_name:
+        raise ValueError("Physical decision report is NPC-only")
+    lock=world.lock
+    if not lock.acquire(blocking=False):
+        return "Own physical information temporarily unavailable; do not assume capability or resources."
+    try:
+        routes=getattr(world,"_edward_route_binding",None)
+        bound=getattr(routes,"physical",None)
+        if bound is None or bound._closed or bound._broken or actor not in bound._profiles:
+            return "Own physical profile unavailable; do not assume capability or resources."
+        bound._active()
+        profile=bound._profiles[actor]
+        abilities={}
+        resource_keys=set()
+        for name,ability in sorted(profile["abilities"].items()):
+            # Unknown or forbidden powers are not supplied as knowledge.
+            if ability["status"] not in ("established","conditional"):
+                continue
+            resource_keys.update(ability["cost"])
+            verdict=bound.eligibility(actor,name,"world")
+            abilities[name]={"status":ability["status"],"limits":ability["limits"],
+                             "cost":ability["cost"],"eligibility":verdict["status"],
+                             "reason":verdict.get("reason")}
+        stock={key:bound.resources.ledger.stock(profile["holder"],key)
+               for key in sorted(resource_keys)}
+        wounds=[{"blocks":list(i.blocks),"prevents_movement":i.prevents_movement}
+                for i in bound.injuries(actor)]
+        # Deliberately omit evidence, source IDs, hidden injury cause and
+        # exact future recovery deadlines. No other actor's profile/stock.
+        packet={"abilities":abilities,"own_resources":stock,"active_injury_limits":wounds,
+                "movement_blocked":bound.movement_blocked(actor)}
+        return ("Your own physical condition (attempt eligibility is not success; "
+                "unlisted capabilities are not established):\n"+
+                json.dumps(packet,ensure_ascii=False,sort_keys=True,allow_nan=False))
+    finally:
+        lock.release()
+
+
+def make_own_physical_component(world,actor):
+    """Configure the pinned upstream ReportFunction, not a bespoke agent."""
+    if actor==world.player_name:
+        raise ValueError("Physical decision report is NPC-only")
+    from concordia.components.agent.report_function import ReportFunction
+    return ReportFunction(function=lambda:own_physical_report(world,actor),
+                          pre_act_label="Own physical condition")
