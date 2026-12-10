@@ -267,6 +267,9 @@ def compare_saved_macro(before,after):
     def normalized(packet):
         p=copy.deepcopy(packet)
         native=json.loads(p.pop("native_checkpoint_json"))
+        # Original make_checkpoint_data increments this save-file counter
+        # on every inspection, even with no simulated action or elapsed time.
+        native.pop("checkpoint_counter",None)
         for section in ("entities","game_masters"):
             for e in native[section].values():
                 e.pop("component_info",None)
