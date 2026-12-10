@@ -106,6 +106,47 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     context=export_context(candidate,approval,base=first_pair)
     assert checked_context(context)["prior"]==[first]
     assert checked_context(context)["turn"]==second
+    # Original Talemate planning state on exact approved history, never
+    # plan_expand_beats (which would write a second story).
+    from integrations.adventure_talemate_arcs import prepare as arc_prepare,revise as arc_revise,store_private
+    from talemate.agents.director.plan.util import get_plan
+    prev_packet={"scope":"synthetic","turn":first,"prior":[]}
+    prev_context={"packet":prev_packet,"hash":digest(prev_packet)}
+    anchor=first["packet"]["consequences"][0]["id"]
+    def opportunity(title,tension):
+        return {"mode":"investigation","type":"narration","tension":tension,"pacing":"moderate",
+            "anchors":[anchor],"opportunity":title,"condition":"Only if the crossing remains a relevant concern.",
+            "alternative":"Abandon if the traveler chooses a different route."}
+    specs=[opportunity("Inspect the crossing opportunity "+str(i),v) for i,v in enumerate([.2,.7,.3,.2,.6,.8])]
+    arc=arc_prepare(prev_context,specs=specs,reviewer="fixture:conditional direction",scope="synthetic",max_chunk_size=3)
+    assert len(arc["packet"]["chunks"])==2
+    assert all(not x["arc"]["close_arc"] for x in arc["packet"]["chunks"])
+    plan=arc["packet"]["plan"]
+    actual=p["consequences"][0]
+    outcomes=[{"id":plan["tasks"][0]["id"],"status":"completed","source_id":actual["id"],
+        "source_hash":digest(actual),"reason":"Actual reviewed ferry chain observation."},
+        {"id":plan["tasks"][1]["id"],"status":"skipped","source_id":actual["id"],
+         "source_hash":digest(actual),"reason":"Fixture alternate opportunity is no longer relevant."}]
+    next_arc=arc_revise(prev_context,context,arc,outcomes=outcomes,
+        new_specs=[opportunity("Adapt to the newly reviewed result",.4)],
+        reviewer="fixture:reviewed consequences",scope="synthetic")
+    tasks=next_arc["packet"]["plan"]["tasks"]
+    assert tasks[0]["status"]=="completed" and tasks[1]["status"]=="skipped"
+    assert all(x["status"]=="pending" for x in tasks[2:])
+    assert not next_arc["packet"]["publication_allowed"]
+    bad=copy.deepcopy(outcomes); bad[0]["source_hash"]="wrong"
+    with pytest.raises(ValueError):
+        arc_revise(prev_context,context,arc,outcomes=bad,new_specs=[],reviewer="fixture",scope="synthetic")
+    # Keep the actual active archive intact; plans have their own scene.
+    detached=persistence_scene_factory()
+    plan_id=store_private(detached,next_arc,scope="synthetic")
+    assert get_plan(detached,plan_id).model_dump(mode="json")==next_arc["packet"]["plan"]
+    assert not detached.history
+    assert "plans" not in resumed.agent_state.get("director",{})
+    # The fixture factory rebinds global agents; restore them to the
+    # existing archived scene for the rest of the original test.
+    from conftest import bootstrap_scene
+    bootstrap_scene(resumed)
     from integrations.adventure_scene_quality import prepare,review,readout,CRITERIA
     qdraft=copy.deepcopy(draft)
     qdraft["history_hash"]=digest([first])
