@@ -595,3 +595,88 @@ class MilitaryTests(unittest.TestCase):
             for bus in buses:
                 bus.close()
             close(s)
+
+
+    def test_native_physical_restore_keeps_historical_roles_after_ledger_projection(self):
+        import copy
+        from scripts.native_session_rehearsal import initial,snapshot,close
+        from integrations.adventure_turn_review import prepare_successor,_native_ledger
+        from integrations.adventure_successor import prepare_handoff,stage_ledger_projection
+        from integrations.adventure_control_history import KEY,validate_history
+        from integrations.adventure_physical import PhysicalBinding,deceased
+        from integrations.adventure_resources import ResourceBinding
+        from integrations.adventure_routes import Route,RouteBinding
+        from examples.adventure.world_ledger import WorldLedger
+        s=initial([])
+        stock=routes=clone=None
+        try:
+            w=s[0].ledger
+            former=w.player_name
+            phys=s[2].physical
+            phys.authorize_player(id="integration-test-old-human-attempt",ability="walk",
+                target=None,action="Review my footing.")
+            phys.attempt(id="integration-test-old-human-attempt",actor=former,
+                ability="walk",target=None,controller="player",action="Review my footing.",evidence="fixture")
+            phys.attempt(id="integration-test-old-npc-attempt",actor="Tarin",
+                ability="watch",target=None,controller="world",action="Observe the landing.",evidence="fixture")
+            phys.record_condition(id="integration-test-epoch-illness",actor=former,
+                kind="illness",origin="fixture terminal illness",description="Fixture condition.",
+                blocks=["walk"],prevents_movement=True,evidence="fixture",min_recovery_minutes=120)
+            phys.record_condition_death(s[0],id="integration-test-epoch-death",
+                condition="integration-test-epoch-illness",evidence="fixture",scope="synthetic")
+            base=snapshot(s)
+            selection=prepare_successor(base,successor="Tarin",scope="synthetic")
+            handoff=prepare_handoff(base,selection=selection,scope="synthetic")
+            projection=stage_ledger_projection(base,selection=selection,handoff=handoff,
+                inventory=["Tarin's own ledger"],status="Reviewed personal condition.",
+                reviewer="fixture independent migration review",scope="synthetic")["packet"]
+            self.assertFalse(projection["controller_migrated"])
+            self.assertEqual(projection["receipt"]["former_inventory"],_native_ledger(base["packet"])["player_inventory"])
+            self.assertEqual(projection["ledger"]["player_inventory"],["Tarin's own ledger"])
+            self.assertEqual(projection["ledger"]["story"],_native_ledger(base["packet"])["story"])
+            self.assertEqual(projection["ledger"]["narrative_log"],_native_ledger(base["packet"])["narrative_log"])
+            self.assertEqual(projection["physical"]["attempts"],base["packet"]["physical"]["attempts"])
+            self.assertEqual(projection["physical"]["deaths"],base["packet"]["physical"]["deaths"])
+            anchor=projection["ledger"]["world_facts"][KEY]
+            self.assertEqual(validate_history(projection["physical"],"Tarin",anchor)[0],
+                {("attempts","integration-test-old-human-attempt"):"player",
+                 ("attempts","integration-test-old-npc-attempt"):"world"})
+            changed=copy.deepcopy(projection["physical"])
+            changed["attempts"][0]["controller"]="world" if changed["attempts"][0]["controller"]=="player" else "player"
+            with self.assertRaises(ValueError):
+                validate_history(changed,"Tarin",anchor)
+            with self.assertRaises(ValueError):
+                validate_history(projection["physical"],"Tarin",None)
+            # Structural native ledger/physical migration only: no old GM,
+            # scheduler or bus subscriber is attached to the new player.
+            clone=WorldLedger(premise="Fixture",player_name="Tarin",starting_location_name="River Station")
+            clone.load_dict(copy.deepcopy(projection["ledger"]))
+            stock=ResourceBinding.restore(clone,base["packet"]["resources"]|{"world":projection["ledger"]},
+                scope="synthetic",restore_world=False)
+            routes=RouteBinding(clone,[Route(**r) for r in base["packet"]["routes"]],scope="synthetic")
+            restored=PhysicalBinding.restore(routes,stock,projection["physical"],scope="synthetic")
+            self.assertTrue(deceased(clone,former))
+            self.assertFalse(deceased(clone,"Tarin"))
+            self.assertEqual(restored.eligibility("Tarin","watch","world")["reason"],"controller_mismatch")
+            self.assertEqual(restored.eligibility("Tarin","walk","player")["reason"],"ability_not_established")
+            self.assertEqual(restored.eligibility(former,"walk","world")["reason"],"actor_deceased")
+            restored.authorize_player(id="integration-test-new-human-attempt",ability="watch",
+                target=None,action="Look around.")
+            restored.attempt(id="integration-test-new-human-attempt",actor="Tarin",ability="watch",
+                target=None,controller="player",action="Look around.",evidence="fixture")
+            new=restored.snapshot()
+            self.assertEqual(new["minute"],base["packet"]["minute"])
+            self.assertEqual(len(new["attempts"]),3)
+            restored.close()
+            again=PhysicalBinding.restore(routes,stock,new,scope="synthetic")
+            self.assertEqual(again.snapshot(),new)
+            self.assertEqual(stock.ledger.stock("body:player","food"),4)
+            self.assertTrue(stock.ledger.is_conserved())
+            self.assertEqual(w.player_name,former)
+            self.assertTrue(phys.death(former))
+            self.assertEqual(snapshot(s)["packet"]["physical"],base["packet"]["physical"])
+        finally:
+            if routes: routes.close()
+            if stock: stock.close()
+            if clone: clone.bus.close()
+            close(s)
