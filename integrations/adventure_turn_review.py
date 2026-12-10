@@ -206,6 +206,9 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
         or (routes.physical is not None and
             (routes.physical._permit is not None or routes.physical._response_permit is not None))):
         raise ValueError("Unresolved world or player decision")
+    inbox=getattr(sim,"_edward_reviewed_observations",None)
+    if inbox is not None:
+        inbox.require_reviewed_boundary()
     if local_initiative:
         actor=next_local_initiative(sim,scope=scope)
     before=sim.player_steps_completed
