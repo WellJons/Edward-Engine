@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 import sys
 
-from integrations.adventure_turn_review import stage,approve,validate_candidate
+from integrations.adventure_turn_review import stage,approve,validate_candidate,validate_approval
 from integrations.adventure_talemate_checkpoint import validate_session
 from integrations.adventure_checkpoint import restore,_digest
 from scripts.native_session_rehearsal import initial,factory,close,snapshot
@@ -96,6 +96,11 @@ def main():
     a.add_argument("--entry",action="append",required=True,help="Exact entry ID:SHA256")
     a.add_argument("--evidence",required=True)
     a.add_argument("--out",required=True)
+    e=sub.add_parser("export-reviewed")
+    e.add_argument("--candidate",required=True)
+    e.add_argument("--approval",required=True)
+    e.add_argument("--base")
+    e.add_argument("--out",required=True)
     args=parser.parse_args()
     base=read(args.base) if args.base else None
     if args.command=="propose":
@@ -111,6 +116,10 @@ def main():
         print(json.dumps({"status":"needs_director_review","candidate":candidate["sha256"],
                           "world_hash":p["world"]["sha256"],"entries":p["entries"]},
                          ensure_ascii=False))
+    elif args.command=="export-reviewed":
+        review=validate_approval(read(args.candidate),read(args.approval),base)
+        write_new(args.out,review["turn"])
+        print(json.dumps({"status":"reviewed_visible_turn_exported","hash":review["turn"]["hash"]}))
     else:
         entries={}
         for item in args.entry:
