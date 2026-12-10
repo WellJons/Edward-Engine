@@ -72,6 +72,44 @@ class CourierBinding:
         with self.world.lock:
             return self._missions.get(id)
 
+
+    def _new_dispatch_context(self,sender,courier,recipient,destination):
+        if len(self._missions)>=128:
+            raise ValueError("Diagnostic dispatch capacity reached")
+        author=self._senders.get(sender)
+        target=self.notices.recipient_entity(recipient)
+        a,b,z=(self._npc(x) for x in (author,courier,target))
+        if (a is None or b is None or z is None or len({author,courier,target})!=3
+            or any(n.tier.value=="dead" for n in (a,b,z))
+            or a.location_id!=b.location_id or a.location_id.startswith(PREFIX)
+            or self.holds(courier) or courier in self.journeys.pending()):
+            raise ValueError("Distinct NPCs and actual briefing contact required")
+        if (not isinstance(destination,str) or
+            (b.location_id,destination) not in self.journeys.routes.routes):
+            raise ValueError("Agreed reception must use an existing direct route")
+        return author,target,b
+
+    def can_start(self,*,id,sender,courier,recipient,destination,claim,evidence,lifetime):
+        """Read-only structural preflight for an authored native decision.
+
+        Supply consumption and final travel eligibility remain owned by
+        JourneyBinding/TravelPolicy at actual dispatch, not this preview.
+        """
+        with self.world.lock:
+            if (self._closed or self._broken or self.journeys._broken
+                or not _identity(id) or id in self._missions
+                or not self._channel(sender,recipient)
+                or type(lifetime) is not int or not 1<=lifetime<=43200):
+                return False
+            try:
+                self.notices.validate_report(claim,evidence)
+                _,_,carrier=self._new_dispatch_context(sender,courier,recipient,destination)
+            except ValueError:
+                return False
+            route=self.journeys.routes.routes[(carrier.location_id,destination)]
+            return (route.open and carrier.tier.value=="cold"
+                    and carrier.location_id!=self.world.player_location_id)
+
     def dispatch(self,*,id,sender,courier,recipient,destination,claim,evidence,lifetime):
         """Exact replay is harmless. No dispatch if route or supplies fail.
 
@@ -94,19 +132,7 @@ class CourierBinding:
                     sender,courier,recipient,destination,claim,evidence,lifetime):
                     raise ValueError("Conflicting dispatch replay")
                 return previous
-            if len(self._missions)>=128:
-                raise ValueError("Diagnostic dispatch capacity reached")
-            author=self._senders.get(sender)
-            target=self.notices.recipient_entity(recipient)
-            a,b,z=(self._npc(x) for x in (author,courier,target))
-            if (a is None or b is None or z is None or len({author,courier,target})!=3
-                or any(n.tier.value=="dead" for n in (a,b,z))
-                or a.location_id!=b.location_id or a.location_id.startswith(PREFIX)
-                or self.holds(courier) or courier in self.journeys.pending()):
-                raise ValueError("Distinct NPCs and actual briefing contact required")
-            if (not isinstance(destination,str) or
-                (b.location_id,destination) not in self.journeys.routes.routes):
-                raise ValueError("Agreed reception must use an existing direct route")
+            author,target,b=self._new_dispatch_context(sender,courier,recipient,destination)
             now=self.world.clock_minutes
             if not self.journeys._depart(courier,destination):
                 return None

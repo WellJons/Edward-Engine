@@ -8,7 +8,8 @@ from __future__ import annotations
 import json
 from core.turns import digest
 
-KEYS=("edward_succession","edward_offer","edward_answer","edward_repudiate")
+KEYS=("edward_succession","edward_offer","edward_answer","edward_repudiate",
+      "edward_treaty_dispatch","edward_treaty_reaction")
 
 
 def _offscreen():
@@ -49,6 +50,19 @@ def _terms(value,location):
 def shape(effect,location,beat):
     o=_offscreen()
     key=next(iter(effect))
+    if key=="edward_treaty_dispatch":
+        from integrations.adventure_transport import _identity
+        v=effect[key]
+        return (isinstance(v,dict) and set(v)=={"answer","id","sender","courier","recipient","destination","lifetime"}
+                and o._valid_id(v["answer"]) and all(_identity(v[k]) for k in ("id","sender","recipient"))
+                and _name(v["courier"]) and o._valid_id(v["destination"])
+                and v["destination"]!=location and type(v["lifetime"]) is int
+                and 1<=v["lifetime"]<=43200 and "edward-treaty-dispatch" in beat.tags
+                and {"npc_present":v["courier"]} in beat.preconditions)
+    if key=="edward_treaty_reaction":
+        from integrations.adventure_transport import _identity
+        v=effect[key]
+        return (isinstance(v,str) and _identity(v) and "edward-treaty-reaction" in beat.tags)
     if key=="edward_succession":
         v=effect[key]
         return (isinstance(v,list) and len(v)==5
@@ -179,6 +193,10 @@ def terms_text(t):
 
 def choice_text(beat):
     for effect in beat.effects:
+        if "edward_treaty_dispatch" in effect:
+            v=effect["edward_treaty_dispatch"]
+            return (f"{beat.beat} Send a sealed historical report of {v['answer']} "
+                    f"with {v['courier']} to {v['destination']}.")
         if "edward_offer" in effect:
             t=effect["edward_offer"]
             return f"Offer {t['id']} before minute {t['expires']}: {terms_text(t)}"
@@ -197,6 +215,48 @@ def plan(world,beat,effect,source,location):
     if o._local_actor(world,source,location) is None:
         return False
     facts=world.to_dict()["world_facts"]
+    if key=="edward_treaty_dispatch":
+        v=effect[key]
+        routes=world._edward_route_binding
+        courier=routes.journeys.couriers if routes.journeys else None
+        if courier is None or courier._senders.get(v["sender"])!=source:
+            return False
+        # The author must be the actual decision maker; the authored
+        # answer ID is resolved to the retained original journal receipt.
+        matches=[e for e in world.get_narrative_log()
+                 if e["kind"]=="offscreen_resolution" and e["actor"]==source
+                 and json.loads(e["text"]).get("beat")==v["answer"]]
+        if len(matches)!=1:
+            return False
+        try:
+            report=review_treaty_report(world,event_id=matches[0]["id"],author=source,scope="synthetic")
+        except ValueError:
+            return False
+        params={k:x for k,x in v.items() if k!="answer"}|report
+        if not courier.can_start(**params):
+            return False
+        return {"kind":"treaty_dispatch","dispatch":params,"source_event":matches[0]["id"]}
+    if key=="edward_treaty_reaction":
+        routes=world._edward_route_binding
+        courier=routes.journeys.couriers if routes.journeys else None
+        mission=courier.mission(effect[key]) if courier else None
+        if (mission is None or mission.status!="delivered" or mission.target!=source
+            or not mission.evidence.startswith("native-political:")):
+            return False
+        # Verify the actual delivered digest. No message means no
+        # opportunity, even if a global world fact says the treaty exists.
+        from integrations.adventure_talemate_knowledge import export_received_report
+        try:
+            r=export_received_report(courier.notices,run_id="integration-test-treaty-reaction",
+                recipient=mission.recipient,message_id=mission.receipt,scope="synthetic")["packet"]
+        except ValueError:
+            return False
+        if (r["actor"]!=source or r["report"]["claim"]!=mission.claim
+            or r["report"]["evidence"]!=mission.evidence
+            or r["report"].get("contact",{}).get("dispatch_id")!=mission.id):
+            return False
+        return {"kind":"treaty_reaction","dispatch_id":mission.id,"receipt":mission.receipt,
+                "claim":mission.claim,"evidence":mission.evidence}
     if key=="edward_succession":
         faction,asset,previous,successor,death_id=effect[key]
         routes=world._edward_route_binding
@@ -261,6 +321,16 @@ def plan(world,beat,effect,source,location):
 
 def apply(world,p,beat):
     o=_offscreen()
+    if p["kind"]=="treaty_dispatch":
+        courier=world._edward_route_binding.journeys.couriers
+        m=courier.dispatch(**p["dispatch"])
+        if m is None:
+            return False
+        p["mission_id"]=m.id
+        p["started"]=m.started
+        return
+    if p["kind"]=="treaty_reaction":
+        return  # ordinary scoped fact records the recipient's own choice
     if p["kind"]=="succession":
         world.set_world_fact(o._mandate_key(p["faction"],p["asset"]),p["after"])
         world.set_world_fact(o._control_key(p["faction"],p["asset"]),p["after"])

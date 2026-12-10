@@ -297,7 +297,8 @@ def _political_plan(world,beat,source,location):
 
 
 def _apply_political(world,plan,beat):
-    if plan["kind"] in ("succession","agreement_offer","agreement_answer","agreement_repudiation"):
+    if plan["kind"] in ("succession","agreement_offer","agreement_answer","agreement_repudiation",
+                        "treaty_dispatch","treaty_reaction"):
         return political_rules.apply(world,plan,beat)
     if plan["kind"] in ("control_handover","control_displacement"):
         faction,asset=plan["faction"],plan["asset"]
@@ -569,7 +570,8 @@ def _commit(director,beat,*,source,location,kind):
     # An unexpected error invalidates the entire disposable world candidate;
     # caller must restore last approved boundary, never retry partial state.
     if political is not None:
-        _apply_political(world,political,beat)
+        if _apply_political(world,political,beat) is False:
+            return ""
     director.fire_storylet(dataclasses.replace(beat,effects=facts),source=source,is_warm=True)
     after=world.to_dict().get("world_facts",{})
     data={"beat":beat.id,"minute":world.clock_minutes,"changes":[
