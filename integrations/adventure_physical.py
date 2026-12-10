@@ -67,6 +67,7 @@ class Reaction:
     evidence:str
     place:str
     minute:int
+    reflex_id:str|None=None
 
 
 @dataclass(frozen=True)
@@ -117,7 +118,7 @@ class PhysicalBinding:
         holders=set()
         for actor,p in profiles.items():
             if (not self._exists(actor) or not isinstance(p,dict)
-                or set(p)!={"holder","abilities"} or not _text(p["holder"])
+                or set(p)-{"reflexes"}!={"holder","abilities"} or not _text(p["holder"])
                 or p["holder"] in holders or not isinstance(p["abilities"],dict)):
                 raise ValueError("Invalid actor profile")
             holders.add(p["holder"])
@@ -128,6 +129,19 @@ class PhysicalBinding:
                     or not isinstance(a["limits"],str) or len(a["limits"])>4000
                     or not _cost(a["cost"]) or not _cost(a.get("requires_stock",{}))):
                     raise ValueError("Invalid source-backed capability")
+            reflexes=p.get("reflexes",{})
+            if (not isinstance(reflexes,dict) or len(reflexes)>32
+                or (actor==self.world.player_name and reflexes)):
+                raise ValueError("Only NPCs may have configured diagnostic reflexes")
+            cue_kinds=set()
+            for rid,rule in reflexes.items():
+                if (not _identity(rid) or not isinstance(rule,dict)
+                    or set(rule)!={"cue_kind","ability","source"}
+                    or not _text(rule["cue_kind"]) or rule["cue_kind"] in cue_kinds
+                    or not _text(rule["source"]) or not _text(rule["ability"])
+                    or p["abilities"].get(rule["ability"],{}).get("status")!="established"):
+                    raise ValueError("Invalid source-backed trained reflex")
+                cue_kinds.add(rule["cue_kind"])
             self._profiles[actor]=copy.deepcopy(p)
         routes.physical=self
 
@@ -264,7 +278,7 @@ class PhysicalBinding:
                 raise ValueError("Invalid one-shot player response")
             self._response_permit=(a.id,id,ability,action)
 
-    def respond(self,*,incoming,id,actor,ability,controller,action,cue,evidence):
+    def respond(self,*,incoming,id,actor,ability,controller,action,cue,evidence,reflex_id=None):
         """Record one witnessed response to an actual incoming attempt.
 
         Cue is trusted perception, not an omniscient disclosure. The existing
@@ -280,10 +294,15 @@ class PhysicalBinding:
             expected="player" if actor==self.world.player_name else "world"
             if controller!=expected:
                 raise ValueError("Response controller mismatch")
+            if reflex_id is not None:
+                rule=self._profiles.get(actor,{}).get("reflexes",{}).get(reflex_id)
+                if (expected!="world" or not _identity(reflex_id) or rule is None
+                    or rule["ability"]!=ability or action!="Trained reflex: "+ability):
+                    raise ValueError("Invalid trained reflex response")
             old=self._reactions.get(incoming)
             if old is not None:
-                if (old.id,old.actor,old.ability,old.controller,old.action,old.cue,old.evidence)!=(
-                    id,actor,ability,controller,action,cue,evidence):
+                if (old.id,old.actor,old.ability,old.controller,old.action,old.cue,old.evidence,old.reflex_id)!=(
+                    id,actor,ability,controller,action,cue,evidence,reflex_id):
                     raise ValueError("Conflicting response replay")
                 return old
             a=self._incoming(incoming,actor)
@@ -301,9 +320,72 @@ class PhysicalBinding:
                 self.attempt(id=id,actor=actor,ability=ability,target=a.actor,
                              controller=controller,action=action,evidence=evidence)
             result=Reaction(incoming,id,actor,ability,controller,action,cue,evidence,
-                            a.place,a.minute)
+                            a.place,a.minute,reflex_id)
             self._reactions[incoming]=result
             return result
+
+    def react_to_perceived_cue(self,*,incoming,id,actor,cue_kind,cue,perceived,evidence):
+        """Use original Concordia Reflexes for a source-authored NPC response.
+
+        The trusted encounter caller supplies an actual observed signal, not
+        an LLM's invented stimulus or a numerical combat score. This is a
+        synchronous one-shot local pipeline; no second clock or persistent
+        bus. Only the existing response consumes stock and records an attempt.
+        No trigger is not a recorded decision to decline.
+        """
+        from concordia.contrib.pubsub import reflexes,topics
+        if (actor==self.world.player_name or not _text(actor)
+            or not _identity(incoming) or not _identity(id) or not _text(cue_kind)
+            or not _text(cue,4000) or not _text(evidence) or type(perceived) is not bool):
+            raise ValueError("Expected NPC and verified cue")
+        with self.world.lock:
+            self._active()
+            configured=self._profiles.get(actor,{}).get("reflexes",{})
+            matches=[(rid,rule) for rid,rule in configured.items()
+                     if rule["cue_kind"]==cue_kind]
+            old=self._reactions.get(incoming)
+            if old is not None:
+                if not perceived or len(matches)!=1:
+                    raise ValueError("Conflicting reflex replay")
+                rid,rule=matches[0]
+                return self.respond(incoming=incoming,id=id,actor=actor,
+                    ability=rule["ability"],controller="world",
+                    action="Trained reflex: "+rule["ability"],cue=cue,
+                    evidence=evidence,reflex_id=rid)
+            self._incoming(incoming,actor)
+            if not perceived or not matches:
+                return None
+            rid,rule=matches[0]
+            ability=rule["ability"]
+            if self.eligibility(actor,ability,"world")["status"]!="eligible":
+                return None
+            # One private non-retaining input channel, exactly one known
+            # physical cue. Native ReflexSpec validates the operator data.
+            bus=topics.TopicBus(clock=lambda:self.world.clock_minutes,
+                                default_retention=topics.Retention.NONE)
+            engine=reflexes.Reflexes(bus)
+            emitted=[]
+            subscription=bus.observable("response").subscribe(lambda m:emitted.append(m))
+            try:
+                spec=reflexes.ReflexSpec.from_dict({
+                    "name":rid,"input":"cue",
+                    "pipeline":[{"op":"json_field","path":"perceived"},
+                                {"op":"threshold","above":0}],
+                    "emit":{"topic":"response","template":"{name}"},
+                },allowed_ops={"json_field","threshold"})
+                engine.install(spec,owner=actor)
+                bus.publish("cue",json.dumps({"perceived":int(perceived)}),
+                            source="reviewed-perception")
+                if (len(emitted)!=1 or emitted[0].source!=actor
+                    or emitted[0].payload!=rid or engine.stats(rid)["fires"]!=1):
+                    raise ValueError("Native reflex did not emit exactly one response")
+            finally:
+                subscription.dispose()
+                engine.close()
+                bus.close()
+            return self.respond(incoming=incoming,id=id,actor=actor,ability=ability,
+                controller="world",action="Trained reflex: "+ability,cue=cue,
+                evidence=evidence,reflex_id=rid)
 
     def response(self,incoming):
         with self.world.lock:
@@ -504,6 +586,11 @@ class PhysicalBinding:
                         (b.actor,b.target,b.ability,b.controller,b.action,b.evidence,b.place,b.minute)!=
                         (r.actor,a.actor,r.ability,r.controller,r.action,r.evidence,r.place,r.minute)))):
                     raise ValueError("Invalid saved physical response")
+                if r.reflex_id is not None:
+                    rule=bound._profiles.get(r.actor,{}).get("reflexes",{}).get(r.reflex_id)
+                    if (r.controller!="world" or rule is None or rule["ability"]!=r.ability
+                        or r.action!="Trained reflex: "+r.ability):
+                        raise ValueError("Invalid saved reflex provenance")
                 response_ids.add(r.id)
                 bound._reactions[r.incoming]=r
             if response_ids & bound._reactions.keys():
