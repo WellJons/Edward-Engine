@@ -30,7 +30,8 @@ def inputs(*,mode="ancient_language"):
             "public_label":"Older stranger" if first else "Clerk","name_known":not first,
             "access":"adjacent_visible" if first and mode=="nonverbal" else "same_room",
             "comprehension":("nonverbal" if mode=="nonverbal" else "translation_required") if first else "direct",
-            "evidence":"Fixture explicitly reviewed access"})
+            "evidence":"Fixture explicitly reviewed access",
+            "translation_sources":["n1"] if not first and mode!="nonverbal" else []})
     review=review_encounter(c,i,source,decisions=d,reviewer="fixture")
     bound=bind_encounter(c,i,plan,source,review,scope="synthetic")
     return c,i,plan,source,bound,d
@@ -94,3 +95,25 @@ class PerceptionMigrationTests(unittest.TestCase):
         changed["hash"]=_digest(changed["packet"])
         with self.assertRaises(ValueError):
             review_visible_local(base,changed,c,i,p,s,b,decisions=[d],reviewer="fixture",scope="synthetic")
+
+
+    def test_exact_source_draft_and_translation_authorization(self):
+        from integrations.canon_migration_perception import bind_source_draft
+        c,i,p,s,b,d=inputs()
+        keys=("actor","grounding_source_id","grounding_source_hash","source_location","location_detail",
+              "speech_mode","name_disclosed")
+        by_id={a["actor"]:a for a in s["packet"]["candidates"]}
+        rows=[{k:by_id[r["actor"]][k] for k in keys}|{k:v for k,v in r.items() if k!="candidate_hash"} for r in d]
+        draft={"boundary":s["packet"]["boundary"],"actors":rows}
+        self.assertEqual(bind_source_draft(c,i,draft,reviewer="fixture"),(s,b["packet"]["review"]))
+        changed=copy.deepcopy(draft)
+        changed["actors"][0]["grounding_source_hash"]="wrong"
+        with self.assertRaises(ValueError):
+            bind_source_draft(c,i,changed,reviewer="fixture")
+        r=review_encounter(c,i,s,decisions=[d[0],d[1]|{"translation_sources":[]}],reviewer="fixture")
+        bound=bind_encounter(c,i,p,s,r,scope="synthetic")
+        raw=[entry(1,"Sailor","Private words."),entry(2,"Clerk","The reply.")]
+        with self.assertRaises(ValueError):
+            review_visible_local(checkpoint(p,[],0),checkpoint(p,raw,1),c,i,p,s,bound,
+                decisions=[decision(raw[0],"untranslated","Unknown words."),
+                           decision(raw[1],"translation","A reply.",1)],reviewer="fixture",scope="synthetic")
