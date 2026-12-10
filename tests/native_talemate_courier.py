@@ -17,6 +17,8 @@ SECRET="SEALED_REPORT_881"
 @pytest.mark.parametrize("env,run,viewer,secret",[
     ("EDWARD_COURIER_HANDOFF",RUN,"Tarin",SECRET),
     ("EDWARD_TREATY_HANDOFF","integration-test-treaty-courier-run","Lio","Private diagnostic treaty terms."),
+    ("EDWARD_TREATY_WITHHELD","integration-test-treaty-courier-run-withhold-terms","Lio","having accepted agreement"),
+    ("EDWARD_TREATY_FALSE","integration-test-treaty-courier-run-false-rejection","Lio","having rejected agreement"),
 ])
 @pytest.mark.asyncio
 async def test_physical_receipt_preserves_author_courier_and_audience(persistence_scene_factory,env,run,viewer,secret):
@@ -40,6 +42,10 @@ async def test_physical_receipt_preserves_author_courier_and_audience(persistenc
     assert "carried by Oren" in d.text
     assert "storehouse" in d.text
     assert secret in d.text
+    if env in ("EDWARD_TREATY_WITHHELD","EDWARD_TREATY_FALSE"):
+        assert "Private diagnostic treaty terms." not in d.text
+        assert "Knowingly claim" not in d.text
+        assert "claim, not independently established fact" in d.text
     assert not scene.history
     ref=source_reference(scene,"disclosure",d.id)
     assert select_character_view(scene,ref,viewer).text==d.text
@@ -51,7 +57,11 @@ async def test_physical_receipt_preserves_author_courier_and_audience(persistenc
     assert len(fresh.knowledge.disclosures)==1
     assert not fresh.history
     ref=source_reference(fresh,"disclosure",d.id)
-    assert secret in select_character_view(fresh,ref,viewer).text
+    restored=select_character_view(fresh,ref,viewer).text
+    assert secret in restored
+    if env in ("EDWARD_TREATY_WITHHELD","EDWARD_TREATY_FALSE"):
+        assert "Private diagnostic treaty terms." not in restored
+        assert "Knowingly claim" not in restored
     assert select_character_view(fresh,ref,"Diagnostic traveler").status=="unavailable"
     invalid=copy.deepcopy(envelope)
     invalid["packet"]["report"]["contact"]["received_minute"]+=1

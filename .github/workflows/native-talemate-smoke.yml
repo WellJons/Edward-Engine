@@ -91,11 +91,15 @@ jobs:
         run: |
           PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia:$GITHUB_WORKSPACE/tests" python -m scripts.native_courier_handoff --out "${{ runner.temp }}/native-courier.json"
           PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia:$GITHUB_WORKSPACE/tests" python -m scripts.native_courier_handoff --treaty --out "${{ runner.temp }}/native-treaty-courier.json"
+          PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia:$GITHUB_WORKSPACE/tests" python -m scripts.native_courier_handoff --treaty --treaty-mode withhold_terms --out "${{ runner.temp }}/native-treaty-withheld.json"
+          PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia:$GITHUB_WORKSPACE/tests" python -m scripts.native_courier_handoff --treaty --treaty-mode false_rejection --out "${{ runner.temp }}/native-treaty-false.json"
       - name: Native Talemate private perspective of physical courier receipt
         working-directory: vendor/talemate
         env:
           EDWARD_COURIER_HANDOFF: "${{ runner.temp }}/native-courier.json"
           EDWARD_TREATY_HANDOFF: "${{ runner.temp }}/native-treaty-courier.json"
+          EDWARD_TREATY_WITHHELD: "${{ runner.temp }}/native-treaty-withheld.json"
+          EDWARD_TREATY_FALSE: "${{ runner.temp }}/native-treaty-false.json"
         run: |
           cp ../../tests/native_talemate_courier.py tests/test_edward_native_courier.py
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_courier.py

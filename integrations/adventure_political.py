@@ -249,6 +249,7 @@ def _verified_treaty_dispatch(world,mission):
             if not isinstance(v,dict) or v.get("id")!=mission.id:
                 continue
             if (not shape(effect,mission.origin,original)
+                or p.get("mode","accurate")!=v.get("mode","accurate")
                 or p.get("started")!=mission.started
                 or p.get("dispatch")!={"id":mission.id,"sender":mission.sender,
                     "courier":mission.courier,"recipient":mission.recipient,
@@ -262,6 +263,10 @@ def _verified_treaty_dispatch(world,mission):
                      and x["actor"]==mission.author
                      and json.loads(x["text"]).get("beat")==v["answer"]]
             if len(matches)!=1:
+                return False
+            # Retained decision is private evidence, never sent to the recipient.
+            source_data=json.loads(matches[0]["text"]).get("political",{})
+            if source_data.get("kind")!="agreement_answer" or source_data.get("accepted") is not True:
                 return False
             expected=_report_payload(matches[0],v.get("mode","accurate"))
             return expected=={"claim":mission.claim,"evidence":mission.evidence}

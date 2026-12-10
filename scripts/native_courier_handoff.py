@@ -37,11 +37,14 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--out",required=True)
     parser.add_argument("--treaty",action="store_true",help="Exercise actual native diplomatic choice and remote reaction")
+    parser.add_argument("--treaty-mode",choices=("accurate","withhold_terms","false_rejection"),default="accurate")
     args=parser.parse_args()
+    if args.treaty_mode!="accurate" and not args.treaty:
+        parser.error("--treaty-mode requires --treaty")
     with contextlib.redirect_stdout(io.StringIO()):
         if args.treaty:
             from test_native_turn_review import NativeTurnReviewTests
-            packet=NativeTurnReviewTests().exercise_native_treaty_courier()
+            packet=NativeTurnReviewTests().exercise_native_treaty_courier(mode=args.treaty_mode)
         else:
             packet=generate()
     Path(args.out).write_text(json.dumps(packet,ensure_ascii=False,allow_nan=False),encoding="utf-8")

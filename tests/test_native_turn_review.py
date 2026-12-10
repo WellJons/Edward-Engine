@@ -1443,7 +1443,8 @@ class NativeTurnReviewTests(unittest.TestCase):
             fw.advance_clock(1)
             delivered=cc.mission(mid)
             self.assertEqual(delivered.status,"delivered")
-            envelope=export_received_report(nn,run_id="integration-test-treaty-courier-run",
+            run_id="integration-test-treaty-courier-run"+("" if mode=="accurate" else "-"+mode.replace("_","-"))
+            envelope=export_received_report(nn,run_id=run_id,
                 recipient=recipient,message_id=delivered.receipt,scope="synthetic")
             packet=envelope["packet"]
             self.assertEqual(packet["actor"],"Lio")
@@ -1489,6 +1490,34 @@ class NativeTurnReviewTests(unittest.TestCase):
                 self.assertNotIn(terms["terms"],str(queue.get("Oren",[])))
             self.assertEqual(fw.story.fired["relay_treaty_report"],1)
             self.assertFalse(offered(choose(fork,"Lio"),"relay_treaty_report"))
+            # Transfer actual addressed speech to the native memory system,
+            # then restore it after hibernation, without granting direct
+            # original-source knowledge or modifying the world's truth.
+            from examples.adventure import roster_manager
+            from concordia.components.game_master import make_observation
+            from concordia.typing import entity
+            choose(fork,"Oren")
+            carrier=fresh.roster.get_live_entity("Oren")
+            comp=fresh.game_master.get_component(make_observation.DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY)
+            spec=entity.ActionSpec(call_to_action=make_observation.DEFAULT_CALL_TO_MAKE_OBSERVATION.format(name="Oren"),
+                output_type=entity.OutputType.MAKE_OBSERVATION,tag="diagnostic")
+            observation=comp.pre_act(spec)
+            self.assertIn(mission.claim,observation)
+            carrier.observe(observation)
+            self.assertIn(mission.claim,str(roster_manager.extract_entity_memories(carrier)))
+            self.assertNotIn(mission.claim,str(roster_manager.extract_entity_memories(fresh.player_entity)))
+            fresh.roster.hibernate_to_cold("Oren")
+            follow=restore(json.loads(json.dumps(snapshot(fork))),
+                           factory=lambda:factory([],model=model,diplomacy_fixture=True),scope="synthetic")
+            try:
+                choose(follow,"Oren")
+                actor=follow[0].roster.get_live_entity("Oren")
+                self.assertIn(mission.claim,str(roster_manager.extract_entity_memories(actor)))
+                self.assertFalse(offered(choose(follow,"Oren"),"unauthorized_relay"))
+                self.assertNotIn(mission.claim,str(roster_manager.extract_entity_memories(follow[0].player_entity)))
+                self.assertEqual(follow[0].ledger.to_dict()["world_facts"][key],"repudiated:"+h)
+            finally:
+                close(follow)
             self.assertEqual(fw.to_dict()["world_facts"][key],"repudiated:"+h)
             self.assertEqual(stock.ledger.stock("npc:oren","food"),3)
             self.assertEqual(couriers.mission(mid).status,"traveling")
