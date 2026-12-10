@@ -1,0 +1,180 @@
+"""Private bounded director agenda over existing native adapters.
+
+No additional simulation, automatic publishing or hidden-state export to
+Astra. Discover concrete eligible opportunities from a stopped checkpoint;
+a trusted director recognizes the player decision boundary and selects one.
+"""
+from __future__ import annotations
+import copy
+import json
+import re
+from core.turns import digest
+from integrations.adventure_checkpoint import restore
+from integrations.adventure_talemate_checkpoint import native_journal
+from integrations.adventure_talemate_scene import _entry
+from integrations.adventure_turn_review import model_profile,next_local_initiative
+from integrations.adventure_physical import deceased
+
+def _seal(p):
+    p=copy.deepcopy(p)
+    return {"packet":p,"hash":digest(p)}
+
+def _option(kind,args):
+    return {"id":digest({"kind":kind,"args":args}),"kind":kind,"args":args}
+
+def _session(base,factory):
+    from scripts.native_session_rehearsal import factory as fixture_factory
+    return restore(copy.deepcopy(base),factory=factory or (lambda:fixture_factory([])),scope="synthetic")
+
+def discover(base,*,boundary,scope,factory=None):
+    """Offer existing eligible work; never advance time or choose for player.
+
+    Private host only. Exact state and source IDs are not transmitted to
+    Astra's shared context. A due arrival is a review opportunity, not
+    proof of an arrival. Personal development is a proposal opportunity.
+    """
+    from scripts.native_session_rehearsal import close
+    if scope!="synthetic" or boundary not in ("continue_world","player_decision","successor_choice"):
+        raise ValueError("Explicit synthetic director boundary required")
+    p,log=native_journal(base)
+    if model_profile(p)!={"mode":"fixture"}:
+        raise ValueError("Only fixture world forks are qualified")
+    session=_session(base,factory)
+    try:
+        sim,res,routes,notice,macro=session
+        w=sim.ledger
+        with w.lock:
+            player_dead=deceased(w,w.player_name)
+            if player_dead:
+                status="successor_choice"
+            elif boundary!="continue_world":
+                status="player_decision" if boundary=="player_decision" else "boundary_mismatch"
+            else:
+                status="ready"
+            options=[]
+            if status=="ready":
+                facts=w.to_dict()["world_facts"]
+                # Existing reviewed departure and route state, not a second
+                # scheduler. Sort by earliest due, then stable identity.
+                trips=[json.loads(v) for k,v in facts.items() if k.startswith("edward.military.travel.")]
+                due=sorted((t for t in trips if t["status"]=="traveling"
+                    and t["due"]<=w.clock_minutes),key=lambda t:(t["due"],t["formation"]))
+                for t in due[:8]:
+                    route=routes.routes.get((t["origin"],t["destination"]))
+                    if route and route.open:
+                        options.append(_option("formation_arrival",{"formation":t["formation"]}))
+                # Match only actual delivered historical reports to an
+                # established assigned NPC, not globally known journal data.
+                receipts={digest(r):r for e in log if e["kind"]=="military_review"
+                    for r in [json.loads(e["text"])]}
+                for recipient,actor in sorted(p["notices"].get("recipient_entities",{}).items()):
+                    npc=w.get_npc(actor)
+                    if (actor==w.player_name or npc is None or deceased(w,actor)
+                        or npc.tier.value not in ("hot","warm")
+                        or npc.location_id.startswith("edward_transit_")
+                        or (npc.tier.value=="hot")!=(npc.location_id==w.player_location_id)
+                        or sim.roster.get_live_entity(actor) is None):
+                        continue
+                    for line in notice.received(recipient).splitlines():
+                        if not line.startswith("- "):
+                            continue
+                        report=json.loads(line[2:])
+                        evidence=report.get("evidence","")
+                        if not re.fullmatch(r"native-formation:[a-f0-9]{64}",evidence):
+                            continue
+                        h=evidence.split(":")[1]
+                        r=receipts.get(h)
+                        if not r:
+                            continue
+                        formation=r["formation"]
+                        dispatch="edward.military.dispatch."+digest({"receipt":h,"recipient":recipient})
+                        used="edward.military.initiative."+digest({"formation":formation,"receipt":h,"actor":actor})
+                        key="edward.military.aftermath."+digest({"source":r["source_id"],"formation":formation})
+                        if (facts.get("edward.military.commander."+formation)==actor
+                            and facts.get(dispatch)==str(report["message_id"])
+                            and facts.get(key)==h and used not in facts):
+                            options.append(_option("commander_initiative",{"formation":formation,
+                                "recipient":recipient,"message_id":report["message_id"]}))
+                            break
+                # Actual reviewed personal witness receipts, not an
+                # inference that every witness changed personality.
+                reviewed={(r["actor"],r["source_id"]) for e in log if e["kind"]=="psychology_review"
+                    for r in [json.loads(e["text"])]}
+                indexed={e["id"]:e for e in log}
+                for e in reversed(log):
+                    if e["kind"]!="salience_review":
+                        continue
+                    r=json.loads(e["text"])
+                    actor=r["viewer"]
+                    source=indexed.get(r["source_id"])
+                    npc=w.get_npc(actor)
+                    if (source is None or digest(_entry(source))!=r["source_hash"]
+                        or e["actor"]!=actor or actor==w.player_name or npc is None
+                        or deceased(w,actor) or (actor,r["source_id"]) in reviewed
+                        or sim.roster.get_live_entity(actor) is None):
+                        continue
+                    options.append(_option("psychology_proposal",{"actor":actor,
+                        "source_id":r["source_id"],"source_hash":r["source_hash"]}))
+                    if sum(x["kind"]=="psychology_proposal" for x in options)>=4:
+                        break
+                try:
+                    actor=next_local_initiative(sim,scope=scope)
+                except ValueError:
+                    pass
+                else:
+                    options.append(_option("local_initiative",{"actor":actor}))
+                # Bounded deterministic choices; always retain local
+                # initiative if available, even when remote work is queued.
+                options=options[:15]+[x for x in options[15:] if x["kind"]=="local_initiative"]
+                options=list({x["id"]:x for x in options}.values())
+                if not options:
+                    status="no_eligible_work"
+            return _seal({"scope":scope,"base":base["sha256"],"minute":p["minute"],
+                "boundary":boundary,"status":status,"options":options,"private":True,
+                "publication_allowed":False})
+    finally:
+        close(session)
+
+def stage(base,agenda,*,choice,reviewer,scope,factory=None):
+    """Route exactly one offered option to the existing native adapter.
+
+    No arbitrary arguments, model-selected imports or automatic approval.
+    A subsequent candidate must pass its own established review.
+    """
+    from integrations.adventure_military import stage_commander_initiative
+    from integrations.adventure_formation_travel import stage_arrival
+    from integrations.adventure_talemate_progression import prepare
+    from integrations.adventure_turn_review import advance_world_step,stage_autonomous
+    from scripts.native_session_rehearsal import snapshot,close
+    if scope!="synthetic" or not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>256:
+        raise ValueError("Explicit independent synthetic review required")
+    p=agenda["packet"]
+    if (p["boundary"]!="continue_world" or p["status"]!="ready"
+        or agenda!=discover(base,boundary=p["boundary"],scope=scope,factory=factory)):
+        raise ValueError("Stale or changed private agenda")
+    selected=[x for x in p["options"] if x["id"]==choice]
+    if len(selected)!=1:
+        raise ValueError("Expected one exact offered opportunity")
+    item=selected[0]
+    kind,args=item["kind"],item["args"]
+    if kind=="formation_arrival":
+        result=stage_arrival(base,reviewer=reviewer,scope=scope,factory=factory,**args)
+    elif kind=="commander_initiative":
+        result=stage_commander_initiative(base,run_id="integration-test-agenda",
+            boundary="continue_world",scope=scope,factory=factory,**args)
+    elif kind=="psychology_proposal":
+        result=prepare(base,actor=args["actor"],reviewed_hashes={args["source_id"]:args["source_hash"]},
+            reviewer=reviewer,scope=scope)
+    elif kind=="local_initiative":
+        session=_session(base,factory)
+        try:
+            step=advance_world_step(session[0],actor=args["actor"],scope=scope)
+            result=stage_autonomous(snapshot(session),base=base,scope=scope)
+            result={"step":step,"candidate":result}
+        finally:
+            close(session)
+    else:
+        raise ValueError("Unsupported opportunity")
+    return _seal({"scope":scope,"base":base["sha256"],"agenda_hash":agenda["hash"],
+        "choice":choice,"kind":kind,"result":result,"status":"candidate_needs_director_review",
+        "publication_allowed":False})
