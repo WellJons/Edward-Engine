@@ -1,0 +1,117 @@
+"""Explicit reviewed player-facing projection of a local native turn.
+
+The private native journal is not a public transcript. Never send its
+actor identifiers, internal knowledge or untranslated wording to a
+narrator. This fixed encounter gate intentionally rejects uncertain
+channels; a later reveal or relocation needs a new reviewed policy.
+"""
+from core.turns import digest
+from integrations.canon_migration_mapping import _seal
+from integrations.canon_migration_perception import verify_bound_encounter,_contains_identity
+from integrations.adventure_checkpoint import _digest
+from integrations.adventure_talemate_checkpoint import match_journal_extension
+from integrations.adventure_turn_review import _native_ledger
+from integrations.adventure_talemate_scene import _entry
+
+def _local(checkpoint,plan,scope):
+    if (not isinstance(checkpoint,dict) or set(checkpoint)!={"packet","hash"}
+        or _digest(checkpoint["packet"])!=checkpoint["hash"]):
+        raise ValueError("Exact private local snapshot required")
+    p=checkpoint["packet"]
+    if (p["schema"]!=1 or p["scope"]!=scope or p["status"]!="private_local_rehearsal"
+        or p["canonical_activation_allowed"] is not False or p["plan"]!=plan["hash"]
+        or p["player"]!=plan["packet"]["player"]):
+        raise ValueError("Local snapshot belongs to another reviewed plan")
+    w=_native_ledger(p)
+    if w["player_name"]!=p["player"] or w["clock_minutes"]!=p["minute"]:
+        raise ValueError("Local snapshot identity or clock mismatch")
+    return p,w
+
+def review_visible_local(base,candidate,capture,identities,plan,source,binding,*,decisions,reviewer,scope):
+    """Review exact new native journal entries, with channel-specific constraints.
+
+    The semantic reviewer still establishes what was heard, seen and
+    translated. A label, token scan or co-location is not proof of access.
+    Untranslated words may be described, not rendered as understood dialogue.
+    """
+    if scope!="synthetic":
+        raise ValueError("Canonical projection not activated")
+    policy=verify_bound_encounter(capture,identities,plan,source,binding,scope=scope)
+    old,previous=_local(base,plan,scope)
+    new,current=_local(candidate,plan,scope)
+    if (new["resume"]!=old["resume"] or new["minute"]<old["minute"]
+        or previous["player_location_id"]!=current["player_location_id"]
+        or current["player_location_id"]!=plan["packet"]["player_location"]):
+        raise ValueError("Changed boundary; re-review location and knowledge")
+    actors={a["native_name"]:a for a in policy["review"]["packet"]["actors"]}
+    placed={a["native_name"]:a for a in plan["packet"]["seeds"]}
+    for name in placed:
+        if name not in previous["npcs"] or name not in current["npcs"] or (
+            previous["npcs"][name]["location_id"]!=current["npcs"][name]["location_id"]):
+            raise ValueError("Changed actor placement; re-review encounter")
+    added=match_journal_extension(previous["narrative_log"],current["narrative_log"])
+    eligible={e["id"]:_entry(e) for e in added if e["kind"] in ("npc_resolution","scene_resolution")}
+    if not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>500 or not isinstance(decisions,list):
+        raise ValueError("Explicit local perception reviewer required")
+    if len(decisions)>32:
+        raise ValueError("Bounded local perception review required")
+    chosen={}
+    visible=[]
+    for d in decisions:
+        if not isinstance(d,dict) or set(d)!={"id","hash","channel","text","evidence","translated_from"}:
+            raise ValueError("Exact local perception decision required")
+        e=eligible.get(d["id"])
+        if (e is None or d["id"] in chosen or digest(e)!=d["hash"]
+            or not isinstance(d["evidence"],str) or not d["evidence"].strip() or len(d["evidence"])>2000):
+            raise ValueError("Changed or unsupported local perception source")
+        if chosen and d["id"]<=max(chosen):
+            raise ValueError("Local perception decisions must retain native order")
+        channel=d["channel"]
+        text=d["text"]
+        if channel=="omit":
+            if text is not None or d["translated_from"] is not None:
+                raise ValueError("Omitted event cannot supply public text")
+            chosen[d["id"]]=d
+            continue
+        if (not isinstance(text,str) or not text.strip() or len(text)>16000
+            or e["location_id"]!=current["player_location_id"]):
+            raise ValueError("Expected reviewed local visible prose")
+        actor=actors.get(e["actor"])
+        if e["kind"]=="npc_resolution":
+            if actor is None or actor["access"] not in ("same_room","adjacent_visible"):
+                raise ValueError("NPC is not reviewed as locally observable")
+            mode=actor["comprehension"]
+            allowed={"nonverbal":{"nonverbal"},"direct":{"direct","nonverbal","translation"},
+                "translation_required":{"untranslated","nonverbal"},"unknown":{"untranslated","nonverbal"}}[mode]
+            if actor["access"]=="adjacent_visible":
+                allowed=allowed&{"nonverbal"}
+            if channel not in allowed:
+                raise ValueError("Unestablished communication channel")
+        elif channel!="environment":
+            raise ValueError("Scene resolution needs separate sensory-only review")
+        if channel=="translation":
+            prior=chosen.get(d["translated_from"])
+            prior_event=eligible.get(d["translated_from"])
+            if (prior is None or prior_event is None or prior["channel"]!="untranslated"
+                or prior_event["actor"]==e["actor"] or actor["access"]!="same_room"):
+                raise ValueError("Translation requires a separately reviewed prior utterance")
+        elif d["translated_from"] is not None:
+            raise ValueError("Only a reviewed translation may reference an utterance")
+        if any(_contains_identity(text,a) for a in policy["hidden"]):
+            raise ValueError("Undisclosed identity in public projection")
+        chosen[d["id"]]=d
+        visible.append(text)
+    if set(chosen)!=set(eligible):
+        raise ValueError("Every new local resolution needs a visibility disposition")
+    return _seal({"scope":scope,"base":base["hash"],"candidate":candidate["hash"],
+        "binding":binding["hash"],"decisions":decisions,"reviewer":reviewer,
+        "visible":visible,"status":"private_reviewed_local_perception","publication_allowed":False})
+
+def narrator_input(base,candidate,capture,identities,plan,source,binding,review,*,scope):
+    """Only the independently reviewed prose; no internal names or journal."""
+    p=review["packet"]
+    if review!=review_visible_local(base,candidate,capture,identities,plan,source,binding,
+            decisions=p["decisions"],reviewer=p["reviewer"],scope=scope):
+        raise ValueError("Changed local perception review")
+    return {"scope":scope,"passages":list(p["visible"]),"status":"reviewed_draft_input",
+        "publication_allowed":False}
