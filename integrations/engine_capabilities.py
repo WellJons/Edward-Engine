@@ -22,6 +22,9 @@ _ROWS=(
  ("npc-memory","concordia","concordia/components/agent/memory.py","AssociativeMemory","npc_memory","adapter","integrations.adventure_emotions","Existing native private memory and emotional adapter."),
  ("local-initiative","concordia","examples/adventure/story_director.py","StoryDirector","npc_initiative","adapter","integrations.adventure_turn_review","Existing reviewed autonomous native step; no invented player action."),
  ("military-aftermath","concordia","concordia/contrib/components/game_master/stock_flow_ledger.py","Recipe","military_aftermath","adapter","integrations.adventure_military","Reviewed fictional aggregate casualties and expenditure on native stocks; not tactical adjudication."),
+ ("world-agenda","concordia","examples/adventure/story_director.py","StoryDirector","world_agenda","adapter","integrations.adventure_agenda","Private bounded host agenda discovers native eligible opportunities; no automatic publication."),
+ ("formation-travel","concordia","concordia/contrib/components/game_master/stock_flow_ledger.py","Ledger","formation_travel","adapter","integrations.adventure_formation_travel","Reviewed fictional aggregate transit and arrival using native routes, clock and stocks."),
+ ("civilian-effects","concordia","examples/deep_time/world/civ.py","Civilization","civilian_effects","adapter","integrations.adventure_civilian_consequences","Reviewed fictional macro consequences using original population and harvest APIs; explicit mapping required."),
  ("trade","concordia","examples/deep_time/world/trade.py","Trade","economy","adapter","integrations.adventure_macro","Existing macro clock adapter; no claim that every trade action is integrated."),
  ("treaties","concordia","examples/deep_time/world/treaties.py","Treaties","politics","adapter","integrations.adventure_macro","Native public treaty record can be dispatched on an approved channel; no automatic signing."),
  ("wildfire","concordia","examples/deep_time/world/fire.py","Wildfire","disaster","candidate",None,"Grid-based environmental model; map units, scale and causal effects first."),
@@ -445,3 +448,21 @@ def stage_selected_aftermath(brief,selection,*,base,world_hash,scope,**reviewed_
         raise ValueError("Exact capability selection and checkpoint required")
     from integrations.adventure_military import stage_aftermath
     return stage_aftermath(base,scope=scope,**reviewed_outcome)
+
+
+def stage_selected_agenda(brief,selection,*,base,world_hash,boundary,reviewer,scope,factory=None):
+    """Public technical choice, private host execution on an exact fixture.
+
+    Astra may select the existing capability, never see or choose the
+    private story facts. The host recognizes the actual player boundary.
+    """
+    if scope!="synthetic" or brief!=request("world_agenda",scope=scope):
+        raise ValueError("Expected registered private world agenda request")
+    p=selection["packet"]
+    expected=resolve(brief,{"request_hash":brief["hash"],"choice":"world-agenda","reason":p["reason"]})
+    if selection!=expected or base["sha256"]!=world_hash:
+        raise ValueError("Exact capability selection and checkpoint required")
+    from integrations.adventure_agenda import stage_next
+    result=stage_next(base,boundary=boundary,reviewer=reviewer,scope=scope,factory=factory)
+    return _seal({"scope":scope,"base":world_hash,"selection_hash":selection["hash"],
+        "status":result["packet"]["status"],"result":result,"publication_allowed":False,"live_enabled":False})
