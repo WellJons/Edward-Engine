@@ -88,3 +88,35 @@ def review_macro_profile(capture,geography,economy,*,decisions,reviewer):
         "decisions":decisions,"reviewer":reviewer,"polity_specs":specs,
         "status":"private_diagnostic_macro_profile","units":"native_synthetic_not_canonical",
         "canonical_activation_allowed":False})
+
+
+def prepare_macro_attachment(capture,geography,plan,economy,profile,*,minutes_per_cycle,
+                             seed,max_cycles,treaties_enabled,reviewer):
+    """Tie a reviewed diagnostic macro scenario to one exact local plan."""
+    p=plan["packet"]
+    if (digest(p)!=plan["hash"] or p["capture"]!=capture["hash"] or p["geography"]!=geography["hash"]
+        or p["status"]!="private_integrated_rehearsal_plan" or p["canonical_activation_allowed"] is not False):
+        raise ValueError("Macro attachment requires the same private integration plan")
+    q=profile["packet"]
+    if profile!=review_macro_profile(capture,geography,economy,decisions=q["decisions"],reviewer=q["reviewer"]):
+        raise ValueError("Changed diagnostic macro review")
+    if (type(minutes_per_cycle) is not int or minutes_per_cycle<1
+        or type(seed) is not int or not 0<=seed<=2**31-1
+        or type(max_cycles) is not int or not 1<=max_cycles<=12
+        or type(treaties_enabled) is not bool
+        or not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>500):
+        raise ValueError("Explicit diagnostic macro cadence and budget required")
+    return _seal({"capture":capture["hash"],"plan":plan["hash"],"economy":economy,"profile":profile,
+        "minutes_per_cycle":minutes_per_cycle,"seed":seed,"max_cycles":max_cycles,
+        "treaties_enabled":treaties_enabled,"reviewer":reviewer,
+        "status":"private_diagnostic_macro_attachment","canonical_activation_allowed":False})
+
+def attachment_options(capture,geography,plan,attachment):
+    """Revalidate all exact source receipts, returning native options only."""
+    a=attachment["packet"]
+    fields=("minutes_per_cycle","seed","max_cycles","treaties_enabled","reviewer")
+    if attachment!=prepare_macro_attachment(capture,geography,plan,a["economy"],a["profile"],
+            **{k:a[k] for k in fields}):
+        raise ValueError("Changed diagnostic macro attachment")
+    return {k:a[k] for k in fields if k!="reviewer"}|{
+        "polity_specs":a["profile"]["packet"]["polity_specs"]}
