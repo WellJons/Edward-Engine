@@ -649,3 +649,106 @@ class NativeTurnReviewTests(unittest.TestCase):
         finally:
             if fork: close(fork)
             close(session)
+
+
+    def test_native_disputed_control_differs_from_lawful_transfer(self):
+        import json
+        from examples.adventure.story_state import Storylet
+        from examples.adventure.world_ledger import NpcTier
+        from scripts.native_session_rehearsal import initial,close,snapshot,factory
+        from integrations.adventure_checkpoint import restore
+        session=initial([])
+        forks=[]
+        try:
+            sim,resources,routes,notices,macro=session
+            world=sim.ledger
+            loc,dest="watch_house","storehouse"
+            routes.set_open(loc,dest,False)
+            world.apply_delta({"move_to":"north","advance_minutes":15},
+                              acting_entity="Tarin",narrative_event="")
+            sim.roster.rebalance_tiers()
+            for name in ("Oren","Tarin"):
+                sim.roster.rehydrate_from_cold(name,target_tier=NpcTier.WARM)
+                self.assertEqual(world.get_npc(name).location_id,loc)
+                self.assertEqual(world.get_npc(name).tier,NpcTier.WARM)
+            faction="ferrymen"
+            asset="road_watch_house_storehouse"
+            world.story.factions[faction].assets.append(asset)
+            title="edward.offscreen.mandate."+faction+"."+asset
+            control="edward.offscreen.control."+faction+"."+asset
+            willing="edward.offscreen.willing."+faction+"."+asset
+            outcome="edward.offscreen.handover_decision"
+            old_order="edward.offscreen.old_order"
+            new_order="edward.offscreen.new_order"
+            world.set_world_fact(title,"Oren")
+            for key in (willing,outcome,old_order,new_order):
+                world.set_world_fact(key,"open")
+            def add(id,actor,conditions,effects,tags=()):
+                beat=Storylet(id=id,trigger="warm",once=True,
+                    tags=["edward-offscreen",*tags],beat="Private local choice "+id,
+                    preconditions=[{"npc_present":actor},{"location_is":loc},*conditions],
+                    effects=effects)
+                world.story.storylets[id]=beat
+            add("accept_control","Tarin",[{"fact_is":[willing,"open"]}],
+                [{"set_fact":[willing,"Tarin"]}],["edward-accept-control"])
+            for mode in ("control","lawful"):
+                condition="control_is" if mode=="control" else "mandate_is"
+                add("handover_"+mode,"Oren",[{"npc_present":"Tarin"},
+                    {condition:[faction,asset,"Oren"]},{"fact_is":[outcome,"open"]}],
+                    [{"set_fact":[outcome,mode]},
+                     {"edward_control_handover":[faction,asset,"Oren","Tarin","accept_control",mode]}])
+            add("former_order","Oren",[{"mandate_is":[faction,asset,"Oren"]},
+                {"fact_is":[old_order,"open"]}],
+                [{"set_fact":[old_order,"ordered"]},
+                 {"edward_road_order":[faction,loc,dest,False,True]}])
+            add("controller_order","Tarin",[{"control_is":[faction,asset,"Tarin"]},
+                {"fact_is":[new_order,"open"]}],
+                [{"set_fact":[new_order,"ordered"]},
+                 {"edward_road_order":[faction,loc,dest,False,True]}])
+            def offer(s,name):
+                return s[0].ledger.director.choose_warm_move(s[0].ledger.get_npc(name))
+            def execute(s,name,move,id):
+                return s[2].resolve_warm(s[0].ledger.director,name,move,"EXECUTE "+id,loc)
+            def offered(move,id):
+                return id in [item[0] for item in getattr(move,"offered",())]
+            self.assertFalse(offered(offer(session,"Oren"),"handover_control"))
+            # A bare willingness fact without the independent native choice
+            # and receipt is not acceptance.
+            world.set_world_fact(willing,"Tarin")
+            self.assertFalse(offered(offer(session,"Oren"),"handover_control"))
+            world.set_world_fact(willing,"open")
+            execute(session,"Tarin",offer(session,"Tarin"),"accept_control")
+            self.assertEqual(world.to_dict()["world_facts"][willing],"Tarin")
+            self.assertEqual(world.story.fired["accept_control"],1)
+            saved=snapshot(session)
+            for mode in ("control","lawful"):
+                fork=restore(json.loads(json.dumps(saved)),factory=lambda:factory([]),scope="synthetic")
+                forks.append(fork)
+                w=fork[0].ledger
+                stale=offer(fork,"Oren")
+                self.assertTrue(offered(stale,"handover_"+mode))
+                result=execute(fork,"Oren",stale,"handover_"+mode)
+                self.assertTrue(result)
+                facts=w.to_dict()["world_facts"]
+                self.assertEqual(facts[control],"Tarin")
+                self.assertEqual(facts[title],"Oren" if mode=="control" else "Tarin")
+                self.assertEqual(facts[willing],"consumed")
+                self.assertFalse(offered(offer(fork,"Oren"),"former_order"))
+                execute(fork,"Oren",stale,"former_order")
+                self.assertFalse(fork[2].routes[(loc,dest)].open)
+                self.assertTrue(offered(offer(fork,"Tarin"),"controller_order"))
+                execute(fork,"Tarin",offer(fork,"Tarin"),"controller_order")
+                self.assertTrue(fork[2].routes[(loc,dest)].open)
+                self.assertEqual(w.story.fired["handover_"+mode],1)
+                self.assertNotIn("handover_"+mode,str(fork[0].observation_queue.get_all().get(w.player_name,[])))
+                saved2=snapshot(fork)
+                restored=restore(json.loads(json.dumps(saved2)),factory=lambda:factory([]),scope="synthetic")
+                forks.append(restored)
+                self.assertEqual(restored[0].ledger.to_dict()["world_facts"][control],"Tarin")
+                self.assertTrue(restored[2].routes[(loc,dest)].open)
+            self.assertEqual(world.to_dict()["world_facts"][title],"Oren")
+            self.assertNotIn(control,world.to_dict()["world_facts"])
+            self.assertFalse(routes.routes[(loc,dest)].open)
+        finally:
+            for fork in reversed(forks): close(fork)
+            close(session)
