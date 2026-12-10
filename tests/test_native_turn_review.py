@@ -1296,6 +1296,10 @@ class NativeTurnReviewTests(unittest.TestCase):
 
 
     def test_native_treaty_courier_choice_and_remote_reaction_are_independent(self):
+        self.exercise_native_treaty_courier()
+
+    def exercise_native_treaty_courier(self):
+        """Same real source used by the independent Talemate process."""
         import json
         import time
         from concordia.components.game_master.switch_act import DEFAULT_RESOLUTION_COMPONENT_KEY
@@ -1415,8 +1419,9 @@ class NativeTurnReviewTests(unittest.TestCase):
             fw.advance_clock(1)
             delivered=cc.mission(mid)
             self.assertEqual(delivered.status,"delivered")
-            packet=export_received_report(nn,run_id="integration-test-treaty-courier-run",
-                recipient=recipient,message_id=delivered.receipt,scope="synthetic")["packet"]
+            envelope=export_received_report(nn,run_id="integration-test-treaty-courier-run",
+                recipient=recipient,message_id=delivered.receipt,scope="synthetic")
+            packet=envelope["packet"]
             self.assertEqual(packet["actor"],"Lio")
             self.assertEqual(packet["report"]["claim"],mission.claim)
             self.assertEqual(packet["report"]["contact"]["author"],"Mera")
@@ -1424,7 +1429,16 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertIn(terms["terms"],str(fresh.observation_queue.get_all().get("Lio",[])))
             self.assertNotIn(terms["terms"],str(fresh.observation_queue.get_all().get(fw.player_name,[])))
             self.assertEqual(fw.to_dict()["world_facts"][response_fact],"open")
-            decide(fork,"Lio","DEFER NOW")
+            # A real delivered packet alone cannot forge the authored
+            # political decision that triggered dispatch.
+            fw.story.fired["entrust_treaty_report"]=0
+            self.assertFalse(offered(choose(fork,"Lio"),"acknowledge_treaty_report"))
+            fw.story.fired["entrust_treaty_report"]=1
+            move=choose(fork,"Lio")
+            self.assertTrue(offered(move,"acknowledge_treaty_report"))
+            self.assertIn(terms["terms"],move.call_to_action)
+            self.assertIn("not verified current status",move.call_to_action)
+            decide(fork,"Lio","DEFER NOW",move)
             self.assertEqual(fw.to_dict()["world_facts"][response_fact],"open")
             decide(fork,"Lio","EXECUTE acknowledge_treaty_report")
             self.assertEqual(fw.to_dict()["world_facts"][response_fact],"resolved")
@@ -1433,6 +1447,7 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertEqual(stock.ledger.stock("npc:oren","food"),3)
             self.assertEqual(couriers.mission(mid).status,"traveling")
             self.assertEqual(notices.received(recipient),"")
+            return envelope
         finally:
             if fork is not None: close(fork)
             close(s)

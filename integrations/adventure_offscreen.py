@@ -446,9 +446,15 @@ def choose(director,npc):
         current=_local_actor(world,npc.name,npc.location_id)
         if current is None:
             return WarmMove(kind="pursue",call_to_action="No local action available. Reply DEFER NOW.")
-        pool=[b for b in director.eligible("warm",location_id=current.location_id,npc_name=current.name)
-              if _allowed(b,current)
-              and _political_plan(world,b,current.name,current.location_id) is not False]
+        pool=[]
+        plans={}
+        for beat in director.eligible("warm",location_id=current.location_id,npc_name=current.name):
+            if not _allowed(beat,current):
+                continue
+            plan=_political_plan(world,beat,current.name,current.location_id)
+            if plan is not False:
+                pool.append(beat)
+                plans[beat.id]=plan
         if pool:
             import dataclasses
             from core.turns import digest
@@ -463,7 +469,7 @@ def choose(director,npc):
             # Bind every offered authored opportunity by immutable digest.
             # No additional saved state, no unoffered action authority.
             pool=pool[:4]
-            descriptions="; ".join(f"{b.id}: {political_rules.choice_text(b)}" for b in pool)
+            descriptions="; ".join(f"{b.id}: {political_rules.choice_text(b,plans[b.id])}" for b in pool)
             choices=" or ".join(f"EXECUTE {b.id}" for b in pool)
             return ScopedWarmMove(kind="storylet",storylet=pool[0],
                 actor=current.name,location=current.location_id,

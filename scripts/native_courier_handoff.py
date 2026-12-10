@@ -36,9 +36,14 @@ def generate():
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--out",required=True)
+    parser.add_argument("--treaty",action="store_true",help="Exercise actual native diplomatic choice and remote reaction")
     args=parser.parse_args()
     with contextlib.redirect_stdout(io.StringIO()):
-        packet=generate()
+        if args.treaty:
+            from test_native_turn_review import NativeTurnReviewTests
+            packet=NativeTurnReviewTests().exercise_native_treaty_courier()
+        else:
+            packet=generate()
     Path(args.out).write_text(json.dumps(packet,ensure_ascii=False,allow_nan=False),encoding="utf-8")
     print("Native courier arrived, met actual recipient, and produced private receipt.")
 

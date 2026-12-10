@@ -191,12 +191,15 @@ def terms_text(t):
     return f"{t['proposer_faction']} and {t['recipient_faction']}: {t['terms']}"
 
 
-def choice_text(beat):
+def choice_text(beat,verified_plan=None):
     for effect in beat.effects:
+        if "edward_treaty_reaction" in effect and verified_plan and verified_plan.get("kind")=="treaty_reaction":
+            return f"{beat.beat} Actual received report (not verified current status): {verified_plan['claim']}"
         if "edward_treaty_dispatch" in effect:
             v=effect["edward_treaty_dispatch"]
             return (f"{beat.beat} Send a sealed historical report of {v['answer']} "
-                    f"with {v['courier']} to {v['destination']}.")
+                    f"with {v['courier']} to {v['destination']}. " +
+                    (verified_plan["dispatch"]["claim"] if verified_plan else ""))
         if "edward_offer" in effect:
             t=effect["edward_offer"]
             return f"Offer {t['id']} before minute {t['expires']}: {terms_text(t)}"
