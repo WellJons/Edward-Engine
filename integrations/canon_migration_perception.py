@@ -30,6 +30,7 @@ def candidates(capture,identities):
         mode=g.get("speech_mode") if g else None
         rows.append({"actor":a["id"],"native_name":i["identities"][a["id"]],
             "source_name":a["name"],"actor_hash":digest(a),"grounding_hash":digest(g) if g else None,
+            "grounding_source_id":g["source_id"] if g else None,"grounding_source_hash":g["source_hash"] if g else None,
             "controller":a["controller"],"alive":a["alive"],"source_location":a["location"],
             "location_detail":c.get("location_detail"),"name_disclosed":flag,"speech_mode":mode})
     return _seal({"capture":capture["hash"],"identities":identities["hash"],"boundary":p["boundary"],
@@ -126,3 +127,29 @@ def verify_bound_encounter(capture,identities,plan,source,binding,*,scope):
     if binding!=bind_encounter(capture,identities,plan,source,binding["packet"]["review"],scope=scope):
         raise ValueError("Changed encounter binding")
     return binding["packet"]
+
+
+def bind_source_draft(capture,identities,draft,*,reviewer):
+    """Match independently reviewed real boundary draft to exact captured rows.
+
+    The draft stores source evidence and decisions, not fabricated hashes of
+    rows not yet exported. A changed card, actor position or source revision
+    requires a new review. Unlisted actors remain unreviewed/private.
+    """
+    s=candidates(capture,identities)
+    if (not isinstance(draft,dict) or set(draft)!={"boundary","actors"}
+        or draft["boundary"]!=s["packet"]["boundary"] or not isinstance(draft["actors"],list)):
+        raise ValueError("Reviewed encounter draft belongs to another source boundary")
+    by_id={a["actor"]:a for a in s["packet"]["candidates"]}
+    decisions=[]
+    source_keys={"actor","grounding_source_id","grounding_source_hash","source_location","location_detail",
+        "speech_mode","name_disclosed"}
+    decision_keys={"public_label","name_known","access","comprehension","evidence"}
+    for row in draft["actors"]:
+        if not isinstance(row,dict) or set(row)!=source_keys|decision_keys:
+            raise ValueError("Exact source-bound encounter draft required")
+        a=by_id.get(row["actor"])
+        if a is None or any(row[k]!=a[k] for k in source_keys):
+            raise ValueError("Reviewed encounter source changed")
+        decisions.append({k:row[k] for k in decision_keys|{"actor"}}|{"candidate_hash":digest(a)})
+    return s,review_encounter(capture,identities,s,decisions=decisions,reviewer=reviewer)
