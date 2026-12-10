@@ -1,0 +1,94 @@
+"""Private encounter constraints from the actual source actor records.
+
+A city is not a room; a true name is not necessarily a known name.
+This is a fixed-boundary reviewed policy, not a universal language model.
+No name disclosure or language acquisition is inferred from generated text.
+"""
+import re
+import unicodedata
+from core.turns import digest
+from integrations.canon_migration_mapping import _seal,prepare_mapping
+from integrations.postgres_migration_source import validate_capture
+
+CHANNELS={"spoken","ancient_language","nonverbal"}
+
+def candidates(capture,identities):
+    p=validate_capture(capture)
+    i=identities["packet"]
+    if identities!=prepare_mapping(capture,identities=i["identities"],reviewer=i["reviewer"]):
+        raise ValueError("Exact source actor mapping required")
+    t={s["table"]:s["rows"] for s in p["sections"]}
+    w=p["boundary"]["world"]
+    grounds={r["actor"]:r for r in t["canon_agent_grounding"] if r["world"]==w}
+    rows=[]
+    for a in sorted((r for r in t["actors"] if r["world"]==w),key=lambda r:r["id"]):
+        g=grounds.get(a["id"])
+        c=a.get("condition") or {}
+        flag=c.get("name_disclosed_to_ed")
+        if flag is not None and type(flag) is not bool:
+            raise ValueError("Invalid source name disclosure flag")
+        mode=g.get("speech_mode") if g else None
+        rows.append({"actor":a["id"],"native_name":i["identities"][a["id"]],
+            "source_name":a["name"],"actor_hash":digest(a),"grounding_hash":digest(g) if g else None,
+            "controller":a["controller"],"alive":a["alive"],"source_location":a["location"],
+            "location_detail":c.get("location_detail"),"name_disclosed":flag,"speech_mode":mode})
+    return _seal({"capture":capture["hash"],"identities":identities["hash"],"boundary":p["boundary"],
+        "candidates":rows,"status":"private_perception_source","canonical_activation_allowed":False})
+
+def review_encounter(capture,identities,source,*,decisions,reviewer):
+    if source!=candidates(capture,identities):
+        raise ValueError("Changed encounter source")
+    if not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>500 or not isinstance(decisions,list):
+        raise ValueError("Explicit encounter review required")
+    by_id={a["actor"]:a for a in source["packet"]["candidates"]}
+    reviewed={}
+    labels=set()
+    for d in decisions:
+        if not isinstance(d,dict) or set(d)!={"actor","candidate_hash","public_label","name_known",
+                "access","comprehension","evidence"}:
+            raise ValueError("Exact reviewed encounter disposition required")
+        a=by_id.get(d["actor"])
+        label=d["public_label"]
+        if (a is None or a["actor"] in reviewed or a["controller"]!="world" or not a["alive"]
+            or d["candidate_hash"]!=digest(a) or a["speech_mode"] not in CHANNELS
+            or type(d["name_known"]) is not bool
+            or (a["name_disclosed"] is False and d["name_known"])
+            or not isinstance(label,str) or not label.strip() or label!=label.strip() or len(label)>200
+            or label.casefold() in labels
+            or d["access"] not in ("same_room","adjacent_visible","offscreen","unresolved")
+            or d["comprehension"] not in ("direct","translation_required","nonverbal","unknown")
+            or not isinstance(d["evidence"],str) or not d["evidence"].strip() or len(d["evidence"])>2000):
+            raise ValueError("Invalid encounter disposition")
+        if (a["speech_mode"]=="nonverbal")!=(d["comprehension"]=="nonverbal"):
+            raise ValueError("Nonverbal source must remain nonverbal")
+        if a["speech_mode"]=="ancient_language" and d["comprehension"]=="direct":
+            raise ValueError("Ancient language requires separate confirmed comprehension")
+        if not d["name_known"] and _contains_identity(label,a):
+            raise ValueError("Hidden identity in player-facing label")
+        reviewed[a["actor"]]=a|d
+        labels.add(label.casefold())
+    return _seal({"capture":capture["hash"],"source":source["hash"],"identities":identities["hash"],
+        "boundary":source["packet"]["boundary"],"decisions":decisions,"reviewer":reviewer,
+        "actors":[reviewed[k] for k in sorted(reviewed)],"status":"private_reviewed_encounter",
+        "canonical_activation_allowed":False})
+
+def _normalized(text):
+    return unicodedata.normalize("NFKC",text).casefold().replace("ё","е")
+
+def _contains_identity(text,actor):
+    # Conservative literal token guard, not a semantic privacy proof.
+    # Check individual name tokens as well as the full internal identity.
+    text=_normalized(text)
+    for name in (actor["native_name"],actor["source_name"]):
+        for token in re.findall(r"[^\W_]+",_normalized(name)):
+            if len(token)>=2 and re.search(r"(?<!\w)"+re.escape(token)+r"\w*",text):
+                return True
+    return False
+
+def checked_public_text(policy,text):
+    if not isinstance(text,str) or not text.strip() or len(text)>16000:
+        raise ValueError("Explicit reviewed player-facing prose required")
+    for a in policy["packet"]["actors"]:
+        if not a["name_known"] and _contains_identity(text,a):
+            raise ValueError("Undisclosed identity in public projection")
+    return text
