@@ -173,7 +173,7 @@ def seal_transition(world,migrated,projection,*,selection,handoff,inventory,stat
         "status":"private_transition_sealed","publication_allowed":False}
     return {"packet":receipt,"hash":digest(receipt)}
 
-def validate_segment_turn(boundary,world,turn,*,scope):
+def validate_segment_turn(boundary,migrated,world,turn,*,scope):
     """Validate a new successor-only turn without replaying former actions.
 
     This is a private archive segment source check. It does not construct
@@ -187,7 +187,11 @@ def validate_segment_turn(boundary,world,turn,*,scope):
         or boundary["packet"]["status"]!="private_transition_sealed"):
         raise ValueError("Exact successor transition receipt required")
     b=boundary["packet"]
+    initial,initial_log=native_journal(migrated)
     p,log=native_journal(world)
+    if migrated["sha256"]!=b["successor_world"] or initial["player"]!=b["actor"] or initial["minute"]!=b["minute"]:
+        raise ValueError("Exact original successor boundary required")
+    added=match_journal_extension(initial_log,log)
     t=checked_turn(turn)
     epochs=(p.get("physical") or {}).get("controller_epochs",[])
     if (p["player"]!=b["actor"] or t["viewer"]!=b["actor"] or p["minute"]!=t["minute"]
@@ -197,7 +201,7 @@ def validate_segment_turn(boundary,world,turn,*,scope):
         raise ValueError("Turn does not belong to successor control segment")
     indexed={e["id"]:e for e in log}
     actions=[_entry(e) for e in log if e["kind"]=="player_action"]
-    if not actions or actions[-1]!=t["action"] or any(
+    if not any(_entry(e)==t["action"] for e in added if e["kind"]=="player_action") or not actions or actions[-1]!=t["action"] or any(
         e["id"]>b["last_former_entry"] and e["actor"]!=b["actor"] for e in actions):
         raise ValueError("Invalid successor human action sequence")
     for e in [t["action"],*t["consequences"]]:
