@@ -9,7 +9,7 @@ from integrations.postgres_migration_source import validate_capture
 
 ROLES={"current_scene","historical_scene","predecessor","scene"}
 
-def inventory(capture):
+def inventory(capture,*,live_supplement=None):
     p=validate_capture(capture)
     t={s["table"]:s["rows"] for s in p["sections"]}
     batches={b["id"]:b for b in t["canon_import_batches"]}
@@ -29,21 +29,34 @@ def inventory(capture):
             raise ValueError("Conflicting body for exact source version")
         item["references"].append({"batch":s["batch"],"role":s["source_role"],
             "batch_status":b["status"],"row_hash":digest(s)})
+    if live_supplement is not None:
+        from integrations.canon_migration_live_sources import validate_live_history
+        live=validate_live_history(capture,live_supplement)
+        for r in live["documents"]:
+            d=r["document"]
+            key=(d["source_id"],r["source_hash"])
+            if key in versions:
+                raise ValueError("Duplicate live historical version")
+            versions[key]={"source_id":key[0],"source_hash":key[1],"body_hash":r["body_hash"],
+                "references":[{"origin":"live_notion_excerpt","page_url":d["page_url"],
+                    "source_version":d["source_version"],"scene_order":d["scene_order"],
+                    "row_hash":digest(d)}]}
     rows=[]
     for key,v in sorted(versions.items()):
         v["references"].sort(key=lambda r:r["row_hash"])
         rows.append(v)
     return _seal({"capture":capture["hash"],"boundary":p["boundary"],"versions":rows,
-        "status":"private_history_inventory","canonical_activation_allowed":False})
+        "status":"private_history_inventory","canonical_activation_allowed":False,
+        **({"live_supplement":live_supplement["hash"]} if live_supplement is not None else {})})
 
-def review_history(capture,source_inventory,*,viewer,decisions,reviewer):
+def review_history(capture,source_inventory,*,viewer,decisions,reviewer,live_supplement=None):
     """Select exact passages from an explicitly adjudicated set of versions.
 
     Only excerpts with independently reviewed personal access enter the
     archive. Off-screen narration, secrets and excluded versions stay in
     the private capture. Order is the reviewed list, not source timestamps.
     """
-    if source_inventory!=inventory(capture):
+    if source_inventory!=inventory(capture,live_supplement=live_supplement):
         raise ValueError("Changed historical source inventory")
     if (not isinstance(viewer,str) or not viewer.strip() or not isinstance(reviewer,str)
         or not reviewer.strip() or len(reviewer)>500 or not isinstance(decisions,list)):
@@ -56,6 +69,10 @@ def review_history(capture,source_inventory,*,viewer,decisions,reviewer):
     indexed={(v["source_id"],v["source_hash"]):v for v in source_inventory["packet"]["versions"]}
     bodies={(s["source_id"],s["content_hash"]):s["body"] for s in tables["canon_source_snapshots"]
             if (s["source_id"],s["content_hash"]) in indexed}
+    if live_supplement is not None:
+        for r in live_supplement["packet"]["documents"]:
+            d=r["document"]
+            bodies[(d["source_id"],r["source_hash"])]=d["excerpt"]
     seen=set()
     selected=set()
     archived=[]
