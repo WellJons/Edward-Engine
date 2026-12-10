@@ -63,7 +63,7 @@ class NoticeBinding:
         self._subscribers = {}
         def render(message):
             report = json.loads(message.payload)
-            return json.dumps({"from":message.source, "sent_minute":message.time,
+            return json.dumps({"from":message.source, "sent_minute":int(message.time),
                                "message_id":message.seq, "claim":report["claim"],
                                "evidence":report["evidence"]}, ensure_ascii=False)
         for recipient in sorted({c.recipient for c in self._channels.values()}):
