@@ -116,6 +116,8 @@ def archive_candidate(scene,candidate,approval,*,base,scope):
     w=candidate["packet"]["world"]
     previous=validate_session(base)["turns"] if base else []
     if previous:
+        if [m.id for m in scene.history]!=[m["id"] for m in base["packet"]["native_scene"]["history"]]:
+            raise ValueError("Restored scene message identities differ from approved base")
         append_reviewed_source(scene,previous,r["turn"],world_checkpoint=w,scope=scope)
     else:
         archive_reviewed_source(scene,r["turn"],scope=scope)
