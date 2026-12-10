@@ -49,7 +49,17 @@ def review_visible_local(base,candidate,capture,identities,plan,source,binding,*
         if name not in previous["npcs"] or name not in current["npcs"] or (
             previous["npcs"][name]["location_id"]!=current["npcs"][name]["location_id"]):
             raise ValueError("Changed actor placement; re-review encounter")
-    added=match_journal_extension(previous["narrative_log"],current["narrative_log"])
+    prior_log=previous["narrative_log"]
+    log=current["narrative_log"]
+    if not prior_log:
+        if not log or log[0]["id"]!=1:
+            raise ValueError("First local turn cannot begin after journal eviction")
+        added=log
+    else:
+        added=match_journal_extension(prior_log,log)
+    start=prior_log[-1]["id"]+1 if prior_log else 1
+    if [e["id"] for e in added]!=list(range(start,start+len(added))):
+        raise ValueError("Native local journal contains a gap")
     eligible={e["id"]:_entry(e) for e in added if e["kind"] in ("npc_resolution","scene_resolution")}
     if not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>500 or not isinstance(decisions,list):
         raise ValueError("Explicit local perception reviewer required")
