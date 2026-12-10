@@ -1,7 +1,7 @@
 """Read-only pinned engine discovery and Astra capability routing."""
 import argparse
 import json
-from integrations.engine_capabilities import (catalog,discover,inspect_source,verify_catalog,request,ask_astra,qualify,qualify_selection,research_astra,stage_selected_world_step,stage_selected_macro_report,NEEDS)
+from integrations.engine_capabilities import (catalog,discover,inspect_source,verify_catalog,request,ask_astra,qualify,qualify_selection,research_astra,stage_selected_world_step,stage_selected_macro_report,stage_selected_agenda,NEEDS)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -45,6 +45,10 @@ def main():
     macro.add_argument("--polity")
     macro.add_argument("--authorized-sender")
     macro.add_argument("--continue-world",action="store_true",required=True)
+    agenda=sub.add_parser("stage-agenda",help="Private bounded next world opportunity on fixture fork")
+    for field in ("selection","base","world-hash","reviewer","out"):
+        agenda.add_argument("--"+field,required=True)
+    agenda.add_argument("--boundary",required=True,choices=("continue_world","player_decision","successor_choice"))
     args=parser.parse_args()
     if args.command=="catalog": result=catalog()
     elif args.command=="verify": result=verify_catalog()
@@ -53,6 +57,15 @@ def main():
     elif args.command=="request": result=request(args.need,scope="synthetic")
     elif args.command=="qualify":
         result=qualify(args.capability,scope="synthetic",python=args.python,timeout=args.timeout)
+    elif args.command=="stage-agenda":
+        from scripts.native_turn import read,write_new
+        import contextlib,sys
+        with contextlib.redirect_stdout(sys.stderr):
+            private=stage_selected_agenda(request("world_agenda",scope="synthetic"),
+                read(args.selection),base=read(args.base),world_hash=args.world_hash,
+                boundary=args.boundary,reviewer=args.reviewer,scope="synthetic")
+        write_new(args.out,private)
+        result={"status":private["packet"]["status"],"hash":private["hash"],"live_enabled":False}
     elif args.command=="stage-macro-report":
         from scripts.native_turn import read,write_new
         import contextlib,sys
