@@ -77,3 +77,51 @@ class HistoryMigrationTests(unittest.TestCase):
         bad=evidence|{"inventory":[{"source_id":"history","source_hash":"old","quote":"REVOKED_VERSION_968"}]}
         with self.assertRaises(ValueError):
             review_player_resume(c,plan,source,**(kw|{"evidence":bad}),history_inventory=inv,history_review=hr)
+
+
+    def test_live_historical_supplement_does_not_replace_database_capture(self):
+        from integrations.canon_migration_live_sources import prepare_live_history
+        c,decisions,plan=inputs()
+        original=copy.deepcopy(c)
+        sid="12345678-1234-1234-1234-123456789abc"
+        doc={"source_id":sid,"page_url":"https://app.notion.com/p/"+sid.replace("-",""),
+            "source_version":"2026-12-10T12:00:00Z","scene_order":5,"canon_status":"Канон",
+            "excerpt":"The traveler lost his old sword. SECRET_OFFSCREEN_777",
+            "evidence":"Fixture: live scene read independently"}
+        supplement=prepare_live_history(c,documents=[doc],reviewer="fixture")
+        self.assertEqual(c,original)
+        inv=inventory(c,live_supplement=supplement)
+        self.assertEqual(len(inv["packet"]["versions"]),4)
+        v=supplement["packet"]["documents"][0]
+        quote="The traveler lost his old sword."
+        d=decisions+[{"source_id":sid,"source_hash":v["source_hash"],"decision":"include",
+            "evidence":"Fixture: directly witnessed loss",
+            "passages":[{"start":0,"end":len(quote),"text":quote,"access_evidence":"Own experience"}]}]
+        hr=review_history(c,inv,viewer="Traveler",decisions=d,reviewer="fixture",live_supplement=supplement)
+        self.assertIn(quote,str(hr))
+        self.assertNotIn("SECRET_OFFSCREEN_777",str(hr))
+        with self.assertRaises(ValueError):
+            review_history(c,inv,viewer="Traveler",decisions=d,reviewer="fixture")
+        altered=copy.deepcopy(supplement)
+        altered["packet"]["documents"][0]["document"]["excerpt"]="Invented restoration."
+        with self.assertRaises(ValueError):
+            inventory(c,live_supplement=altered)
+        for bad in (doc|{"canon_status":"Историческая"},doc|{"scene_order":7},
+                    doc|{"page_url":"https://example.org/fake"}):
+            with self.assertRaises(ValueError):
+                prepare_live_history(c,documents=[bad],reviewer="fixture")
+        now={"source_id":"current","source_hash":"now","quote":"The traveler waits."}
+        evidence={"inventory_complete":True,
+            "inventory":[now|{"quote":"His inventory is explicitly empty."},
+                {"source_id":sid,"source_hash":v["source_hash"],"quote":quote}],
+            "status":[{"source_id":"human-card","source_hash":digest("human-card"),"quote":"Fixture protagonist condition."}],
+            "observation":[now]}
+        result=review_player_resume(c,plan,player_source(c),inventory=[],status="Fixture uncertain condition",
+            observation="The traveler waits.",evidence=evidence,reviewer="fixture",scope="synthetic",
+            history_inventory=inv,history_review=hr,live_supplement=supplement)
+        self.assertFalse(result["packet"]["canonical_activation_allowed"])
+        evidence["inventory"][1]["quote"]="SECRET_OFFSCREEN_777"
+        with self.assertRaises(ValueError):
+            review_player_resume(c,plan,player_source(c),inventory=[],status="Fixture uncertain condition",
+                observation="The traveler waits.",evidence=evidence,reviewer="fixture",scope="synthetic",
+                history_inventory=inv,history_review=hr,live_supplement=supplement)
