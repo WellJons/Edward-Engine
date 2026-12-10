@@ -442,6 +442,32 @@ class PhysicalBinding:
             self._active()
             return self._reactions.get(incoming)
 
+    def displacement_evidence(self,*,incoming,injury,claimant,incumbent,location):
+        """Return existing reviewed contact/incapacity, never infer authority.
+
+        The trusted political resolver must independently establish the
+        exact asset and actual takeover opportunity. Injury alone is not
+        an automatic political outcome.
+        """
+        with self.world.lock:
+            self._active()
+            a=self._attempts.get(incoming)
+            i=self._injuries.get(injury)
+            o=self._outcomes.get(incoming)
+            if (a is None or i is None or o is None or claimant==incumbent
+                or a.actor!=claimant or a.target!=incumbent
+                or a.place!=location or o.place!=location
+                or o.result not in ("contact","partial_contact")
+                or i.attempt!=incoming or i.actor!=incumbent
+                or not i.prevents_movement or i.recovered is not None
+                or deceased(self.world,claimant) or deceased(self.world,incumbent)
+                or self.routes._origin(claimant)!=location
+                or self.routes._origin(incumbent)!=location
+                or self.movement_blocked(claimant)):
+                return None
+            return {"incoming":a.id,"injury":i.id,"contact":o.result,
+                    "place":location,"minute":i.minute}
+
     def outcome(self,incoming):
         with self.world.lock:
             self._active()
