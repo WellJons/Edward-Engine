@@ -158,6 +158,12 @@ jobs:
           PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
           PYTHONHASHSEED: "0"
         run: python -m unittest discover -s tests -p test_adventure_physical.py -v
+      - name: Native reviewed aggregate formation aftermath and conservation
+        env:
+          EDWARD_REQUIRE_SCHEDULED_JOURNEYS: "1"
+          PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
+          PYTHONHASHSEED: "0"
+        run: python -m unittest discover -s tests -p test_adventure_military.py -v
       - name: Multi-turn native session with rejected proposal and resumed checkpoint
         env:
           PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
