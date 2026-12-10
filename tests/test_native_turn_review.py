@@ -878,7 +878,17 @@ class NativeTurnReviewTests(unittest.TestCase):
             raise
 
     def _political_offer(self,s,actor):
-        w=s[0].ledger
+        # Exercise sequential native actor rehydration with only one Warm
+        # slot, as the real default emotional fixture is configured.
+        from examples.adventure.world_ledger import NpcTier
+        sim=s[0]
+        w=sim.ledger
+        npc=w.get_npc(actor)
+        if npc is not None and npc.tier!=NpcTier.DEAD and npc.location_id=="watch_house":
+            for other in w.npcs_in_tier(NpcTier.WARM):
+                if other.name!=actor:
+                    sim.roster.hibernate_to_cold(other.name)
+            sim.roster.demote_to_warm(actor)
         return w.director.choose_warm_move(w.get_npc(actor))
 
     def _political_execute(self,s,actor,id,move=None,*,native=False):
@@ -1046,6 +1056,7 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertIn("Tarin proposes",str(sim.observation_queue.get_all().get("Oren",[])))
             self.assertIn("3 coin",str(sim.observation_queue.get_all().get("Oren",[])))
             self.assertIn("3 coin",self._political_offer(s,"Oren").call_to_action)
+            self.assertEqual(w.get_npc("Tarin").tier.value,"cold")
             self.assertNotIn("diagnostic_bribe",str(sim.observation_queue.get_all().get(w.player_name,[])))
             saved=snapshot(s)
             for mode in ("decline","insufficient","accept"):
