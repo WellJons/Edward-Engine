@@ -234,9 +234,8 @@ class MacroBinding:
             bound.epoch=epoch
             simulation.load_checkpoint(bound._sim,native)
             # Original generic restore can replay a shared retained bus while
-            # loading later components. Reapply only the saved cached value
-            # after all bus/scheduler restores have completed. Do not rerun
-            # transport hooks: they own existing scheduled deliveries.
+            # loading later components. Reapply pure local operator state
+            # and cached values, without rescheduling transport deliveries.
             _restore_saved_subscribers(bound._sim,native)
             if bound.cycle!=cycle or bound.due_cycle()!=cycle:
                 raise ValueError("Native macro checkpoint cycle mismatch")
@@ -319,6 +318,16 @@ def _restore_saved_subscribers(sim,native):
                     # comparison still checks all serializable operator state.
                     if not isinstance(state.get("current_value"),str):
                         raise ValueError("Expected saved native subscriber perception")
+                    if isinstance(component,TopicSubscriber):
+                        hooks=getattr(component._subject,"_concordia_state_hooks",())
+                        states=state.get("operator_state",[])
+                        if len(hooks)!=len(states):
+                            raise ValueError("Native macro subscriber operator layout changed")
+                        for (get_state,set_state),saved_op in zip(hooks,states):
+                            if saved_op.get("op") in ("rolling_digest","with_age","deadband","combine_labelled"):
+                                if get_state().get("op")!=saved_op["op"]:
+                                    raise ValueError("Native macro subscriber operator type changed")
+                                set_state(saved_op)
                     Subscriber.set_state(component,{"current_value":state["current_value"]})
                     if component.get_current_value()!=state["current_value"]:
                         raise ValueError("Native macro perception did not restore: "+actor.name+"."+key)
