@@ -239,3 +239,41 @@ macro population linkage, replenishment/recovery, morale, battlefield
 adjudication and successor-controller migration are not implemented
 by this adapter. No real model, canonical state, main, live DB, PC or UI
 changes.
+
+
+## 2026-12-11 — formation readiness and native commander initiative
+
+The previous military aftermath/report integration (2da6b9f3) passed
+all four required workflows: Engine 48613929552, External 48613929457,
+Native Adventure 48613929429, Native Talemate 48613929401. Optional
+qualification 48613929441 failed and is not required for this feature.
+
+ee6d5cad introduces stage_readiness on a disposable Adventure checkpoint
+fork, using the existing native StockFlowLedger for local faction-depot
+transfers and wounded-to-fit treatment recipes. Existing stocks, elapsed
+native world time, retained loss receipts and an exact new reviewed
+consequence are required; missing/dead personnel cannot be recovered.
+The same formation/source cannot be consumed by both military adapters.
+Morale is an explicitly reviewed qualitative collective condition stored
+in private world facts with its receipt; it is not every NPC's emotion,
+an automatic combat modifier or a globally known fact. No universal
+medical rate or supply creation; remote transport, recruits and longer
+medical schedules remain open. f7650a12 exercises conserved balances,
+elapsed-time rejection, snapshot persistence and privacy.
+
+28ddcb98 extends the existing native autonomous NPC step with a bounded
+command-role prompt. 8dd1a042 requires a previously assigned commander,
+a uniquely delivered historical formation report from NoticeBinding,
+and matching retained dispatch/aftermath evidence before allowing a
+world-controlled NPC to take its own native turn. No private current stock
+or hidden morale is injected; the recipient's actual observations and
+history are used. A consumed-report receipt prevents automatic repeat
+on descendant checkpoints. The result goes through stage_autonomous;
+orders are not guaranteed executed and no player input is consumed.
+0ab16677 adds the report-delivery, assignment and duplicate regression.
+Fixture model only; the new dedicated native CI is pending. This does
+not prove autonomous military strategy with a real model, automatic
+morale evolution, formation travel, civilian population linkage or
+canonical readiness. The host still needs to establish the command
+assignment and independently review the outcome. No changes to main,
+canonical world, live database, PC or UI.
