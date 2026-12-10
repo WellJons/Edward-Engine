@@ -202,3 +202,89 @@ class MilitaryTests(unittest.TestCase):
             if restored: close(restored)
             if after: close(after)
             close(s)
+
+
+    def test_formation_travel_preserves_stock_and_pauses_at_closed_route(self):
+        from scripts.native_session_rehearsal import initial,snapshot,close,factory
+        from integrations.adventure_checkpoint import restore
+        from integrations.adventure_talemate_scene import _entry
+        from integrations.adventure_formation_travel import stage_departure,stage_arrival
+        from integrations.adventure_turn_review import advance_world_step
+        from integrations.adventure_military import stage_aftermath
+        s=initial([])
+        traveling=None
+        arrived=None
+        try:
+            sim,res,_,_,_=s
+            w=sim.ledger
+            loc=w.player_location_id
+            fac="ferrymen"
+            name="journey_reserve"
+            asset="formation_"+name
+            w.story.factions[fac].assets.append(asset)
+            w.set_world_fact("edward.military.formation."+name,fac+":"+loc)
+            w.set_world_fact("edward.military.commander."+name,"Tarin")
+            holder="site:"+loc+":"+asset
+            target="site:watch_house:"+asset
+            transit="formation-transit:"+name
+            for k,v in (("personnel_fit",30),("personnel_wounded",4),("food",12),("equipment",9)):
+                res.ledger.deposit(holder,k,v,reason="fixture aggregate")
+            e=w.append_narrative_entry(kind="npc_resolution",actor="Tarin",
+                text="Fixture: reviewed fictional departure order.",location_id=loc)
+            base=snapshot(s)
+            kw=dict(formation=name,faction=fac,commander="Tarin",source_id=e["id"],
+                source_hash=digest(_entry(e)),destination="watch_house",provisions={"food":3},
+                reviewer="fixture: reviewed travel requirements and completed departure",scope="synthetic")
+            for bad in (kw|{"destination":"storehouse"},kw|{"commander":"Mera"},
+                        kw|{"provisions":{"food":13}},kw|{"scope":"canonical"}):
+                with self.assertRaises(ValueError):
+                    stage_departure(base,**bad)
+            departed=stage_departure(base,**kw)["packet"]
+            self.assertFalse(departed["publication_allowed"])
+            self.assertEqual(departed["trip"]["due"]-departed["trip"]["started"],15)
+            self.assertEqual(res.ledger.stock(holder,"food"),12)
+            self.assertEqual(base["packet"]["physical"],departed["world"]["packet"]["physical"])
+            self.assertEqual(base["packet"]["minute"],departed["world"]["packet"]["minute"])
+            traveling=restore(departed["world"],factory=lambda:factory([]),scope="synthetic")
+            a,ar,route,_,_=traveling
+            self.assertFalse(ar.ledger.holdings(holder))
+            self.assertFalse(ar.ledger.holdings(target))
+            self.assertEqual(ar.ledger.stock(transit,"food"),9)
+            arrival_kw=dict(formation=name,reviewer="fixture: arrival confirmed",scope="synthetic")
+            with self.assertRaises(ValueError):
+                stage_arrival(departed["world"],**arrival_kw)
+            advance_world_step(a,minutes=5,scope="synthetic")
+            route.set_open(loc,"watch_house",False)
+            advance_world_step(a,minutes=20,scope="synthetic")
+            with self.assertRaises(ValueError):
+                stage_arrival(snapshot(traveling),**arrival_kw)
+            route.set_open(loc,"watch_house",True)
+            advance_world_step(a,minutes=9,scope="synthetic")
+            with self.assertRaises(ValueError):
+                stage_arrival(snapshot(traveling),**arrival_kw)
+            advance_world_step(a,minutes=1,scope="synthetic")
+            done=stage_arrival(snapshot(traveling),**arrival_kw)["packet"]
+            self.assertEqual(done["trip"]["status"],"arrived")
+            self.assertEqual(done["trip"]["arrived"]-done["trip"]["started"],35)
+            arrived=restore(done["world"],factory=lambda:factory([]),scope="synthetic")
+            final=arrived[1].ledger
+            self.assertEqual(final.holdings(target),{"personnel_fit":30,"personnel_wounded":4,
+                "food":9,"equipment":9})
+            self.assertFalse(final.holdings(transit))
+            self.assertTrue(final.is_conserved())
+            self.assertEqual(arrived[0].ledger.player_location_id,loc)
+            self.assertEqual(arrived[0].ledger.get_npc("Tarin").location_id,loc)
+            self.assertEqual(arrived[0].ledger.to_dict()["world_facts"]["edward.military.formation."+name],
+                fac+":watch_house")
+            with self.assertRaises(ValueError):
+                stage_arrival(done["world"],**arrival_kw)
+            event=arrived[0].ledger.append_narrative_entry(kind="offscreen_resolution",actor="Tarin",
+                text="Fixture: reviewed aggregate event at destination.",location_id="watch_house")
+            loss=stage_aftermath(snapshot(arrived),source_id=event["id"],source_hash=digest(_entry(event)),
+                formation=name,faction=fac,losses={"wounded":2},spent={},
+                reviewer="fixture: separate local aggregate review",scope="synthetic")["packet"]
+            self.assertEqual(loss["receipt"]["after"]["fit"],28)
+        finally:
+            if arrived: close(arrived)
+            if traveling: close(traveling)
+            close(s)
