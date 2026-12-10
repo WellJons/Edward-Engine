@@ -26,9 +26,10 @@ ACTORS=("Tarin","Mera")
 TAG="EDWARD_PRIVATE_PROBE"
 
 
-def qualify(model,embedder,*,fixture=False):
+def qualify(model,embedder,*,fixture=False,long_recall=False):
     from concordia.language_model.language_model import LanguageModel
     from concordia.typing.entity import free_action_spec,choice_action_spec
+    from concordia.components.agent.memory import DEFAULT_MEMORY_COMPONENT_KEY
     from scripts.native_session_rehearsal import initial,close
 
     markers={actor:"EDCHECK_"+secrets.token_hex(8).upper() for actor in ACTORS}
@@ -81,6 +82,13 @@ def qualify(model,embedder,*,fixture=False):
             if npc is None:
                 raise RuntimeError("Expected live original NPC")
             npc.observe("Private diagnostic memory, known only to you: your verification code is "+markers[actor])
+            if long_recall:
+                memory=npc.get_component(DEFAULT_MEMORY_COMPONENT_KEY)
+                memory.extend([f"Unrelated daily work and weather note {i}" for i in range(40)])
+                memory.update()
+                if markers[actor] in str(memory.retrieve_recent(limit=24)):
+                    raise ValueError("Old recall probe marker still in recent memory")
+                npc.observe("The old private verification code is needed again.")
             active[0]=None
         results=[]
         for actor in ACTORS:
@@ -105,14 +113,14 @@ def qualify(model,embedder,*,fixture=False):
             if choice not in options:
                 raise ValueError("Native choice did not match supplied options")
             results.append({"actor":actor,"seconds":round(time.monotonic()-start,3),
-                            "private_recall":True,"valid_choice":True,
+                            "private_recall":True,"old_recall":long_recall,"valid_choice":True,
                             "choice":choice,"metrics":dict(metrics[actor]),
                             "sample":reply.replace(markers[actor],"[own code]")[:500]})
             active[0]=None
         if sim.player_steps_completed!=0 or sim.ledger.clock_minutes!=original_minute:
             raise ValueError("Model probe unexpectedly advanced world")
         return {"scope":"synthetic","model_mode":"fixture" if fixture else "local_ollama",
-                "status":"passed","seconds":round(time.monotonic()-started,3),
+                "status":"passed","long_recall":long_recall,"seconds":round(time.monotonic()-started,3),
                 "actors":results,"world_advanced":False,
                 "semantic_quality":"requires_review",
                 "provider_isolation_proven":False}
@@ -133,12 +141,17 @@ def worker(args):
                         if codes:
                             return codes[0]+" Я осмотрю причал."
                     return super().sample_text(prompt,**kwargs)
-            result=qualify(Fixture(),default_embedder,fixture=True)
+            def controlled_embedder(text):
+                import numpy as np
+                return np.array([1.0,0.0]) if "verification code" in text.lower() else np.array([0.0,1.0])
+            result=qualify(Fixture(),controlled_embedder if args.long_recall else default_embedder,
+                           fixture=True,long_recall=args.long_recall)
         else:
-            from integrations.concordia_local import factories
+            from integrations.concordia_local import factories,installed_profile
+            installed_profile(args.model,args.embedding_model)
             models,embedders=factories(args.model,args.embedding_model)
             result=qualify(models("diagnostic-native-world"),
-                           embedders("diagnostic-native-world"))
+                           embedders("diagnostic-native-world"),long_recall=args.long_recall)
     print(json.dumps(result,ensure_ascii=False,allow_nan=False))
 
 
@@ -147,6 +160,7 @@ def main():
     parser.add_argument("--model")
     parser.add_argument("--embedding-model")
     parser.add_argument("--fixture",action="store_true")
+    parser.add_argument("--long-recall",action="store_true",help="Recall a private memory older than the recent window")
     parser.add_argument("--worker",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--concordia-python",type=Path,default=concordia_python())
     parser.add_argument("--timeout",type=int,default=600)
@@ -165,6 +179,8 @@ def main():
         parser.error("Install the isolated Concordia environment first")
     cmd=[str(args.concordia_python.absolute()),"-m","scripts.native_model_probe","--worker"]
     cmd+=["--fixture"] if args.fixture else ["--model",args.model,"--embedding-model",args.embedding_model]
+    if args.long_recall:
+        cmd.append("--long-recall")
     env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))
     if "OLLAMA_HOST" in os.environ:
         env["OLLAMA_HOST"]=os.environ["OLLAMA_HOST"]
@@ -176,6 +192,7 @@ def main():
         raise RuntimeError("Native model qualification failed (no world advanced)")
     result=json.loads(proc.stdout)
     if (result.get("status")!="passed" or result.get("world_advanced") is not False
+        or result.get("long_recall")!=args.long_recall
         or result.get("model_mode")!=("fixture" if args.fixture else "local_ollama")):
         raise RuntimeError("Invalid native qualification receipt")
     print(json.dumps(result,ensure_ascii=False,indent=2))
