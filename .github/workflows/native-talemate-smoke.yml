@@ -18,6 +18,8 @@ on:
       - scripts/native_session.py
       - integrations/adventure_turn_review.py
       - scripts/native_turn.py
+      - scripts/native_narrator.py
+      - integrations/concordia_local.py
       - tests/native_talemate_session.py
       - scripts/external_engines.py
       - integrations/adventure_journeys.py
