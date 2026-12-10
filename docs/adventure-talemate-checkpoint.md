@@ -741,3 +741,71 @@ unfired. CI 48570557935 pending at writing. These choices are trusted
 authored opportunities, not a claim that arbitrary political decisions,
 real-model behavior or a canonical war/economic simulation is ready.
 Main, user PC, live DB and story canon unchanged.
+
+
+## Scoped political authority and unilateral decisions (2026-12-10)
+
+Previous alternative-choice native CI 48570557935 and trade
+cross-engine CI 48570012647 completed successfully.
+
+Upstream-first audit: Adventure story_state.Faction already owns
+assets, directional standing/relations, aim, recent_actions and native
+serialization. StoryState.shift_inter_faction updates BOTH directions;
+StoryDirector.apply_effects additionally sets a turf-war fact at low
+standing. That behavior does not represent an independent unilateral
+decision or establish that a war happened. Use the existing native
+faction fields and native storylet/fact state, not another political
+database. Deep Time remains a separate diagnostic macro candidate,
+not the authority for these local political facts.
+
+The guarded authored Warm opportunity may include one
+edward_road_order=[faction,origin,destination,expected_open,new_open]
+or edward_diplomatic_stance=[faction,target,expected_standing,
+new_standing,reason], plus an existing bounded fact transition.
+These effects cannot be combined with a stock transfer/ship in the
+same storylet, nor with timed effects. Require the exact live Warm
+actor at the local site, actual faction membership, native faction
+asset and separate current trusted mandate fact
+edward.offscreen.mandate.FACTION.ASSET = exact actor name.
+Road asset identity is road_ORIGIN_DESTINATION; diplomacy asset is
+diplomacy. These are diagnostic author-established permissions,
+not proof of actual canon title, ownership or chain of command.
+The new native mandate_is precondition binds actor and locality.
+A scoped storylet cannot grant itself a mandate; guarded foreground
+model world_facts deltas cannot write the reserved edward.offscreen
+namespace. Trusted setup and revocation remain explicit director
+operations. Existing authored storylets are trusted code/data, not
+untrusted model-created authorization.
+
+The candidate offer excludes stale political plans; revalidate
+the original offer digest, mandate and current state after the
+native clock advances. A road order uses existing RouteBinding
+set_open and its native journey closure behavior. It affects
+actual movement/dispatch permissions; native already-in-transit
+bulk cargo interception remains unsupported. A unilateral stance
+updates only the issuing faction's original standing/relations/
+bounded recent_actions fields, with exact old/new [-5,5] native
+polarity values and explicit authored reason. Both directional
+standing entries must already be independently established; native
+fallback to the reverse direction would otherwise create implied
+knowledge. No automatic reciprocal change or turf-war fact in this
+effect. Original native symmetric shift remains available upstream,
+not a substitute for reviewed agreement. Suppress the global
+faction/war block in guarded foreground director notes; no global
+faction report is delivered to characters automatically. The new
+private journal records the actual political transition, and the
+existing native resolver delivers only the actor's own result.
+Other upstream faction/clue inference paths still need audit.
+
+Native regression at 20a4d209 exercises absent mandate despite
+membership and asset, revocation after offer, unilateral protest
+without reciprocal stance or turf-war fact, private actor result,
+native checkpoint restoration of political authority and both
+directions, actual route order on a restored independent branch,
+and foreground forged mandate rejection. General Engine CI
+48576666680 and upstream/guarded native CI 48576441802 passed;
+the new explicit political test CI 48576666791 and final hardening
+20aa186e CI 48576844670 / 48576844664 are pending at writing.
+No full government/war simulator, bilateral negotiation, hostile
+seizure, corruption or canonical office migration yet. No real
+model or local PC test; main, live DB, and canon unchanged.
