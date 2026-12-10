@@ -17,7 +17,7 @@ class MacroBinding:
     Adventure or expose omniscient macro state to any NPC.
     """
     def __init__(self, world, *, minutes_per_cycle, scope, seed=0, max_cycles=12,
-                 treaties_enabled=False):
+                 treaties_enabled=False, polity_specs=None):
         if scope != "synthetic":
             raise ValueError("Canonical Deep Time adaptation is not approved")
         if (type(minutes_per_cycle) is not int or minutes_per_cycle < 1
@@ -37,9 +37,37 @@ class MacroBinding:
         self.treaties_enabled = treaties_enabled
         self._broken = False
         self._closed = False
+        # Reuse the original scenario override mechanism. This is a
+        # deliberately synthetic map and economy, not a reconstruction of
+        # actual population, geography, or rates in the canonical world.
+        self.polity_specs=None
+        overrides={"civilization":{"treaties":True}} if treaties_enabled else {}
+        if polity_specs is not None:
+            from copy import deepcopy
+            from examples.deep_time import data
+            from integrations.canon_migration_economy import validate_specs
+            self.polity_specs=deepcopy(validate_specs(polity_specs))
+            native_recipes=data.load("civ.yaml")["recipes"]
+            available={r["key"] for r in native_recipes if not r.get("requires")}
+            goods={g for r in native_recipes for k in ("inputs","outputs") for g in r.get(k,{})}
+            yields={r["yield"] for r in native_recipes if r.get("yield")}
+            for spec in self.polity_specs:
+                if (set(spec["allocation"])-available or set(spec["stocks"])-goods
+                    or set(spec["endowment"])-yields):
+                    raise ValueError("Unknown or unavailable native recipe, good or yield")
+            overrides.setdefault("civilization",{})["polities"]=self.polity_specs
         self._sim, self._context = simulation.build_simulation(
             "fire_and_iron", model_setup.make_models("mock"), seed=seed,
-            overrides={"civilization":{"treaties":True}} if treaties_enabled else None)
+            overrides=overrides or None)
+        if self.polity_specs is not None:
+            civ=self._context.planet.civ
+            if (set(civ.polities)!={s["key"] for s in self.polity_specs}
+                or any(civ.polities[s["key"]].name!=s["name"]
+                    or civ.polities[s["key"]].population!=s["population"]
+                    or any(civ.stock(s["key"],g)!=amount for g,amount in s["stocks"].items())
+                    for s in self.polity_specs)):
+                self.close()
+                raise ValueError("Native diagnostic polity initialization differs")
         if (self._context.planet.treaties is not None)!=treaties_enabled:
             raise RuntimeError("Unexpected native treaty scenario configuration")
         if self._context.planet.tick != 0:
@@ -203,6 +231,7 @@ class MacroBinding:
                     "minutes_per_cycle":self.minutes_per_cycle,"seed":self.seed,
                     "max_cycles":self.max_cycles,"cycle":self.cycle,
                     "treaties_enabled":self.treaties_enabled,
+                    **({"polity_specs":self.polity_specs} if self.polity_specs is not None else {}),
                     "native_checkpoint_json":json.dumps(self._sim.make_checkpoint_data(), default=str, allow_nan=True)}
 
     @classmethod
@@ -227,9 +256,17 @@ class MacroBinding:
             or saved[0]["scenario_name"]!=packet["scenario"] or saved[0]["seed"]!=packet["seed"]
             or (saved[0]["planet"].get("treaties") is not None)!=flag):
             raise ValueError("Saved native macro treaty profile mismatch")
+        specs=packet.get("polity_specs")
+        if specs is not None:
+            from integrations.canon_migration_economy import validate_specs
+            validate_specs(specs)
+            if (set(saved[0]["planet"]["civ"]["polities"])!={s["key"] for s in specs}
+                or any(native["entities"].get(s["name"],{}).get("entity_params",{}).get("polity")!=s["key"]
+                    for s in specs)):
+                raise ValueError("Saved native diagnostic polity profile differs")
         bound=cls(world,minutes_per_cycle=unit,scope=scope,seed=packet["seed"],
                   max_cycles=packet["max_cycles"],
-                  treaties_enabled=flag)
+                  treaties_enabled=flag,polity_specs=specs)
         try:
             bound.epoch=epoch
             simulation.load_checkpoint(bound._sim,native)
@@ -237,6 +274,8 @@ class MacroBinding:
             # loading later components. Reapply pure local operator state
             # and cached values, without rescheduling transport deliveries.
             _restore_saved_subscribers(bound._sim,native)
+            if set(bound._context.planet.civ.polities)!=set(saved[0]["planet"]["civ"]["polities"]):
+                raise ValueError("Native polity coverage differs after restore")
             if bound.cycle!=cycle or bound.due_cycle()!=cycle:
                 raise ValueError("Native macro checkpoint cycle mismatch")
             if (bound._context.planet.treaties is not None)!=bound.treaties_enabled:
