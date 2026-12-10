@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from core.turns import digest
 from integrations.adventure_talemate_scene import _entry
-from integrations.adventure_talemate_progression import prepare,stage_ability
+from integrations.adventure_talemate_progression import prepare,stage_ability,stage_psychology
 from scripts.native_session_rehearsal import initial,close,snapshot,factory
 from integrations.adventure_checkpoint import restore
 
@@ -94,6 +94,55 @@ def verify(data,proposal):
         assert p["acquisition"] in physical.snapshot()["advancements"]
     finally:
         close(session)
+    # Reuse the same actual native proposal, but a separate candidate for
+    # a personal belief rather than granting another ability.
+    psych_kw=dict(uid="fixture-confidence",source_id=kw["source_id"],
+        reviewer="fixture: independent personal interpretation review",scope="synthetic")
+    if transformation:
+        try:
+            stage_psychology(base,brief,proposal,**psych_kw)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Player psychological choice was assigned")
+    else:
+        from integrations.adventure_emotions import DEVELOPMENT_TAG,current_developments
+        from concordia.components.agent.memory import DEFAULT_MEMORY_COMPONENT_KEY
+        from examples.adventure import roster_manager,world_ledger
+        for bad in (psych_kw|{"uid":"fixture-sense"},psych_kw|{"source_id":99999},
+                    psych_kw|{"scope":"canonical"}):
+            try:
+                stage_psychology(base,brief,proposal,**bad)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Invalid psychological review accepted")
+        developed=stage_psychology(base,brief,proposal,**psych_kw)["packet"]
+        assert not developed["publication_allowed"]
+        for field in ("physical","resources","minute","routes","notices","macro"):
+            assert base["packet"][field]==developed["world"]["packet"][field],field
+        original=restore(base,factory=lambda:factory([]),scope="synthetic")
+        changed=restore(developed["world"],factory=lambda:factory([]),scope="synthetic")
+        resumed=None
+        try:
+            assert not current_developments(original[0].roster.get_live_entity(actor).get_component(DEFAULT_MEMORY_COMPONENT_KEY))
+            agent=changed[0].roster.get_live_entity(actor)
+            memory=agent.get_component(DEFAULT_MEMORY_COMPONENT_KEY)
+            items=current_developments(memory)
+            assert len(items)==1 and "More willing to try the technique." in items[0]
+            assert "fixture: independent" not in items[0]
+            assert DEVELOPMENT_TAG not in str(roster_manager.extract_entity_memories(changed[0].roster.get_live_entity("Mera")))
+            assert DEVELOPMENT_TAG not in str(roster_manager.extract_entity_memories(changed[0].player_entity))
+            memory.extend([f"Unrelated daily memory {i}" for i in range(160)])
+            memory.update()
+            changed[0].roster.hibernate_to_cold(actor)
+            resumed=restore(snapshot(changed),factory=lambda:factory([]),scope="synthetic")
+            agent=resumed[0].roster.rehydrate_from_cold(actor,target_tier=world_ledger.NpcTier.HOT)
+            assert current_developments(agent.get_component(DEFAULT_MEMORY_COMPONENT_KEY))==items
+        finally:
+            if resumed: close(resumed)
+            close(changed)
+            close(original)
     return result
 
 def main():
