@@ -954,3 +954,54 @@ political/macro source data and historical Talemate archive, execute
 private source capture and real model checks. Actual source review and
 canon activation are not completed. Main, DB, Notion canon, local PC
 and site untouched.
+
+
+## 2026-12-11 — local gameplay qualification, restoration diagnosis, historical source review
+
+All four required workflows for ceb51f6b passed: Engine 48641199733,
+External 48641199738, Native Adventure 48641199551, Native Talemate
+48641199739. This qualifies the first local synthetic NPC initiative
+and subsequent human turn without default opening/inventory.
+
+Extended save/restore test b2e601b3 failed at native NPC record comparison
+in Adventure 48641429667 (12 other military suite tests passed).
+9b538f57 adds exact mismatch path without values. Adventure 48642272014
+identified npcs.Моряк.last_winning_voice. The upstream NPC council
+component duplicates and writes ledger sub-minds and winning voice
+during restore. ca13e03e reapplies the authoritative saved ledger
+council after native load using NpcRecord.from_dict and existing
+update_npc_sub_minds, requiring exact native serialization of the
+saved definitions, winner and options. All other record comparisons
+remain strict. Engine and External passed ca13e03e; native replay and
+restore qualification still pending. Do not claim a completed fix.
+
+200e81a2 inventories exact scene source ID/hash/body hash, retaining
+all batch/version references. Explicit include/exclude/defer for each
+source version, at most one included version per source, exact reviewed
+nonoverlapping excerpts and personal access evidence. No automatic
+latest-version selection, chronology inference, global knowledge or
+replayed human actions. f8d02491 imports only these exact excerpts as
+original Talemate NarratorMessage objects with native source perspectives,
+in a fresh private reference archive separate from active history.
+No calendar-to-minute invention; no source body or excluded passage
+sent to the scene. f0b10f03 / 0b6f1fd4 add actual native archive isolation
+regression to the existing joint checkpoint suite.
+
+3b87e478 / 3cf7327b validate both captured current canonical/runtime
+checkpoint rows, exact reviewed current scene source/hash, current
+protagonist card, source actor conditions/profile and calendar label.
+Player resume requires independently reviewed inventory completeness,
+explicit status/observation and source excerpts. Unknown inventory
+cannot be treated as empty. Evidence must be exact current scene/card
+or excerpts approved in the version-reviewed historical receipt; an
+older version of the active scene/card cannot establish the boundary.
+This is evidence validation, not automatic semantic qualification.
+07ead401 adds source-version, knowledge and inventory tests.
+
+Read-only source audit confirms both current checkpoint rows match
+exactly, including date and choice boundary. Historical snapshot
+inventory contains repeated references and multiple versions; see
+private technical Notion for counts. No complete source capture,
+actual scene adjudication, real inventory reconstruction, canonical
+archive activation, real model or full world migration yet. Latest
+new test runs pending. Main, DB, Notion canon, PC and site unchanged.
