@@ -248,3 +248,49 @@ class MacroBinding:
         if not self._closed:
             self._closed=True
             self._context.bus.close()
+
+
+def compare_saved_macro(before,after):
+    """Compare native restore inputs rather than serialized inspection metadata.
+
+    Generic.make_checkpoint_data includes component_info for UI inspection;
+    Generic.load_from_checkpoint uses components, params, role, raw_log and
+    counter instead. Compare every remaining value, including actor memory,
+    bus state, scheduler, and native world. JSON key order is immaterial.
+    Return first mismatching path, not private values.
+    """
+    import copy
+    def normalized(packet):
+        p=copy.deepcopy(packet)
+        native=json.loads(p.pop("native_checkpoint_json"))
+        for section in ("entities","game_masters"):
+            for e in native[section].values():
+                e.pop("component_info",None)
+        p["native_checkpoint"]=native
+        return p
+    def difference(a,b,path):
+        if type(a)!=type(b):
+            # JSON numeric values may round-trip as int versus float.
+            if type(a) in (int,float) and type(b) in (int,float) and a==b:
+                return None
+            return path
+        if isinstance(a,dict):
+            if a.keys()!=b.keys():
+                return path+".keys"
+            for k in sorted(a):
+                result=difference(a[k],b[k],path+"."+k)
+                if result:
+                    return result
+        elif isinstance(a,list):
+            if len(a)!=len(b):
+                return path+".length"
+            for i,(x,y) in enumerate(zip(a,b)):
+                result=difference(x,y,path+"["+str(i)+"]")
+                if result:
+                    return result
+        elif isinstance(a,float) and a!=a and b!=b:
+            return None
+        elif a!=b:
+            return path
+        return None
+    return difference(normalized(before),normalized(after),"macro")
