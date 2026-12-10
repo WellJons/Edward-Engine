@@ -56,7 +56,7 @@ def shape(effect,location,beat):
                 and v[1].startswith("road_")
                 and _name(v[2]) and _name(v[3]) and v[2]!=v[3]
                 and isinstance(v[4],str) and v[4].startswith("integration-test-")
-                and len(v[4])<=120
+                and len(v[4])<=77
                 and "edward-reviewed-succession" in beat.tags
                 and {"npc_present":v[3]} in beat.preconditions
                 and {"fact_is":["edward.offscreen.successor."+v[0]+"."+v[1],v[3]]}
@@ -117,7 +117,8 @@ def plan(world,beat,effect,source,location):
         if (source!=successor or asset not in local_assets
             or not o._authority_actor(world,[faction,asset,successor],location,successor)
             or dead is None or dead.tier.value!="dead" or dead.faction!=faction
-            or receipt is None or receipt.id!=death_id
+            or receipt is None or receipt.id!=death_id or receipt.place!=location
+            or facts.get("edward.offscreen.death_notice."+death_id)!=successor
             or facts.get(o._mandate_key(faction,asset))!=previous
             or o._effective_controller(world,faction,asset)!=previous
             or facts.get("edward.offscreen.successor."+faction+"."+asset)!=successor):
@@ -200,3 +201,33 @@ def local_report(world,actor,result,location):
         if kind=="agreement_offer" else
         f"{sender} {'accepts' if p['accepted'] else 'declines'} offer {t['id']}.")
     return recipient,message
+
+
+def review_death_notice(sim,*,deceased,viewer,evidence,scope):
+    """Trusted local recognized death observation, not automatic succession.
+
+    Co-location alone is insufficient: the caller explicitly establishes
+    that this living viewer actually recognized the terminal outcome.
+    """
+    from examples.adventure.adventure_prefab import AdventureSimulation
+    if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
+        or not _name(viewer) or not isinstance(evidence,str)
+        or not 1<=len(evidence.strip())<=256):
+        raise ValueError("Expected reviewed synthetic death observation")
+    world=sim.ledger
+    with world.lock:
+        routes=getattr(world,"_edward_route_binding",None)
+        receipt=routes.physical.death(deceased) if routes and routes.physical else None
+        if receipt is None or not _offscreen()._local_actor(world,viewer,receipt.place):
+            raise ValueError("No current local reviewed terminal receipt and living viewer")
+        key="edward.offscreen.death_notice."+receipt.id
+        old=world.to_dict()["world_facts"].get(key)
+        if old is not None:
+            if old!=viewer:
+                raise ValueError("Diagnostic death notice already bound to another viewer")
+            return key
+        world.set_world_fact(key,viewer)
+        sim.observation_queue.add(viewer,f"You recognized that {deceased} has died.",())
+        world.append_narrative_entry(kind="death_notice",actor=viewer,location_id=receipt.place,
+            text=json.dumps({"deceased":deceased,"receipt":receipt.id,"evidence":evidence},sort_keys=True))
+        return key
