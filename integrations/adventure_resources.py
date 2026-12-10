@@ -29,6 +29,8 @@ class ResourceBinding:
         from examples.adventure.world_ledger import WorldLedger
         if not isinstance(world, WorldLedger):
             raise TypeError("Expected the original Adventure WorldLedger")
+        if getattr(world,"_edward_resource_binding",None) is not None:
+            raise ValueError("World already has an authoritative stock binding")
         self.world = world
         self.component = StockFlowLedger()
         self.minutes_per_tick = minutes_per_tick
@@ -36,6 +38,7 @@ class ResourceBinding:
         self._closed = False
         self._subscription = None
         self._subscribe()
+        world._edward_resource_binding=self
 
     @property
     def ledger(self):
@@ -66,6 +69,8 @@ class ResourceBinding:
             self._subscription.dispose()
             self._subscription = None
         self._closed = True
+        if getattr(self.world,'_edward_resource_binding',None) is self:
+            self.world._edward_resource_binding=None
 
     def _require_active(self):
         if self._closed:
