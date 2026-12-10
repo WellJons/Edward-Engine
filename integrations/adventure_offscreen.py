@@ -77,7 +77,7 @@ def _fact_transitions(beat,location):
         pair=effect["set_fact"]
         if (not isinstance(pair,(list,tuple)) or len(pair)!=2
             or not all(isinstance(s,str) and s.strip()==s and 0<len(s)<=120 for s in pair)
-            or not _FACT.fullmatch(pair[0]) or pair[0].startswith(("edward.offscreen.mandate.","edward.offscreen.control.","edward.offscreen.successor.","edward.offscreen.agreement."))
+            or not _FACT.fullmatch(pair[0]) or pair[0].startswith(("edward.offscreen.mandate.","edward.offscreen.control.","edward.offscreen.successor.","edward.offscreen.agreement.","edward.offscreen.death_notice."))
             or pair[0] not in expected
             or pair[0] in changed or pair[1]==expected[pair[0]]):
             return False
