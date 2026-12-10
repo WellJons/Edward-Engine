@@ -43,6 +43,7 @@ class JourneyTests(unittest.TestCase):
         try:
             world=sim.ledger
             initial=world.clock_minutes
+            initial_exits=dict(world.get_location("watch_house").exits)
             self.assertEqual(world.get_npc("Oren").location_id,"watch_house")
             self.assertEqual(world.get_npc("Oren").routine_location_for_hour(initial//60%24),"Storehouse")
             world.advance_clock(1)
@@ -74,7 +75,8 @@ class JourneyTests(unittest.TestCase):
             self.assertEqual(j.pending(),{})
             self.assertIn("Oren arrived.",world.get_location("storehouse").recent_events)
             self.assertNotIn("Oren arrived.",str(sim.observation_queue.get_all().get(world.player_name,[])))
-            self.assertEqual(set(world.get_location("watch_house").exits.values()),{"storehouse","river_station"})
+            self.assertEqual(world.get_location("watch_house").exits,initial_exits)
+            self.assertFalse(world.get_location(transit_id("Oren")).exits)
         finally:
             routes.close()
             sim.stop()
