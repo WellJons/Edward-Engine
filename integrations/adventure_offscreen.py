@@ -80,6 +80,8 @@ def _fact_transitions(beat,location):
             or pair[0] not in expected
             or pair[0] in changed or pair[1]==expected[pair[0]]):
             return False
+        if pair[0].startswith("edward.offscreen.willing.") and not _claim_shape(beat,pair,location):
+            return False
         changed.add(pair[0])
     return bool(changed) and not (political and transfers)
 
@@ -125,14 +127,27 @@ def mandate_is(world,value,location,npc_name):
     faction,asset,actor=value
     return (world.to_dict()["world_facts"].get(_mandate_key(faction,asset))==actor
             and (not asset.startswith("road_")
-                 or _effective_controller(world,faction,asset)==actor))
+                 or control_is(world,value,location,npc_name)))
 
 
 def control_is(world,value,location,npc_name):
     if not _authority_actor(world,value,location,npc_name):
         return False
     faction,asset,actor=value
-    return asset.startswith("road_") and _effective_controller(world,faction,asset)==actor
+    routes=getattr(world,"_edward_route_binding",None)
+    local_assets={"road_"+a+"_"+b for a,b in routes.routes if a==location} if routes else set()
+    return asset in local_assets and _effective_controller(world,faction,asset)==actor
+
+
+def _claim_shape(beat,pair,location):
+    suffix=pair[0].removeprefix("edward.offscreen.willing.").split(".")
+    return (len(suffix)==2 and all(_valid_id(x) for x in suffix)
+        and suffix[1].startswith("road_") and beat.trigger=="warm" and beat.once
+        and "edward-accept-control" in beat.tags
+        and beat.effects==[{"set_fact":list(pair)}]
+        and {"npc_present":pair[1]} in beat.preconditions
+        and {"location_is":location} in beat.preconditions
+        and {"fact_is":[pair[0],"open"]} in beat.preconditions)
 
 
 def _claim_receipt(world,beat_id,faction,asset,claimant,location):
@@ -202,14 +217,15 @@ def _political_shape(effect,location,beat):
         asset="diplomacy"
     keys=("mandate_is","control_is") if "edward_road_order" in effect else ("mandate_is",)
     mandates=[c[k] for c in beat.preconditions for k in keys if k in c]
-    return (len(mandates)==1 and isinstance(mandates[0],(list,tuple))
+    return (sum("mandate_is" in c or "control_is" in c for c in beat.preconditions)==1
+        and len(mandates)==1 and isinstance(mandates[0],(list,tuple))
         and len(mandates[0])==3 and list(mandates[0][:2])==[faction,asset]
         and {"npc_present":mandates[0][2]} in beat.preconditions)
 
 
 def _political_plan(world,beat,source,location):
     effects=[e for e in beat.effects
-        if "edward_road_order" in e or "edward_diplomatic_stance" in e]
+        if any(k in e for k in ("edward_road_order","edward_diplomatic_stance","edward_control_handover"))]
     if not effects:
         return None
     effect=effects[0]
