@@ -14,6 +14,7 @@ on:
       - scripts/native_scene_handoff.py
       - scripts/native_joint_restore.py
       - scripts/native_session_rehearsal.py
+      - scripts/native_session_restore.py
       - tests/native_talemate_session.py
       - scripts/external_engines.py
       - integrations/adventure_journeys.py
@@ -118,3 +119,9 @@ jobs:
         run: |
           cp ../../tests/native_talemate_session.py tests/prompts/test_edward_native_session.py
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_native_session.py
+
+      - name: Resume third human turn from cumulative paired save in Concordia
+        env:
+          PYTHONHASHSEED: "0"
+          PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
+        run: python -m scripts.native_session_restore --input "${{ runner.temp }}/native-session-paired.json"
