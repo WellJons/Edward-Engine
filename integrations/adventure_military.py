@@ -345,9 +345,21 @@ def stage_commander_initiative(base, *, formation, recipient, message_id,
             key="edward.military.aftermath."+digest({"source":rec["source_id"],"formation":formation})
             if facts.get(key)!=receipt_hash:
                 raise ValueError("Formation review no longer established")
+            expected={"kind":"historical_formation_report","formation":rec["formation"],
+                "faction":rec["faction"],"location":rec["location"],"minute":rec["minute"],
+                "personnel":rec["after"],"spent":rec["spent"]}
+            if json.loads(r["claim"])!=expected:
+                raise ValueError("Historical report content differs from verified dispatch")
             used="edward.military.initiative."+digest({"formation":formation,"receipt":receipt_hash,"actor":actor})
             if used in facts:
                 raise ValueError("Commander already considered this report")
+            # Keep the actual received claim salient in the NPC's existing
+            # associative memory, without upgrading it to eyewitness truth.
+            from integrations.adventure_emotions import SALIENT_TAG
+            message=(f"{SALIENT_TAG} received report; attributed to {r['from']}; "
+                     f"sent at world minute {r['sent_minute']}; historical claim, "
+                     f"not personally witnessed or independently verified: {r['claim']}")
+            sim.observation_queue.add(actor,message,())
             w.set_world_fact(used,str(message_id))
         step=advance_world_step(sim,actor=actor,military_initiative=True,scope=scope)
         candidate=stage_autonomous(snapshot(session),base=base,scope=scope)
