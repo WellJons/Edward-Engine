@@ -140,3 +140,169 @@ def archive_candidate(scene,candidate,approval,*,base,scope):
     else:
         archive_reviewed_source(scene,r["turn"],scope=scope)
     return pair_session_checkpoint(w,[*previous,r["turn"]],scene,scope=scope)
+
+
+def _native_ledger(packet):
+    ledgers=[m["components"]["context_components"]["__world_ledger__"]
+        for m in packet["native_adventure"]["game_masters"].values()
+        if "__world_ledger__" in m["components"]["context_components"]]
+    if len(ledgers)!=1:
+        raise ValueError("Expected one native ledger")
+    return ledgers[0]
+
+
+def _player_death(packet):
+    return next((d for d in (packet.get("physical") or {}).get("deaths",[])
+                 if d["actor"]==packet["player"]),None)
+
+
+def advance_world_step(sim,*,actor=None,minutes=None,scope):
+    """Run one native world decision without consuming a human input.
+
+    Trusted director selects the next actual NPC or time boundary. Use the
+    original actor, observation component, resolver and clock. The returned
+    branch is disposable until reviewed; neither this function nor the
+    native actor decides the player's next voluntary move.
+    """
+    import time
+    from examples.adventure.adventure_prefab import AdventureSimulation
+    from concordia.components.game_master import make_observation
+    from concordia.typing import entity
+    if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
+        or (actor is None)==(minutes is None) or sim.is_turn_busy()):
+        raise ValueError("Expected one stopped synthetic world step")
+    w=sim.ledger
+    routes=getattr(w,"_edward_route_binding",None)
+    if (routes is None or routes._closed or routes.last_rejection is not None
+        or routes._active is not None or routes._player_permit is not None
+        or (routes.physical is not None and
+            (routes.physical._permit is not None or routes.physical._response_permit is not None))):
+        raise ValueError("Unresolved world or player decision")
+    before=sim.player_steps_completed
+    log=w.get_narrative_log()
+    last=log[-1]["id"] if log else 0
+    if minutes is not None:
+        if type(minutes) is not int or not 1<=minutes<=1440:
+            raise ValueError("Expected bounded elapsed native minutes")
+        w.advance_clock(minutes)
+    else:
+        rec=w.get_npc(actor)
+        if (rec is None or rec.name!=actor or actor==w.player_name
+            or rec.location_id.startswith("edward_transit_")
+            or rec.tier.value not in ("hot","warm")):
+            raise ValueError("Expected a living active world-controlled actor")
+        live=sim.roster.get_live_entity(actor)
+        if live is None:
+            raise ValueError("Native actor unavailable")
+        loc=rec.location_id
+        if rec.tier.value=="warm":
+            if loc==w.player_location_id:
+                raise ValueError("Warm actor must be offscreen")
+            move=w.director.choose_warm_move(rec)
+            prompt=move.call_to_action
+        else:
+            if loc!=w.player_location_id:
+                raise ValueError("Hot actor must be local")
+            move=None
+            prompt=(f"You are {actor} at {loc}. Act on your own goal: {rec.goal}. "
+                    "Take one meaningful next action or speak first, using only what you personally "
+                    "know. You may initiate disagreement, news, a demand or an opportunity. "
+                    "Do not invent anyone else's action, thoughts, reaction, or a confirmed physical outcome.")
+        # Native directed observations, not the private world checkpoint.
+        comp=sim.game_master.get_component(make_observation.DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY)
+        spec=entity.ActionSpec(call_to_action=make_observation.DEFAULT_CALL_TO_MAKE_OBSERVATION.format(name=actor),
+            output_type=entity.OutputType.MAKE_OBSERVATION,tag="diagnostic")
+        obs=comp.pre_act(spec)
+        if obs:
+            live.observe(obs)
+        action=live.act(entity.free_action_spec(call_to_action=prompt,tag="diagnostic"))
+        current=w.get_npc(actor)
+        if current is None or current.location_id!=loc or current.tier!=rec.tier:
+            raise ValueError("Actor changed during autonomous proposal; discard candidate")
+        if move is None:
+            sim.scene_resolver._resolve_foreground_turn(actor,action,time.perf_counter())
+        else:
+            sim.scene_resolver._resolve_warm_turn(actor,action,move,loc,time.perf_counter())
+    if (routes.last_rejection is not None or sim.player_steps_completed!=before
+        or any(e["id"]>last and e["kind"]=="player_action" for e in w.get_narrative_log())):
+        raise ValueError("Autonomous step attempted a rejected or invented human action")
+    return {"scope":scope,"actor":actor,"minute":w.clock_minutes,"human_steps":before}
+
+
+def stage_autonomous(world,*,base,scope):
+    """Private continuation candidate with no fake 'wait' / player action."""
+    if scope!="synthetic":
+        raise ValueError("Canonical autonomous continuation not enabled")
+    old,old_log=ledger(base)
+    new,new_log=ledger(world)
+    if (new["player"]!=old["player"] or new["minute"]<=old["minute"]
+        or model_profile(new)!=model_profile(old)):
+        raise ValueError("Autonomous continuation changed identity or did not advance")
+    before,after=_native_ledger(old),_native_ledger(new)
+    for k in ("player_location_id","player_inventory","player_status"):
+        if before[k]!=after[k]:
+            raise ValueError("Unreviewed change to player-controlled state")
+    added=[] if old_log==new_log else match_journal_extension(old_log,new_log)
+    if any(e["kind"]=="player_action" for e in added):
+        raise ValueError("Autonomous continuation cannot invent a human action")
+    choices=[] if _player_death(new) else [_entry(e) for e in added
+        if e["kind"] in ("npc_resolution","scene_resolution")
+        and e["actor"]!=new["player"] and e["location_id"]==after["player_location_id"]]
+    if len(choices)>32:
+        raise ValueError("Bounded viewer review required")
+    return _seal({"scope":scope,"base":base["sha256"],"world":world,
+        "viewer":new["player"],"minute":new["minute"],
+        "entries":[{"entry":e,"hash":digest(e)} for e in choices]})
+
+
+def approve_autonomous(candidate,*,base,world_hash,reviewed_hashes,boundary,evidence,scope):
+    """Trusted director explicitly recognizes the next meaningful boundary.
+
+    Empty visible selection is valid for a remote/time-only world advance.
+    No automatic approval from a model's own prose or a journal kind.
+    """
+    if (scope!="synthetic" or not isinstance(candidate,dict)
+        or set(candidate)!={"packet","sha256"} or not isinstance(evidence,str)
+        or not evidence.strip() or len(evidence)>2000 or not isinstance(reviewed_hashes,dict)
+        or boundary not in ("continue_world","player_decision","successor_choice")):
+        raise ValueError("Explicit autonomous review required")
+    p=candidate["packet"]
+    if candidate!=stage_autonomous(p["world"],base=base,scope=scope) or world_hash!=p["world"]["sha256"]:
+        raise ValueError("Changed autonomous candidate or world review")
+    dead=_player_death(p["world"]["packet"]) is not None
+    if (boundary=="successor_choice" and not dead) or (boundary=="player_decision" and dead):
+        raise ValueError("Invalid next control boundary")
+    allowed={x["entry"]["id"]:x for x in p["entries"]}
+    if any(type(i) is not int or i not in allowed or allowed[i]["hash"]!=h
+           for i,h in reviewed_hashes.items()):
+        raise ValueError("Unsafe or changed autonomous visible entry")
+    return _seal({"scope":scope,"candidate":candidate["sha256"],"world":world_hash,
+        "base":p["base"],"boundary":boundary,"viewer":p["viewer"],"minute":p["minute"],
+        "visible":[allowed[i]["entry"] for i in sorted(reviewed_hashes)],"evidence":evidence})
+
+
+def prepare_successor(world,*,successor,scope):
+    """Director-private selection receipt, not yet a playable role migration.
+
+    No fresh world, name-only rebinding, skill or memory inheritance.
+    The original terminal protagonist and actual living NPC identities
+    are tied to the exact same checkpoint. Full native controller
+    migration (human component, NPC roster, private memory, Talemate)
+    must validate this receipt before replacing the old control session.
+    """
+    if scope!="synthetic" or not isinstance(successor,str) or not successor.strip():
+        raise ValueError("Expected synthetic successor identity")
+    packet,_=ledger(world)
+    death=_player_death(packet)
+    if death is None:
+        raise ValueError("Current protagonist is still alive")
+    npc=_native_ledger(packet)["npcs"].get(successor)
+    if (successor==packet["player"] or npc is None or npc.get("name")!=successor
+        or npc.get("tier") not in ("hot","warm","cold")
+        or npc.get("location_id","").startswith("edward_transit_")):
+        raise ValueError("Expected existing living successor at a settled location")
+    physical=(packet.get("physical") or {}).get("profiles",{}).get(successor)
+    return _seal({"scope":scope,"world":world["sha256"],"previous_player":packet["player"],
+        "terminal_receipt":digest(death),"successor":successor,
+        "successor_record":digest(npc),"successor_physical_profile":digest(physical),
+        "minute":packet["minute"],"controller_migrated":False})

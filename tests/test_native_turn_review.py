@@ -1526,3 +1526,127 @@ class NativeTurnReviewTests(unittest.TestCase):
         finally:
             if fork is not None: close(fork)
             close(s)
+
+
+    def test_native_autonomous_local_and_offscreen_steps_need_no_human_input(self):
+        import json
+        from examples.adventure.runner import RichLocalMockModel
+        from examples.adventure.story_state import Storylet
+        from examples.adventure.world_ledger import NpcTier
+        from integrations.adventure_turn_review import (advance_world_step,stage_autonomous,
+            approve_autonomous,prepare_successor)
+        from integrations.adventure_checkpoint import restore
+        from scripts.native_session_rehearsal import initial,close,snapshot,factory
+        class WorldModel(RichLocalMockModel):
+            def sample_text(self,prompt,**kwargs):
+                if "EXECUTE diagnostic_independent_work" in prompt:
+                    return "EXECUTE diagnostic_independent_work"
+                if "Take one meaningful next action or speak first" in prompt:
+                    return "Tarin says, 'We need to repair the landing before evening.'"
+                return super().sample_text(prompt,**kwargs)
+        model=WorldModel()
+        session=initial([],model=model)
+        other=None
+        try:
+            sim,res,routes,notices,macro=session
+            w=sim.ledger
+            initial_steps=sim.player_steps_completed
+            original_actions=[e for e in w.get_narrative_log() if e["kind"]=="player_action"]
+            routes.set_open("watch_house","storehouse",False)
+            sim.roster.rehydrate_from_cold("Oren",target_tier=NpcTier.WARM)
+            key="edward.offscreen.independent_work"
+            w.set_world_fact(key,"open")
+            beat=Storylet(id="diagnostic_independent_work",trigger="warm",once=True,
+                beat="Count remaining private reserve supplies.",tags=["edward-offscreen"],
+                preconditions=[{"npc_present":"Oren"},{"location_is":"watch_house"},{"fact_is":[key,"open"]}],
+                effects=[{"set_fact":[key,"resolved"]}])
+            w.story.storylets[beat.id]=beat
+            base=snapshot(session)
+            with self.assertRaisesRegex(ValueError,"still alive"):
+                prepare_successor(base,successor="Tarin",scope="synthetic")
+            with self.assertRaises(ValueError):
+                advance_world_step(sim,actor=w.player_name,scope="synthetic")
+            advance_world_step(sim,actor="Oren",scope="synthetic")
+            self.assertEqual(w.to_dict()["world_facts"][key],"resolved")
+            candidate=stage_autonomous(snapshot(session),base=base,scope="synthetic")
+            self.assertFalse(candidate["packet"]["entries"])
+            a=approve_autonomous(candidate,base=base,world_hash=candidate["packet"]["world"]["sha256"],
+                reviewed_hashes={},boundary="continue_world",evidence="fixture:private independent work",
+                scope="synthetic")
+            self.assertEqual(a["packet"]["visible"],[])
+            self.assertNotIn("diagnostic_independent_work",json.dumps(a))
+            base2=candidate["packet"]["world"]
+            advance_world_step(sim,actor="Tarin",scope="synthetic")
+            self.assertEqual(sim.player_steps_completed,initial_steps)
+            self.assertEqual([e for e in w.get_narrative_log() if e["kind"]=="player_action"],original_actions)
+            candidate2=stage_autonomous(snapshot(session),base=base2,scope="synthetic")
+            selected={e["entry"]["id"]:e["hash"] for e in candidate2["packet"]["entries"]}
+            self.assertTrue(selected)
+            with self.assertRaises(ValueError):
+                approve_autonomous(candidate2,base=base2,world_hash=candidate2["packet"]["world"]["sha256"],
+                    reviewed_hashes=selected,boundary="successor_choice",evidence="fixture:invalid",
+                    scope="synthetic")
+            a2=approve_autonomous(candidate2,base=base2,world_hash=candidate2["packet"]["world"]["sha256"],
+                reviewed_hashes=selected,boundary="player_decision",evidence="fixture:local NPC initiative",
+                scope="synthetic")
+            self.assertIn("Tarin",str(a2["packet"]["visible"]))
+            self.assertNotIn("diagnostic_independent_work",json.dumps(a2))
+            base3=candidate2["packet"]["world"]
+            other=restore(json.loads(json.dumps(base3)),factory=lambda:factory([],model=model),scope="synthetic")
+            advance_world_step(other[0],minutes=5,scope="synthetic")
+            candidate3=stage_autonomous(snapshot(other),base=base3,scope="synthetic")
+            self.assertEqual(candidate3["packet"]["viewer"],w.player_name)
+            self.assertEqual(other[0].player_steps_completed,initial_steps)
+            # A new input invented on a world-only continuation fails review.
+            other[0].ledger.record_player_action("Invented voluntary move.")
+            with self.assertRaisesRegex(ValueError,"invent a human action"):
+                stage_autonomous(snapshot(other),base=base3,scope="synthetic")
+        finally:
+            if other: close(other)
+            close(session)
+
+    def test_native_terminal_world_preserves_existing_successor_selection(self):
+        import json
+        from examples.adventure.world_ledger import NpcTier
+        from integrations.adventure_turn_review import prepare_successor,advance_world_step,stage_autonomous,approve_autonomous
+        from integrations.adventure_checkpoint import restore
+        from scripts.native_session_rehearsal import initial,close,snapshot,factory
+        from examples.adventure import roster_manager
+        session=initial([])
+        other=None
+        try:
+            sim,res,routes,notices,macro=session
+            w=sim.ledger
+            actor=w.player_name
+            old=sim.roster.get_live_entity("Tarin")
+            old.observe("SUCCESSOR_PRIVATE_MEMORY_883")
+            sim.player_entity.observe("DECEASED_PRIVATE_MEMORY_992")
+            p=routes.physical
+            c=p.record_condition(id="integration-test-protagonist-illness",actor=actor,kind="illness",
+                origin="fixture:reviewed-condition",description="Serious illness",blocks=["walk"],
+                prevents_movement=True,evidence="fixture:diagnosed",min_recovery_minutes=60)
+            p.record_condition_death(sim,id="integration-test-protagonist-death",condition=c.id,
+                evidence="fixture:reviewed-terminal",scope="synthetic")
+            base=snapshot(session)
+            choice=prepare_successor(base,successor="Tarin",scope="synthetic")
+            self.assertFalse(choice["packet"]["controller_migrated"])
+            self.assertEqual(choice["packet"]["world"],base["sha256"])
+            self.assertEqual(choice["packet"]["successor"],"Tarin")
+            self.assertNotIn("DECEASED_PRIVATE_MEMORY_992",json.dumps(choice))
+            with self.assertRaises(ValueError):
+                prepare_successor(base,successor=actor,scope="synthetic")
+            other=restore(json.loads(json.dumps(base)),factory=lambda:factory([]),scope="synthetic")
+            fresh=other[0]
+            self.assertIn("SUCCESSOR_PRIVATE_MEMORY_883",str(roster_manager.extract_entity_memories(fresh.roster.get_live_entity("Tarin"))))
+            self.assertNotIn("DECEASED_PRIVATE_MEMORY_992",str(roster_manager.extract_entity_memories(fresh.roster.get_live_entity("Tarin"))))
+            advance_world_step(fresh,minutes=5,scope="synthetic")
+            world=snapshot(other)
+            staged=stage_autonomous(world,base=base,scope="synthetic")
+            approved=approve_autonomous(staged,base=base,world_hash=world["sha256"],reviewed_hashes={},
+                boundary="successor_choice",evidence="fixture:terminal control boundary",scope="synthetic")
+            self.assertEqual(approved["packet"]["visible"],[])
+            self.assertNotEqual(prepare_successor(world,successor="Tarin",scope="synthetic")["packet"]["world"],choice["packet"]["world"])
+            self.assertFalse(fresh.ledger.story.ended)
+        finally:
+            if other: close(other)
+            close(session)
