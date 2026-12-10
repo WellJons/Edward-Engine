@@ -809,3 +809,91 @@ the new explicit political test CI 48576666791 and final hardening
 No full government/war simulator, bilateral negotiation, hostile
 seizure, corruption or canonical office migration yet. No real
 model or local PC test; main, live DB, and canon unchanged.
+
+
+## Disputed control, lawful handover and reviewed displacement (2026-12-10)
+
+Previous final political native CI 48576844670 and Talemate CI
+48576844664 completed successfully (including the independent
+directional stances and mandate checks).
+
+Upstream-first audit: original Adventure Faction.assets/standing/
+relations and WorldLedger facts supply persistent state, not a
+general office/succession or distinct effective-control system.
+The existing PhysicalBinding supplies reviewed attempts, reactions,
+contact outcomes, current injuries and native checkpoint validation.
+Reuse these rather than introducing a second political engine or
+an automatic coup/strength score.
+
+The scoped road asset's legal mandate remains the existing native
+edward.offscreen.mandate.FACTION.ASSET fact. An optional separate
+edward.offscreen.control.FACTION.ASSET fact owns effective control
+when established; otherwise the existing mandate is the default.
+Both checks require an actual local living Warm member of the
+controlling faction and a registered asset. Effective control is
+restricted to a real local directed road asset. Legal road orders
+also require effective control, while control_is permits a scoped
+physical road order by the effective controller without granting
+diplomatic/legal office powers. A scoped generic set_fact cannot
+self-grant either title or control; foreground reserved namespace
+guard remains.
+
+Trusted Warm storylet edward_control_handover=[faction,asset,
+incumbent,claimant,acceptance_storylet_id,mode] allows one bounded
+political effect with the existing ordinary fact transition.
+Mode control requires current effective controller's explicit
+choice and retains the old legal title; mode lawful requires both
+current legal title and effective control, and changes both.
+The named recipient must be a living local same-faction NPC and
+must already have independently executed an authored once-only
+edward-accept-control storylet with an exact acceptance effect
+edward.offscreen.willing.FACTION.ASSET from open to its own name.
+Generic willingness facts do not suffice: validate actual original
+native fired ID and actor in fired_log, retained offscreen_resolution
+journal receipt at that location and current willing fact. Missing/
+evicted evidence fails closed. On handover consume that willingness
+fact. Author must establish actual lawful succession authority and
+actor-visible opportunity; this is a diagnostic same-faction
+handover, not a universal constitutional law or transfer of all
+other assets. No automatic knowledge for the player or counterparty.
+The existing native resolver observes only its own actor result.
+A new claimant does not magically receive all the predecessor's
+memories or relationships.
+
+Native regression ed743e76, CI 48578561207 success (11/11 native
+review tests). Actual native move and two separately executed local
+NPC choices, forged willingness without receipt blocked, restore
+accepted branch into two independent alternatives: lawful title and
+control transfer vs effective control alone. Former controller cannot
+execute a stale road order; new controller can; subsequent native
+checkpoint restore preserves real road state and separate title.
+Original branch unchanged. General engine CI 48578561075 success.
+
+Follow-up afeba77a/a4c61d66: existing PhysicalBinding exposes
+displacement_evidence for the exact prior reviewed claimant->incumbent
+local attempt, contact/partial-contact result, associated still-active
+movement-blocking reviewed injury, both participants alive and still
+at the same location, claimant not movement blocked. This is necessary
+evidence for a narrowly authored contested-control opportunity,
+NOT proof that physical contact or injury alone grants authority.
+Trusted scoped edward_control_displacement=[faction,asset,incumbent,
+claimant,incoming_id,injury_id], tag edward-reviewed-displacement,
+requires exact local current effective controller, eligible same-
+faction claimant and existing asset. The claimant chooses this
+offered opportunity explicitly; recheck current physical receipt
+after native clock advancement. Changes effective road control,
+not legal title, and records the physical receipt with exact old/new
+controller. No inferred success from arbitrary NPC prose, no automatic
+military outcome, no death/succession or whole-state seizure.
+No other actor is automatically informed. A fully reviewed actual
+takeover still needs existing trusted semantic approval.
+
+New test 5970a592 / 0966f6d2 verifies absent attempt, mere attempt,
+contact without injury all insufficient, active matching reviewed
+injury creates eligibility, native restore, recovered incumbent blocks
+stale offer with explicit blocked receipt, live branch changes
+effective control only, no automatic player observation. Latest
+expanded CI still running at writing; this new forced variant is
+not yet qualified. Real LLM, detailed canon law, multi-asset/
+cross-faction conflict, bribery, military command and succession
+after death still open. Main, canon, user PC and live DB unchanged.
