@@ -1,15 +1,19 @@
 diff --git a/examples/adventure/adventure_specific_components.py b/examples/adventure/adventure_specific_components.py
 --- a/examples/adventure/adventure_specific_components.py
 +++ b/examples/adventure/adventure_specific_components.py
-@@ -1469,1 +1469,13 @@
+@@ -1469,1 +1469,18 @@
 -    dest_name = dest_node.name if dest_node else dest_id
 +    dest_name = dest_node.name if dest_node else dest_id
 +    binding = getattr(self._ledger, '_edward_route_binding', None)
 +    if binding is not None:
 +      # Warm agent text is an intention. Only a scoped structured choice
 +      # may change remote world state; no adjacent trace or rumor broadcast.
-+      binding.resolve_warm(self._ledger.director, actor, warm_move,
-+                           putative_action.strip(), dest_id)
++      own_result = binding.resolve_warm(
++          self._ledger.director, actor, warm_move,
++          putative_action.strip(), dest_id)
++      if own_result:
++        self._observation_queue.add(
++            actor, 'Your local action resolved: ' + own_result, ())
 +      self._roster.rebalance_tiers()
 +      self._latency_tracker.record_warm_step(
 +          (time.perf_counter() - start_time) * 1000.0)
