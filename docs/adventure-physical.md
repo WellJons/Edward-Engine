@@ -47,3 +47,56 @@ mutation, and rejects saving the unresolved turn. A direct guarded
 apply_delta also refuses player_status in this profile. Trusted wound
 recovery is only through the separate reviewed recovery call. This does
 not detect arbitrary healing claims in free prose without a delta.
+
+
+## Native NPC self-condition and constrained intent
+
+Pinned upstream reuse: `concordia/components/agent/report_function.py`
+(ReportFunction), `examples/adventure/adventure_prefab.py` (NpcEntity
+extra_components), `concordia/components/agent/concat_act_component.py`
+(CHOICE), `concordia/typing/entity.py` (choice_action_spec), and existing
+EmotionalAdventure roster lifecycle. No upstream copy, new stock store or
+damage formula. Reviewed the pinned examples catalog and Adventure
+FastSceneResolver: its native NPC foreground path uses free action prose
+as narrative and does not model physical damage. Talemate has gameplay
+dice and state nodes, not a verified canon-aware physical adjudicator.
+The native narrative_event_resolution component generates prose and
+individual observations; it is not an authoritative physical resolver.
+
+Opt in with `make_emotional_adventure(..., physical_context=True)` in
+synthetic sessions. The original NPC prompt receives OwnPhysicalCondition,
+a dynamic report of own established/conditional capabilities, authored
+limitations, available stock for own costs and active injury restrictions.
+Unestablished/forbidden abilities, other actors' balances, evidence and
+hidden injury descriptions are not included. Authored limits and blocked
+ability labels still require a self-knowledge audit before real canon.
+A contended world lock produces an unavailable report instead of deadlock
+in native parallel pre_act. Physical attempts still revalidate against
+authoritative stock/conditions. This is not a guaranteed LLM inference.
+The callback resolves the current route/physical binding at call time;
+native cold rehydration and matching combined restore rebuild it without
+serializing or duplicating the ledger. Human player has no NPC report or
+model controller. The previous factory remains default-compatible.
+
+`propose_npc_physical_attempt` is an explicit stopped-encounter bridge:
+the trusted caller supplies the observed local target and allowed
+techniques, only currently eligible choices are exposed, the original
+NPC chooses an exact native option or declines. The returned ephemeral
+proposal binds actor, target, eligible set, place, minute, own condition
+digest and exact native binding instance. `execute_npc_physical_proposal`
+uses the original reviewed attempt and Recipe, with fresh-state validation
+and existing exact attempt replay. A stale or foreign-session proposal
+cannot spend stock. Decline is a no-effect proposal, not a persisted world
+event. No automatic effect or hit; no new player action, no change to
+world time or public narration. Actor deliberation may change native
+internal memory; callers must restore approved checkpoint after rejected
+or interrupted rehearsal rather than treating it as an atomic full turn.
+
+Still synthetic, explicit stopped encounter only, not automatically
+invoked by native FastSceneResolver or live story. Targets are supplied by
+trusted caller rather than discovered by agents. No weapon/armor/reach,
+opposed defense, death, damage or magic interaction law implemented.
+Original arbitrary NPC prose remains a known gap. A deterministic mock
+choice tests mechanism only; real Qwen and actual story state untouched.
+The report and two added native tests passed on 0c9a85f9; the expanded
+native choice/actual prompt assertions are separate subsequent CI coverage.
