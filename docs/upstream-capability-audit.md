@@ -91,3 +91,50 @@ candidate qualification in 48607694873 failed, so those optional features
 remain unqualified. The revised isolated qualification and executable
 route are under CI, not yet confirmed at the time of this entry.
 No canonical scene, live database, PC installation or website changed.
+
+
+## 2026-12-11 — actual native politics and crisis-report integration
+
+The optional editor qualification is separate from the core Talemate smoke.
+The original pinned editor decision-check suite (36/124, 88 failures) is
+not integrated; the existing strict quality critic remains in place.
+Core Talemate 48608971937 passed. Native fork isolation originally compared
+two complete checkpoint receipts; the pinned generic Simulation increments
+its checkpoint_counter on every capture in both Adventure and Deep Time.
+7c7ad46c explicitly checks both counter increments and compares all other
+saved state without weakening the world-state comparison.
+
+Deep Time's original polity_crises detects famine, low grain reserves
+and unrest. The adapter exposes a private, source-bound review of the
+named polity only; it excludes artificial scenario victory deadlines,
+proposed policies and other polities' private state. A trusted host
+must establish an authorized sender and a directed channel. A separate
+public treaty report forwards only native civ.treaties publication:
+treaties, embargoes, breach counts and public terms, not pending offers.
+Both reports are historical attributed claims, not truth at arrival.
+No independent diplomacy or crisis simulation is created.
+
+Fire and Iron does not enable treaties by default. f531f617 uses the
+upstream build_simulation overrides for an explicit synthetic
+civilization.treaties profile. Existing saves without that flag retain
+their old behavior. 1073d47c checks the native WorldStep state against
+the profile before restore and verifies the exact restored treaty state.
+No automatic activation on a live campaign. The native political report
+fixture establishes a signed treaty, pending offer and famine deliberately
+through upstream state APIs; it is not evidence that a real LLM signed it.
+
+92b45838 generates actual delayed public and private packets in Concordia,
+then uses the existing Talemate import_disclosure and original native
+perspectives to verify separate recipients after save/load. 88468bf6
+adds stage-macro-report, a typed route from Astra selection of treaties
+or polity-crises to the existing native adapter on a disposable checkpoint
+fork, with host-reviewed channel, authority and bounded elapsed time.
+Astra receives no checkpoint or private political information. The
+private candidate still requires approve_autonomous; the player has
+made no fictional action. The existing original-world profile remains
+unchanged. Real-world chronology/map and canonical political authority
+are not mapped yet; this is not full military operations or a live
+automated Astra runtime.
+
+All changes are synthetic. New joint CI is pending; verify current runs
+before claiming integrated tests passed. No PC or website deployment.
