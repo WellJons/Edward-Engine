@@ -39,16 +39,18 @@ class Attempt:
 @dataclass(frozen=True)
 class Injury:
     id:str
-    attempt:str
+    attempt:str|None
     actor:str
     description:str
     blocks:tuple[str,...]
     prevents_movement:bool
     evidence:str
     minute:int
-    earliest_recovery:int
+    earliest_recovery:int|None
     recovered:int|None=None
     recovery_evidence:str|None=None
+    kind:str="injury"
+    origin:str|None=None
 
 
 # These records link existing attempts; they do not own resources or time.
@@ -111,7 +113,7 @@ class DeathReceipt:
     """Reviewed terminal consequence; native NPC tier owns life state."""
     id:str
     actor:str
-    incoming:str
+    incoming:str|None
     injury:str
     evidence:str
     place:str
@@ -120,7 +122,8 @@ class DeathReceipt:
 
 def deceased(world,actor):
     if actor==world.player_name:
-        return False
+        physical=getattr(getattr(world,"_edward_route_binding",None),"physical",None)
+        return physical is not None and actor in physical._deaths
     rec=world.get_npc(actor)
     return rec is not None and rec.tier.value=="dead"
 
@@ -141,6 +144,7 @@ class PhysicalBinding:
         self._outcomes={}
         self._witnesses={}
         self._deaths={}
+        self._advancements={}
         self._permit=None
         self._response_permit=None
         self._reflex_dispatch=None
@@ -190,6 +194,90 @@ class PhysicalBinding:
         if self._closed or self._broken:
             raise ValueError("Physical session requires restore")
         self.resources._require_active()
+
+    @staticmethod
+    def _ability_valid(a):
+        return (isinstance(a,dict)
+                and set(a)-{"requires_stock"}=={"status","source","limits","cost"}
+                and a["status"] in STATUSES and _text(a["source"])
+                and isinstance(a["limits"],str) and len(a["limits"])<=4000
+                and _cost(a["cost"]) and _cost(a.get("requires_stock",{})))
+
+    def review_advancement(self,*,id,actor,ability,profile,basis,evidence,practice=None):
+        """Trusted source-backed acquisition, never an XP/level gate.
+
+        Practice requires an actual earlier established attempt by this
+        character; a breakthrough or transformation requires explicit
+        reviewed causal evidence. No automatic mastery or divine immunity.
+        Existing established techniques stay immutable (a refined technique
+        can be added under its own name). Forbidden status cannot be waived
+        by practice. These references are synthetic reviewed evidence,
+        not verified Notion provenance.
+        """
+        with self.world.lock:
+            self._active()
+            if (not _identity(id) or actor not in self._profiles or not _text(ability)
+                or not self._ability_valid(profile) or profile["status"]!="established"
+                or basis not in ("practice","breakthrough","transformation")
+                or not _text(evidence)):
+                raise ValueError("Invalid reviewed advancement")
+            old=self._advancements.get(id)
+            if old:
+                if (old["actor"],old["ability"],old["after"],old["basis"],old["evidence"],old["practice"])!=(
+                    actor,ability,profile,basis,evidence,practice):
+                    raise ValueError("Conflicting advancement replay")
+                return copy.deepcopy(old)
+            if deceased(self.world,actor) or self.routes._origin(actor).startswith("edward_transit_"):
+                raise ValueError("Actor cannot acquire a technique at this boundary")
+            before=self._profiles[actor]["abilities"].get(ability)
+            if before is not None and before["status"] not in ("conditional","unestablished"):
+                raise ValueError("Existing established or forbidden technique cannot be overwritten")
+            if basis=="practice":
+                a=self._attempts.get(practice)
+                if (a is None or a.actor!=actor or a.minute>=self.world.clock_minutes
+                    or any(r.id==practice for r in self._reactions.values())
+                    or any(x["practice"]==practice for x in self._advancements.values())):
+                    raise ValueError("Distinct earlier practice by this actor required")
+            elif practice is not None:
+                raise ValueError("Unexpected practice reference")
+            receipt={"id":id,"actor":actor,"ability":ability,"before":copy.deepcopy(before),
+                     "after":copy.deepcopy(profile),"basis":basis,"evidence":evidence,
+                     "practice":practice,"minute":self.world.clock_minutes}
+            self._profiles[actor]["abilities"][ability]=copy.deepcopy(profile)
+            self._advancements[id]=receipt
+            return copy.deepcopy(receipt)
+
+    def _validate_advancements(self):
+        # The final native profile and every recorded before/after must agree.
+        # Historical action eligibility is checked against acquisition time.
+        for id,x in self._advancements.items():
+            actor,ability=x["actor"],x["ability"]
+            before=x["before"]
+            d=self._deaths.get(actor)
+            if (not _identity(id) or x["id"]!=id or actor not in self._profiles
+                or not _text(ability) or not self._ability_valid(x["after"])
+                or x["after"]["status"]!="established"
+                or self._profiles[actor]["abilities"].get(ability)!=x["after"]
+                or (before is not None and (not self._ability_valid(before)
+                    or before["status"] not in ("conditional","unestablished")))
+                or x["basis"] not in ("practice","breakthrough","transformation")
+                or not _text(x["evidence"]) or type(x["minute"]) is not int
+                or not 0<=x["minute"]<=self.world.clock_minutes
+                or (d is not None and x["minute"]>d.minute)
+                or sum((y["actor"],y["ability"])==(actor,ability)
+                       for y in self._advancements.values())!=1):
+                raise ValueError("Invalid saved ability advancement")
+            if x["basis"]=="practice":
+                a=self._attempts.get(x["practice"])
+                if (a is None or a.actor!=actor or a.minute>=x["minute"]
+                    or any(r.id==a.id for r in self._reactions.values())
+                    or sum(y["practice"]==a.id for y in self._advancements.values())!=1):
+                    raise ValueError("Invalid saved practice provenance")
+            elif x["practice"] is not None:
+                raise ValueError("Invalid saved breakthrough provenance")
+            if any(a.actor==actor and a.ability==ability and a.minute<x["minute"]
+                   for a in self._attempts.values()):
+                raise ValueError("Ability used before reviewed acquisition")
 
     def injuries(self,actor):
         with self.world.lock:
@@ -610,12 +698,13 @@ class PhysicalBinding:
                 or not _text(description,4000) or not _text(evidence)
                 or not isinstance(blocks,(list,tuple)) or any(not _text(b) for b in blocks)
                 or len(set(blocks))!=len(blocks) or type(prevents_movement) is not bool
-                or type(min_recovery_minutes) is not int or not 1<=min_recovery_minutes<=525600):
+                or (min_recovery_minutes is not None and (type(min_recovery_minutes) is not int
+                    or not 1<=min_recovery_minutes<=525600))):
                 raise ValueError("Invalid reviewed injury")
             old=self._injuries.get(id)
             if old:
                 if (old.attempt,old.description,old.blocks,old.prevents_movement,old.evidence,
-                    old.earliest_recovery-old.minute)!=(attempt,description,tuple(sorted(blocks)),
+                    None if old.earliest_recovery is None else old.earliest_recovery-old.minute)!=(attempt,description,tuple(sorted(blocks)),
                     prevents_movement,evidence,min_recovery_minutes):
                     raise ValueError("Conflicting injury replay")
                 return old
@@ -636,7 +725,37 @@ class PhysicalBinding:
                 raise ValueError("Injury outcome no longer at attempt boundary")
             now=self.world.clock_minutes
             i=Injury(id,attempt,a.target,description,tuple(sorted(blocks)),prevents_movement,
-                evidence,now,now+min_recovery_minutes)
+                evidence,now,None if min_recovery_minutes is None else now+min_recovery_minutes)
+            self._injuries[id]=i
+            return i
+
+    def record_condition(self,*,id,actor,kind,origin,description,blocks,prevents_movement,evidence,min_recovery_minutes):
+        """Reviewed illness or environmental harm without inventing an attacker."""
+        with self.world.lock:
+            self._active()
+            if (not _identity(id) or not self._exists(actor) or kind not in ("illness","environmental")
+                or not _text(origin) or not _text(description,4000) or not _text(evidence)
+                or not isinstance(blocks,(list,tuple)) or any(not _text(b) for b in blocks)
+                or len(set(blocks))!=len(blocks) or type(prevents_movement) is not bool
+                or (min_recovery_minutes is not None and (type(min_recovery_minutes) is not int
+                    or not 1<=min_recovery_minutes<=525600))):
+                raise ValueError("Invalid reviewed non-combat condition")
+            old=self._injuries.get(id)
+            if old:
+                if (old.attempt,old.actor,old.kind,old.origin,old.description,old.blocks,
+                    old.prevents_movement,old.evidence,
+                    None if old.earliest_recovery is None else old.earliest_recovery-old.minute)!=(
+                    None,actor,kind,origin,description,tuple(sorted(blocks)),prevents_movement,evidence,min_recovery_minutes):
+                    raise ValueError("Conflicting condition replay")
+                return old
+            if deceased(self.world,actor) or self.routes._origin(actor).startswith("edward_transit_"):
+                raise ValueError("Invalid condition boundary")
+            if len(self._injuries)>=512:
+                raise ValueError("Diagnostic injury capacity reached")
+            now=self.world.clock_minutes
+            i=Injury(id,None,actor,description,tuple(sorted(blocks)),prevents_movement,
+                evidence,now,None if min_recovery_minutes is None else now+min_recovery_minutes,
+                kind=kind,origin=origin)
             self._injuries[id]=i
             return i
 
@@ -653,6 +772,8 @@ class PhysicalBinding:
                 return i
             if deceased(self.world,i.actor):
                 raise ValueError("Deceased NPC cannot recover")
+            if i.earliest_recovery is None:
+                raise ValueError("Permanent loss requires separately reviewed restoration, not ordinary recovery")
             if self.world.clock_minutes<i.earliest_recovery:
                 raise ValueError("Recovery too early")
             i=replace(i,recovered=self.world.clock_minutes,recovery_evidence=evidence)
@@ -772,6 +893,7 @@ class PhysicalBinding:
                    for k,r in self._reactions.items()):
                 raise ValueError("Unresolved response at a past boundary; restore required")
             self._validate_deaths()
+            self._validate_advancements()
             return {"schema":1,"scope":"synthetic","minute":self.world.clock_minutes,
                 "profiles":copy.deepcopy(self._profiles),
                 "attempts":[asdict(a) for _,a in sorted(self._attempts.items())],
@@ -779,7 +901,8 @@ class PhysicalBinding:
                 "reactions":[asdict(r) for _,r in sorted(self._reactions.items())],
                 "outcomes":[asdict(o) for _,o in sorted(self._outcomes.items())],
                 "witnesses":[asdict(w) for _,w in sorted(self._witnesses.items())],
-                "deaths":[asdict(d) for _,d in sorted(self._deaths.items())]}
+                "deaths":[asdict(d) for _,d in sorted(self._deaths.items())],
+                "advancements":copy.deepcopy(list(self._advancements.values()))}
 
     @classmethod
     def restore(cls,routes,resources,packet,*,scope):
@@ -803,16 +926,19 @@ class PhysicalBinding:
             for raw in packet["injuries"]:
                 i=Injury(**(raw|{"blocks":tuple(raw["blocks"])}))
                 a=bound._attempts.get(i.attempt)
-                if (not _identity(i.id) or i.id in bound._injuries or a is None
-                    or i.actor!=a.target or i.minute!=a.minute
+                if (not _identity(i.id) or i.id in bound._injuries or not bound._exists(i.actor)
+                    or type(i.minute) is not int or not 0<=i.minute<=now
+                    or (i.kind=="injury" and (a is None or i.actor!=a.target or i.minute!=a.minute or i.origin is not None))
+                    or (i.kind in ("illness","environmental") and (i.attempt is not None or not _text(i.origin)))
+                    or i.kind not in ("injury","illness","environmental")
                     or not _text(i.description,4000) or not _text(i.evidence)
                     or any(not _text(b) for b in i.blocks) or len(set(i.blocks))!=len(i.blocks)
                     or type(i.prevents_movement) is not bool
-                    or type(i.earliest_recovery) is not int
-                    or not 1<=i.earliest_recovery-i.minute<=525600
+                    or (i.earliest_recovery is not None and (type(i.earliest_recovery) is not int
+                        or not 1<=i.earliest_recovery-i.minute<=525600))
                     or (i.recovered is None and i.recovery_evidence is not None)
                     or (i.recovered is not None and (type(i.recovered) is not int
-                        or not i.earliest_recovery<=i.recovered<=now or not _text(i.recovery_evidence)))):
+                        or i.earliest_recovery is None or not i.earliest_recovery<=i.recovered<=now or not _text(i.recovery_evidence)))):
                     raise ValueError("Invalid saved injury")
                 bound._injuries[i.id]=i
             response_ids=set()
@@ -884,7 +1010,13 @@ class PhysicalBinding:
                 if d.actor in bound._deaths:
                     raise ValueError("Duplicate death receipt")
                 bound._deaths[d.actor]=d
+            for x in packet.get("advancements",[]):
+                if (not isinstance(x,dict) or set(x)!={"id","actor","ability","before","after","basis","evidence","practice","minute"}
+                    or not _identity(x["id"]) or x["id"] in bound._advancements):
+                    raise ValueError("Invalid saved advancement receipt")
+                bound._advancements[x["id"]]=copy.deepcopy(x)
             bound._validate_deaths()
+            bound._validate_advancements()
             if len(bound._attempts)>512 or len(bound._injuries)>512 or len(bound._reactions)>512:
                 raise ValueError("Oversized physical checkpoint")
             return bound
@@ -941,7 +1073,8 @@ def own_physical_report(world,actor):
                              "reason":verdict.get("reason")}
         stock={key:bound.resources.ledger.stock(profile["holder"],key)
                for key in sorted(resource_keys)}
-        wounds=[{"blocks":[a for a in i.blocks if a in abilities],"prevents_movement":i.prevents_movement}
+        wounds=[{"blocks":[a for a in i.blocks if a in abilities],"prevents_movement":i.prevents_movement,
+                 "kind":i.kind,"ordinary_recovery_possible":i.earliest_recovery is not None}
                 for i in bound.injuries(actor)]
         # Deliberately omit evidence, source IDs, hidden injury cause and
         # exact future recovery deadlines. No other actor's profile/stock.
