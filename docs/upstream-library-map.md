@@ -131,3 +131,32 @@ small number of native components with tested responsibilities.
   dataset is not needed for a fantasy population. Add a direct native ESA test
   with two independent synthetic agents and verify emotions and memory state;
   this does not establish full Island day/night simulation or model quality.
+
+
+## Physical integration reuse audit (2026-12-10, follow-up)
+
+Do not treat the absence of a full fantasy combat system as absence of
+reusable mechanics. The pinned source review identified these exact native
+entry points; prefer them over new implementations:
+
+| Pinned native code | Actual reuse in the diagnostic profile |
+|---|---|
+| `concordia/components/agent/report_function.py` | Own current physical condition in the original NPC prompt |
+| `examples/adventure/adventure_prefab.py`, `concat_act_component.py` | Original NPC prefab, private decisions and exact CHOICE response |
+| `concordia/contrib/components/game_master/stock_flow_ledger.py` | Existing native stocks, Recipe costs, equipment transfer and availability |
+| `concordia/contrib/pubsub/reflexes.py` | Actual ReflexSpec/Reflexes dispatch for authored perceived cues without model calls |
+| `concordia/components/game_master/make_observation.py` | Existing directed ObservationQueue/MakeObservation, followed by native NPC observation/memory |
+| `concordia/components/game_master/event_resolution.py` | Available model-based event resolver; not yet integrated for physical draft adjudication, cannot independently enforce source-backed effects |
+| Talemate `src/talemate/agents/director/modules/roll-dice.json` | Available native gameplay dice graph, not used as default combat law |
+
+The custom PhysicalBinding is the adapter for established source-backed
+abilities, restrictions, one-shot human authority and receipts linking
+attempt/reaction/outcome/injury/witness. It is not a replacement NPC engine.
+Exact actor-pair interaction rules are diagnostic examples, not a plan to
+author every possible character pair. Before scaling, investigate generic
+source-grounded conditions and native event-resolution hooks; retain
+deterministic validation and use model proposals only as proposals. Do not
+predefine every technique matchup or use a universal numerical power score
+as a substitute for canon. Actual source hash validation, autonomous
+sensory geometry, temporal ordering, death lifecycle and live real-model
+qualification are still open. See [physical integration](adventure-physical.md).
