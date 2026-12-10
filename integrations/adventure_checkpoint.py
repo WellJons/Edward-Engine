@@ -56,7 +56,10 @@ def capture(sim, *, resources, routes, notices, macro, scope):
                  "player":world.player_name,"native_adventure":native,
                  "resources":res,"routes":routes.snapshot_routes(),
                  "notices":notices.snapshot(),"macro":macro_state,
-                 "journeys":routes.journeys.snapshot() if routes.journeys else None}
+                 "journeys":routes.journeys.snapshot() if routes.journeys else None,
+                 "couriers":routes.journeys.couriers.snapshot() if routes.journeys and routes.journeys.couriers else None}
+        if routes.journeys and routes.journeys.couriers and routes.journeys.couriers.notices is not notices:
+            raise ValueError("Courier and saved notice bindings differ")
         from integrations.adventure_journeys import transit_actors
         if routes.journeys and routes.journeys.policy and routes.journeys.policy.resources is not resources:
             raise ValueError("Journey policy and saved stock ledger differ")
@@ -163,6 +166,9 @@ def restore(checkpoint, *, factory, scope):
             raise ValueError("Missing native scheduled journeys")
         notices=NoticeBinding.restore(world,packet["notices"],scope=scope,simulation=sim)
         attached.append(notices)
+        if packet.get("couriers") is not None:
+            from integrations.adventure_couriers import CourierBinding
+            CourierBinding.restore(routes.journeys,notices,packet["couriers"],scope=scope)
         macro=MacroBinding.restore(world,packet["macro"],scope=scope)
         attached.append(macro)
         return sim,res,routes,notices,macro

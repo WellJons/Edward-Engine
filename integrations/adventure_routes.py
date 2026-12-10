@@ -128,6 +128,8 @@ class RouteBinding:
         candidate = delta.get("move_to")
         if candidate is None or candidate == "":
             return None
+        if self.journeys and self.journeys.couriers and self.journeys.couriers.holds(actor):
+            raise RouteViolation("Courier must complete or end the entrusted mission")
         target = self._target(origin, candidate)
         route = self._routes.get((origin,target))
         if route is None or not route.open:

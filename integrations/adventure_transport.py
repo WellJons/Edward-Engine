@@ -19,6 +19,7 @@ class Channel:
     recipient: str
     minutes: int
     drop_rate: float = 0.0
+    mode: str = "abstract"
 
 
 def _identity(value):
@@ -47,7 +48,10 @@ class NoticeBinding:
         for c in channels:
             if (not isinstance(c, Channel) or not _identity(c.sender)
                 or not _identity(c.recipient) or c.sender == c.recipient
-                or type(c.minutes) is not int or c.minutes < 1
+                or c.mode not in ("abstract","contact")
+                or type(c.minutes) is not int
+                or (c.mode=="abstract" and c.minutes<1)
+                or (c.mode=="contact" and (c.minutes!=0 or c.drop_rate!=0))
                 or type(c.drop_rate) not in (int,float) or not math.isfinite(c.drop_rate)
                 or not 0 <= c.drop_rate <= 1):
                 raise ValueError("Invalid synthetic directed channel")
@@ -79,9 +83,12 @@ class NoticeBinding:
             self._observation_queue = simulation.observation_queue
         def render(message):
             report = json.loads(message.payload)
-            return json.dumps({"from":message.source, "sent_minute":int(message.time),
-                               "message_id":message.seq, "claim":report["claim"],
-                               "evidence":report["evidence"]}, ensure_ascii=False)
+            value={"from":message.source, "sent_minute":int(message.time),
+                   "message_id":message.seq, "claim":report["claim"],
+                   "evidence":report["evidence"]}
+            if "contact" in report:
+                value["contact"]=report["contact"]
+            return json.dumps(value,ensure_ascii=False)
         def deliver(message, recipient):
             # Native Transport emits only after arrival; only this recipient
             # receives a native MakeObservation queue entry.
@@ -119,16 +126,44 @@ class NoticeBinding:
 
     def send(self, *, sender, recipient, claim, evidence):
         """Trusted caller establishes sender knowledge and channel authority."""
-        if (sender,recipient) not in self._channels:
-            raise ValueError("No approved directed channel")
+        channel=self._channels.get((sender,recipient))
+        if channel is None or channel.mode!="abstract":
+            raise ValueError("No approved abstract directed channel")
+        return self._publish(sender,recipient,claim,evidence)
+
+    @staticmethod
+    def validate_report(claim,evidence):
         if (not isinstance(claim,str) or not claim.strip() or len(claim)>8000
             or not isinstance(evidence,str) or not evidence.strip() or len(evidence)>256):
             raise ValueError("Expected bounded attributed claim and evidence reference")
+
+    def _publish(self,sender,recipient,claim,evidence,*,contact=None):
+        self.validate_report(claim,evidence)
         with self.world.lock:
             self._sync()
-            msg = self._bus.publish(self._topic(recipient),
-                json.dumps({"claim":claim,"evidence":evidence},ensure_ascii=False),source=sender)
+            payload={"claim":claim,"evidence":evidence}
+            if contact is not None:
+                payload["contact"]=contact
+            msg=self._bus.publish(self._topic(recipient),
+                json.dumps(payload,ensure_ascii=False),source=sender)
+            # Zero-latency native transport may schedule on the current tick.
+            if contact is not None:
+                self._scheduler.run_due()
             return msg.seq
+
+    def _deliver_contact(self,mission,binding):
+        """Internal trusted physical handoff, never a model tool."""
+        from integrations.adventure_couriers import CourierBinding
+        with self.world.lock:
+            if (not isinstance(binding,CourierBinding) or binding.notices is not self
+                or binding.journeys.couriers is not binding
+                or not binding.can_handoff(mission)):
+                raise ValueError("No verified physical contact")
+            return self._publish(mission.sender,mission.recipient,mission.claim,mission.evidence,
+                contact={"dispatch_id":mission.id,"author":mission.author,
+                    "courier":mission.courier,"place":mission.destination,
+                    "entrusted_minute":mission.started,
+                    "received_minute":self.world.clock_minutes})
 
     def received(self, recipient):
         """Bounded recent delivered reports only; not a full memory archive."""

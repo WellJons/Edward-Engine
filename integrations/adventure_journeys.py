@@ -55,6 +55,7 @@ class JourneyBinding:
         if policy is not None and (not isinstance(policy,TravelPolicy) or policy.routes is not routes):
             raise RouteViolation("Mismatched travel policy")
         self.policy=policy
+        self.couriers=None
         with self.world.lock:
             if routes.journeys is not None or routes._closed:
                 raise RouteViolation("Journey binding unavailable")
@@ -76,6 +77,8 @@ class JourneyBinding:
                 raise RouteViolation("Journey session requires restore")
             try:
                 self._scheduler.advance_to(self.world.clock_minutes)
+                if self.couriers is not None:
+                    self.couriers.tick()
                 if self.world.director is not None:
                     self.world.director.step_cold_routines()
             except Exception:
@@ -84,6 +87,13 @@ class JourneyBinding:
 
     def consider_routine(self,actor,target_name):
         """Called only by original StoryDirector routine selection."""
+        with self.world.lock:
+            if self.couriers is not None and self.couriers.holds(actor):
+                return False
+            return self._depart(actor,target_name)
+
+    def _depart(self,actor,target_name):
+        """One shared native movement implementation for routines and dispatch."""
         from examples.adventure.world_ledger import NpcTier
         with self.world.lock:
             if self._closed or self._broken:
@@ -151,6 +161,8 @@ class JourneyBinding:
         del self._trips[actor]
         self.world.record_scene_event(trip.destination,
             f"{actor} arrived.",source=actor)
+        if self.couriers is not None:
+            self.couriers.arrived(trip)
 
     def route_changed(self,origin,destination,is_open):
         with self.world.lock:
@@ -234,6 +246,8 @@ class JourneyBinding:
             if self._closed:
                 return
             self._closed=True
+            if self.couriers is not None:
+                self.couriers.close()
             self._subscription.dispose()
             for h in self._handles.values():
                 h.dispose()

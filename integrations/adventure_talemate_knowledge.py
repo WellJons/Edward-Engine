@@ -28,7 +28,7 @@ def _validate_packet(packet):
         or type(packet["minute"]) is not int or packet["minute"]<0):
         raise ValueError("Invalid synthetic notice handoff")
     report=packet["report"]
-    if (not isinstance(report,dict) or set(report)!={"from","sent_minute","message_id","claim","evidence"}
+    if (not isinstance(report,dict) or set(report)-{"contact"}!={"from","sent_minute","message_id","claim","evidence"}
         or not _identity(report["from"])
         or type(report["sent_minute"]) is not int
         or not 0<=report["sent_minute"]<=packet["minute"]
@@ -36,6 +36,15 @@ def _validate_packet(packet):
         or not isinstance(report["claim"],str) or not report["claim"].strip() or len(report["claim"])>8000
         or not isinstance(report["evidence"],str) or not report["evidence"].strip() or len(report["evidence"])>256):
         raise ValueError("Invalid delivered report")
+    if "contact" in report:
+        contact=report["contact"]
+        if (not isinstance(contact,dict) or set(contact)!={"dispatch_id","author","courier","place","entrusted_minute","received_minute"}
+            or not _identity(contact["dispatch_id"])
+            or any(not isinstance(contact[x],str) or not contact[x].strip() or len(contact[x])>256
+                   for x in ("author","courier","place"))
+            or type(contact["entrusted_minute"]) is not int or type(contact["received_minute"]) is not int
+            or not 0<=contact["entrusted_minute"]<=contact["received_minute"]==report["sent_minute"]<=packet["minute"]):
+            raise ValueError("Invalid physical contact provenance")
     return packet
 
 
@@ -102,6 +111,13 @@ def import_disclosure(envelope, *, scene, expected_run_id, scope):
     text=(f"Received report from {r['from']} (sent at world minute {r['sent_minute']}; "
           f"claim, not independently established fact): {r['claim']}\n"
           f"Source reference: {r['evidence']}")
+    if "contact" in r:
+        contact=r["contact"]
+        text=(f"Report attributed to {contact['author']}, carried by {contact['courier']}, "
+              f"entrusted at minute {contact['entrusted_minute']} and handed over at "
+              f"{contact['place']} at minute {contact['received_minute']} "
+              f"(claim, not independently established fact): {r['claim']}\n"
+              f"Source reference: {r['evidence']}; dispatch: {contact['dispatch_id']}")
     previous=[d for d in (scene.knowledge.disclosures if scene.knowledge else ())
               if d.origin==origin]
     if previous:

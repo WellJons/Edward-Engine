@@ -118,6 +118,13 @@ jobs:
           PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
           PYTHONHASHSEED: "0"
         run: python -m unittest discover -s tests -p test_adventure_journeys.py -v
+      - name: Native physical courier and private handoff
+        env:
+          EDWARD_REQUIRE_NATIVE_CONCORDIA: "1"
+          EDWARD_REQUIRE_SCHEDULED_JOURNEYS: "1"
+          PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
+          PYTHONHASHSEED: "0"
+        run: python -m unittest discover -s tests -p test_adventure_couriers.py -v
       - name: Preserve diagnostic reports
         if: always()
         uses: actions/upload-artifact@v4
