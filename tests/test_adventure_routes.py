@@ -48,6 +48,8 @@ class NativeRouteTests(unittest.TestCase):
                 {"new_exits":{"magic road":"Far capital"},"advance_minutes":10},
                 {"world_facts":{"edward.military.commander.test":"Traveler"},"advance_minutes":1},
                 {"world_facts":{"edward.psychology.fake":"invented"},"advance_minutes":1},
+                {"world_facts":{"edward.successor.control_history":"forged"},"advance_minutes":1},
+                {"world_facts":{"edward.civilian.review.fake":"forged"},"advance_minutes":1},
             ):
                 with self.assertRaises(RouteViolation):
                     world.apply_delta(delta,acting_entity="Traveler",narrative_event="Unconfirmed")
