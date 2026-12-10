@@ -97,3 +97,82 @@ class MacroTests(unittest.TestCase):
             self.assertEqual(macro.cycle,1)
         finally:
             macro.close()
+
+
+    def test_native_public_treaty_record_and_private_crisis_have_separate_channels(self):
+        from examples.deep_time import crises
+        from examples.deep_time.world import publishing
+        from core.turns import digest
+        w=self.world()
+        macro=MacroBinding(w,minutes_per_cycle=60,scope="synthetic")
+        notice=NoticeBinding(w,[Channel(S,R,30),Channel("integration-test-granary-official",U,45)],
+            scope="synthetic")
+        other=None
+        restored=None
+        try:
+            planet=macro._context.planet
+            polity,partner,third=sorted(planet.civ.polities)
+            # Reviewed diagnostic setup through the actual native treaty
+            # ledger. Not a claim that the fixture model authored a treaty.
+            names={k:p.name for k,p in planet.civ.polities.items()}
+            t=planet.treaties
+            self.assertIsNotNone(t.propose(polity,partner,names,tick=0))
+            self.assertIsNotNone(t.answer(partner,True,tick=0))
+            self.assertIsNotNone(t.propose(third,polity,names,tick=0))
+            people=planet.civ.polities[polity]
+            people.food_ratio=0.6
+            publishing.publish_state(macro._context.bus,planet,"Diagnostic generation 0")
+            p=macro.polity_crisis_review(polity,scope="synthetic")
+            original=crises.polity_crises(planet,polity,[],{})
+            self.assertEqual(p["packet"]["crises"],[{k:c[k] for k in
+                ("kind","title","detail","turns","where")} for c in original
+                if c["kind"] in ("famine","unrest")])
+            self.assertTrue(any(c["kind"]=="famine" for c in p["packet"]["crises"]))
+            with self.assertRaises(ValueError):
+                macro.dispatch_polity_crisis(notice,p,polity=polity,sender=S,recipient=R,
+                    authorized_sender="integration-test-granary-official",scope="synthetic")
+            with self.assertRaises(ValueError):
+                macro.dispatch_polity_crisis(notice,p,polity=partner,sender=S,recipient=R,
+                    authorized_sender=S,scope="synthetic")
+            macro.public_treaty_report(notice,sender=S,recipient=R)
+            macro.dispatch_polity_crisis(notice,p,polity=polity,sender="integration-test-granary-official",
+                recipient=U,authorized_sender="integration-test-granary-official",scope="synthetic")
+            self.assertEqual(notice.received(R),"")
+            self.assertEqual(notice.received(U),"")
+            w.advance_clock(15)
+            saved=json.loads(json.dumps({"world":w.to_dict(),"macro":macro.snapshot(),
+                "notice":notice.snapshot()},allow_nan=False))
+            fresh=self.world(); fresh.load_dict(saved["world"])
+            restored=MacroBinding.restore(fresh,saved["macro"],scope="synthetic")
+            other=NoticeBinding.restore(fresh,saved["notice"],scope="synthetic")
+            fresh.advance_clock(15)
+            public=other.received(R)
+            self.assertIn("historical_public_treaty_record",public)
+            self.assertIn(names[polity],public)
+            self.assertIn(names[partner],public)
+            self.assertNotIn(names[third],public)
+            self.assertNotIn("pending",public)
+            self.assertNotIn("famine",public)
+            self.assertEqual(other.received(U),"")
+            fresh.advance_clock(15)
+            private=other.received(U)
+            self.assertIn("historical_polity_crisis_report",private)
+            self.assertIn("famine",private)
+            self.assertNotIn("embargoes",private)
+            self.assertNotIn(names[partner],private)
+            self.assertEqual(notice.received(R),"")
+            self.assertEqual(notice.received(U),"")
+            # A historical source cannot be re-dispatched as a fresh review
+            # after time advances. Existing delivered report remains intact.
+            fresh.advance_clock(15)
+            restored.sync()
+            with self.assertRaises(ValueError):
+                restored.dispatch_polity_crisis(other,p,polity=polity,
+                    sender="integration-test-granary-official",recipient=U,
+                    authorized_sender="integration-test-granary-official",scope="synthetic")
+            self.assertEqual(other.received(U),private)
+        finally:
+            if other: other.close()
+            if restored: restored.close()
+            notice.close()
+            macro.close()

@@ -111,6 +111,80 @@ class MacroBinding:
                              ensure_ascii=False,sort_keys=True),
             evidence=f"deep-time:fire_and_iron:econ.prices:{msg.seq}")
 
+    def public_treaty_report(self, notice, *, sender, recipient):
+        """Forward the original public record, not pending/private offers.
+
+        A report describes the publication cycle, not current conditions
+        when it arrives. The caller must establish the actual channel.
+        No second treaty ledger, no automatic new diplomacy.
+        """
+        from core.turns import digest
+        with self.world.lock:
+            self._require_active()
+            if notice.world is not self.world or self.cycle != self.due_cycle():
+                raise ValueError("Treaty report requires synchronized same world")
+            msg=self._context.bus.latest("civ.treaties")
+            tick=self._context.bus.latest("world.tick")
+            if (msg is None or tick is None or msg.source!="civilization"
+                or tick.source!="world" or json.loads(tick.payload)["tick"]!=self.cycle):
+                raise ValueError("No current native public treaty publication")
+            data=json.loads(msg.payload)
+            # Original public projection excludes pending offers, hidden
+            # actor motives, private stock levels and unpublished plans.
+            selected={k:data[k] for k in ("treaties","embargoes","breaches","caps","kinds")}
+            if any(not isinstance(selected[k],list) for k in ("treaties","embargoes")):
+                raise ValueError("Invalid native public treaty publication")
+            claim={"macro_cycle":self.cycle,"kind":"historical_public_treaty_record",
+                "record":selected}
+            return notice.send(sender=sender,recipient=recipient,
+                claim=json.dumps(claim,ensure_ascii=False,sort_keys=True),
+                evidence=f"deep-time:fire_and_iron:civ.treaties:{msg.seq}:{digest(selected)}")
+
+    def polity_crisis_review(self, polity, *, scope):
+        """Private director assessment using original polity_crises.
+
+        Return only the named polity's own famine/unrest observations.
+        Scenario victory deadlines and suggested actions are NOT story
+        facts. No notice, automatic crisis creation or world advancement.
+        """
+        from examples.deep_time import crises
+        from core.turns import digest
+        with self.world.lock:
+            self._require_active()
+            if scope!="synthetic" or self.cycle!=self.due_cycle():
+                raise ValueError("Crisis review requires a synchronized synthetic world")
+            planet=self._context.planet
+            if not isinstance(polity,str) or polity not in planet.civ.polities:
+                raise ValueError("Unknown native polity")
+            # No proposed moves: detection only, reuse native crisis rules.
+            entries=[{k:c[k] for k in ("kind","title","detail","turns","where")}
+                for c in crises.polity_crises(planet,polity,[],{})
+                if c["kind"] in ("famine","unrest")]
+            packet={"scope":scope,"macro_cycle":self.cycle,"minute":self.world.clock_minutes,
+                "polity":polity,"crises":entries,"private":True}
+            return {"packet":packet,"hash":digest(packet)}
+
+    def dispatch_polity_crisis(self, notice, report, *, polity, sender, recipient, authorized_sender, scope):
+        """An explicitly authorized local report of a polity's own crisis.
+
+        Trusted caller identifies the source official/channel. Recheck
+        exact current report; no model-defined grant or audience broadcast.
+        """
+        from core.turns import digest
+        with self.world.lock:
+            if (scope!="synthetic" or notice.world is not self.world
+                or not isinstance(authorized_sender,str) or sender!=authorized_sender
+                or report!=self.polity_crisis_review(polity,scope=scope)):
+                raise ValueError("Expected reviewed current polity report and authorized sender")
+            p=report["packet"]
+            if not p["crises"]:
+                raise ValueError("No native crisis to report")
+            claim={"kind":"historical_polity_crisis_report","macro_cycle":p["macro_cycle"],
+                "polity":polity,"crises":p["crises"]}
+            return notice.send(sender=sender,recipient=recipient,
+                claim=json.dumps(claim,ensure_ascii=False,sort_keys=True),
+                evidence=f"deep-time:fire_and_iron:polity-crises:{report['hash']}")
+
     def snapshot(self):
         self._require_active()
         with self.world.lock:

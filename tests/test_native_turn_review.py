@@ -1746,6 +1746,8 @@ class NativeTurnReviewTests(unittest.TestCase):
             new_macro=json.loads(after["macro"].pop("native_checkpoint_json"))
             self.assertEqual(new_macro.pop("checkpoint_counter"),old_macro.pop("checkpoint_counter")+1)
             self.assertEqual(new_macro,old_macro)
+            self.assertEqual(after["native_adventure"].pop("checkpoint_counter"),
+                             before["native_adventure"].pop("checkpoint_counter")+1)
             self.assertEqual(after,before)
             candidate=staged["candidate"]
             p=candidate["packet"]
