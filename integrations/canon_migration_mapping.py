@@ -140,3 +140,79 @@ def mapping_summary(mapping):
         "withheld":sum(len(a["withheld"]) for a in p["actors"]),
         "actors_requiring_review":sum(bool(a["issues"]) for a in p["actors"]),
         "mapping":mapping["hash"],"canonical_activation_allowed":False}
+
+
+def material_candidates(capture,mapping,*,actor):
+    """Own grounding and relationships, never the other actor's card.
+
+    Grounding memory entries are director-authored material, not proof
+    that a memory is consciously accessible. Each entry must be reviewed
+    independently before it enters the new personal memory bank.
+    """
+    m=mapping["packet"]
+    if mapping!=prepare_mapping(capture,identities=m["identities"],reviewer=m["reviewer"]):
+        raise ValueError("Stale or changed migration mapping")
+    a=next((x for x in m["actors"] if x["actor"]==actor),None)
+    if a is None or a["issues"] or a["alive"] is not True:
+        raise ValueError("Actor not eligible for private material projection")
+    w=m["boundary"]["world"]
+    tables={s["table"]:s["rows"] for s in capture["packet"]["sections"]}
+    snapshots=_index(tables["canon_source_snapshots"],("batch","source_id"))
+    g=next((r for r in tables["canon_agent_grounding"] if r["world"]==w and r["actor"]==actor),None)
+    records=[]
+    if g is not None:
+        memory=g.get("memory",{})
+        if not isinstance(memory,dict):
+            raise ValueError("Unsupported personal memory format")
+        for key,value in sorted(memory.items()):
+            if not isinstance(value,str) or not value.strip() or len(value)>12000:
+                raise ValueError("Personal memory needs separate source review")
+            records.append({"kind":"personal_memory","key":key,"text":value,
+                "source_id":g["source_id"],"source_hash":g["source_hash"],"row_hash":digest(g)})
+        for key in ("speech_mode","goal","fear","boundary","voice","current_concern"):
+            value=g.get(key)
+            if value is None or value=="":
+                continue
+            if not isinstance(value,str) or len(value)>12000:
+                raise ValueError("Unsupported personal characterization")
+            records.append({"kind":"characterization","key":key,"text":value,
+                "source_id":g["source_id"],"source_hash":g["source_hash"],"row_hash":digest(g)})
+    for r in tables["canon_relationship_anchors"]:
+        if r["world"]!=w or r["actor"]!=actor:
+            continue
+        snap=snapshots.get((r["batch"],r["source_id"]))
+        if snap is None:
+            raise ValueError("Relationship anchor source missing")
+        for key in ("source_memory","relationship_note"):
+            value=r.get(key)
+            if not isinstance(value,str) or not value.strip():
+                continue
+            if len(value)>12000:
+                raise ValueError("Relationship anchor needs separate review")
+            records.append({"kind":"relationship","key":key,"other":r["other"],
+                "native_other":m["identities"][r["other"]],"text":value,
+                "source_id":r["source_id"],"source_hash":snap["content_hash"],"row_hash":digest(r)})
+    return _seal({"capture":capture["hash"],"mapping":mapping["hash"],"actor":actor,
+        "native_name":a["native_name"],"candidates":records,
+        "status":"private_material_needs_review","publication_allowed":False})
+
+def review_actor_material(capture,mapping,material,*,reviewed_hashes,reviewer):
+    """Explicit field-level selection; do not convert traits into memories."""
+    p=material["packet"]
+    if material!=material_candidates(capture,mapping,actor=p["actor"]):
+        raise ValueError("Changed personal material")
+    if (not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>500
+        or not isinstance(reviewed_hashes,list) or len(reviewed_hashes)>128
+        or any(not isinstance(h,str) for h in reviewed_hashes)
+        or len(set(reviewed_hashes))!=len(reviewed_hashes)):
+        raise ValueError("Explicit per-field review required")
+    indexed={digest(r):r for r in p["candidates"]}
+    if any(h not in indexed for h in reviewed_hashes):
+        raise ValueError("Only exact personal source material allowed")
+    selected=[indexed[h]|{"candidate":h} for h in reviewed_hashes]
+    return _seal({"capture":capture["hash"],"mapping":mapping["hash"],"material":material["hash"],
+        "actor":p["actor"],"native_name":p["native_name"],"reviewer":reviewer,
+        "memory":[r for r in selected if r["kind"]=="personal_memory"],
+        "characterization":[r for r in selected if r["kind"]=="characterization"],
+        "relationships":[r for r in selected if r["kind"]=="relationship"],
+        "status":"private_reviewed_material","publication_allowed":False})
