@@ -34,7 +34,7 @@ def _allowed(beat,npc):
     return _fact_transitions(beat,npc.location_id) and all(
         next(iter(c)) in ("location_is","npc_present","npc_absent","npc_tier",
             "fact_is","fired_count_lt","clock_minute_gte","clock_minute_lt",
-            "stock_at_least","stock_below","shipment_delivered") for c in beat.preconditions)
+            "stock_at_least","stock_below","shipment_delivered","mandate_is") for c in beat.preconditions)
 
 
 def _fact_transitions(beat,location):
@@ -50,6 +50,7 @@ def _fact_transitions(beat,location):
                 expected[pair[0]]=pair[1]
     changed=set()
     transfers=0
+    political=0
     for effect in beat.effects:
         if not isinstance(effect,Mapping) or len(effect)!=1:
             return False
@@ -63,16 +64,117 @@ def _fact_transitions(beat,location):
             elif not _ship_shape(effect["edward_ship"]):
                 return False
             continue
+        if "edward_road_order" in effect or "edward_diplomatic_stance" in effect:
+            political+=1
+            if political>1 or beat.trigger!="warm":
+                return False
+            if not _political_shape(effect,location,beat):
+                return False
+            continue
         if set(effect)!={"set_fact"}:
             return False
         pair=effect["set_fact"]
         if (not isinstance(pair,(list,tuple)) or len(pair)!=2
             or not all(isinstance(s,str) and s.strip()==s and 0<len(s)<=120 for s in pair)
-            or not _FACT.fullmatch(pair[0]) or pair[0] not in expected
+            or not _FACT.fullmatch(pair[0]) or pair[0].startswith("edward.offscreen.mandate.")
+            or pair[0] not in expected
             or pair[0] in changed or pair[1]==expected[pair[0]]):
             return False
         changed.add(pair[0])
-    return bool(changed)
+    return bool(changed) and not (political and transfers)
+
+
+def _mandate_key(faction,asset):
+    return "edward.offscreen.mandate."+faction+"."+asset
+
+
+def _valid_id(s):
+    return isinstance(s,str) and bool(_ID.fullmatch(s))
+
+
+def mandate_is(world,value,location,npc_name):
+    # Mandates are trusted current native facts, established separately
+    # from the proposed act. Membership alone never confers authority.
+    if (not isinstance(value,(list,tuple)) or len(value)!=3
+        or not _valid_id(value[0]) or not _valid_id(value[1])
+        or not isinstance(value[2],str) or not value[2].strip()
+        or len(value[2])>120 or value[2]!=npc_name):
+        return False
+    faction,asset,actor=value
+    npc=_local_actor(world,actor,location)
+    fac=world.story.factions.get(faction)
+    return bool(npc is not None and npc.faction==faction and fac is not None
+        and asset in fac.assets
+        and world.to_dict()["world_facts"].get(_mandate_key(faction,asset))==actor)
+
+
+def _political_shape(effect,location,beat):
+    if "edward_road_order" in effect:
+        value=effect["edward_road_order"]
+        if (not isinstance(value,(list,tuple)) or len(value)!=5
+            or not all(_valid_id(x) for x in value[:3])
+            or value[1]!=location or value[2]==location
+            or type(value[3]) is not bool or type(value[4]) is not bool
+            or value[3]==value[4]):
+            return False
+        faction,origin,target,_,_=value
+        asset="road_"+origin+"_"+target
+    else:
+        value=effect["edward_diplomatic_stance"]
+        if (not isinstance(value,(list,tuple)) or len(value)!=5
+            or not _valid_id(value[0]) or not _valid_id(value[1])
+            or value[0]==value[1] or type(value[2]) is not int
+            or type(value[3]) is not int or not -5<=value[2]<=5
+            or not -5<=value[3]<=5 or value[2]==value[3]
+            or not isinstance(value[4],str) or not value[4].strip()
+            or len(value[4])>200):
+            return False
+        faction=value[0]
+        asset="diplomacy"
+    mandates=[c["mandate_is"] for c in beat.preconditions if "mandate_is" in c]
+    return (len(mandates)==1 and isinstance(mandates[0],(list,tuple))
+        and len(mandates[0])==3 and list(mandates[0][:2])==[faction,asset]
+        and {"npc_present":mandates[0][2]} in beat.preconditions)
+
+
+def _political_plan(world,beat,source,location):
+    effects=[e for e in beat.effects
+        if "edward_road_order" in e or "edward_diplomatic_stance" in e]
+    if not effects:
+        return None
+    effect=effects[0]
+    mandate=next(c["mandate_is"] for c in beat.preconditions if "mandate_is" in c)
+    if not mandate_is(world,mandate,location,source):
+        return False
+    if "edward_road_order" in effect:
+        faction,origin,target,before,after=effect["edward_road_order"]
+        routes=getattr(world,"_edward_route_binding",None)
+        route=routes.routes.get((origin,target)) if routes else None
+        if route is None or route.open!=before:
+            return False
+        return {"kind":"road_order","faction":faction,"origin":origin,
+                "destination":target,"before":before,"after":after}
+    faction,target,before,after,reason=effect["edward_diplomatic_stance"]
+    fac=world.story.factions.get(faction)
+    other=world.story.factions.get(target)
+    if fac is None or other is None or fac.standing.get(target)!=before:
+        return False  # an unspecified relationship is not a neutral one
+    return {"kind":"diplomatic_stance","faction":faction,"target":target,
+            "before":before,"after":after,"reason":reason}
+
+
+def _apply_political(world,plan):
+    if plan["kind"]=="road_order":
+        world._edward_route_binding.set_open(plan["origin"],plan["destination"],plan["after"])
+    else:
+        # Native shift_inter_faction is reciprocal and may trigger an
+        # implicit war. Keep a unilateral decision in native faction
+        # fields, not another political ledger or an invented reaction.
+        fac=world.story.factions[plan["faction"]]
+        fac.standing[plan["target"]]=plan["after"]
+        fac.relations[plan["target"]]=plan["reason"]
+        fac.recent_actions.append(f"[tick {world.tick}] "+plan["reason"])
+        fac.recent_actions[:]=fac.recent_actions[-8:]
 
 
 def _holder(value,location):
@@ -268,7 +370,7 @@ def resolve(director,name,move,action,location):
             if result:
                 return result
             result=json.dumps({"beat":current.id,"status":"blocked","minute":world.clock_minutes,
-                               "reason":"Required local resources unavailable"},sort_keys=True)
+                               "reason":"Required authority, current conditions or local resources unavailable"},sort_keys=True)
             world.append_narrative_entry(kind="offscreen_blocked",actor=name,
                 location_id=location,text=result)
             return result
@@ -285,6 +387,9 @@ def _commit(director,beat,*,source,location,kind):
     before=world.to_dict().get("world_facts",{})
     facts=[e for e in beat.effects if "set_fact" in e]
     transfers=[e["edward_transfer"] for e in beat.effects if "edward_transfer" in e]
+    political=_political_plan(world,beat,source,location)
+    if political is False:
+        return ""
     receipt=None
     shipment=None
     ships=[e["edward_ship"] for e in beat.effects if "edward_ship" in e]
@@ -320,6 +425,8 @@ def _commit(director,beat,*,source,location,kind):
     # All supported native fact effects were validated before transfer.
     # An unexpected error invalidates the entire disposable world candidate;
     # caller must restore last approved boundary, never retry partial state.
+    if political is not None:
+        _apply_political(world,political)
     director.fire_storylet(dataclasses.replace(beat,effects=facts),source=source,is_warm=True)
     after=world.to_dict().get("world_facts",{})
     data={"beat":beat.id,"minute":world.clock_minutes,"changes":[
@@ -329,6 +436,8 @@ def _commit(director,beat,*,source,location,kind):
         data["transfer"]=receipt
     if shipment is not None:
         data["shipment"]=shipment
+    if political is not None:
+        data["political"]=political
     result=json.dumps(data,ensure_ascii=False,sort_keys=True)
     world.append_narrative_entry(kind=kind,actor=source,location_id=location,text=result)
     return result
@@ -358,7 +467,7 @@ def _timed_location(world,beat):
     # predicates. A timer does not confer knowledge or player consent.
     if any(next(iter(c)) not in ("location_is","clock_minute_gte",
             "clock_minute_lt","fact_is","npc_present","npc_absent","npc_tier",
-            "fired_count_lt","stock_at_least","stock_below","shipment_delivered") for c in beat.preconditions):
+            "fired_count_lt","stock_at_least","stock_below","shipment_delivered","mandate_is") for c in beat.preconditions):
         return None
     return locs[0],starts[0]
 
