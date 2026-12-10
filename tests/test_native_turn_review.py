@@ -107,3 +107,86 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertNotIn("old winter promise",str(world.get_narrative_log()))
         finally:
             close(session)
+
+
+    def test_native_offscreen_choice_changes_world_without_automatic_knowledge(self):
+        import time
+        from concordia.components.game_master.switch_act import DEFAULT_RESOLUTION_COMPONENT_KEY
+        from examples.adventure.story_state import Storylet
+        from examples.adventure.world_ledger import NpcTier
+        from scripts.native_session_rehearsal import initial,close
+        session=initial([])
+        try:
+            sim,resources,routes,notices,macro=session
+            world=sim.ledger
+            # Keep the actor at his actual remote location for this fixture.
+            routes.set_open("watch_house","storehouse",False)
+            sim.roster.rehydrate_from_cold("Oren",target_tier=NpcTier.WARM)
+            npc=world.get_npc("Oren")
+            loc=npc.location_id
+            self.assertNotEqual(loc,world.player_location_id)
+            fact="edward.offscreen.supply_commitment"
+            marker="PRIVATE_SUPPLY_PLEDGE_927"
+            world.set_world_fact(fact,"open")
+            beat=Storylet(id="diagnostic_supply_pledge",trigger="warm",
+                beat="Decide whether to set aside the agreed repair allocation.",
+                tags=["edward-offscreen"],once=True,
+                preconditions=[{"npc_present":"Oren"},{"location_is":loc},
+                               {"fact_is":[fact,"open"]}],
+                effects=[{"set_fact":[fact,marker]}])
+            world.story.storylets[beat.id]=beat
+            director=world.director
+            resolver=sim.game_master.get_component(DEFAULT_RESOLUTION_COMPONENT_KEY)
+            # Original native choice path. No second scheduler or world.
+            move=director.choose_warm_move(npc)
+            self.assertEqual(move.storylet,beat)
+            def value(): return world.to_dict()["world_facts"][fact]
+            def run(move,action):
+                return resolver._resolve_warm_turn("Oren",action,move,loc,time.perf_counter())
+            local_before=copy.deepcopy(world.get_location(world.player_location_id).recent_events)
+            props_before=copy.deepcopy(world.get_location(world.player_location_id).affordances)
+            rel_before=copy.deepcopy(world.get_npc("Mera").relationships)
+            rumors_before=world.get_rumors()
+            self.assertEqual(run(move,"DEFER"),"")
+            self.assertEqual(value(),"open")
+            self.assertEqual(world.story.fired.get(beat.id,0),0)
+            # A free-text claim does not count as a completed event.
+            self.assertEqual(run(move,"I already burned the ferry."),"")
+            self.assertEqual(value(),"open")
+            self.assertNotIn("burned the ferry",world.build_scene_context())
+            self.assertIn("offscreen_intention",[e["kind"] for e in world.get_narrative_log()])
+            # Stale offered condition cannot commit.
+            world.set_world_fact(fact,"cancelled")
+            self.assertEqual(run(move,"EXECUTE "+beat.id),"")
+            self.assertEqual(value(),"cancelled")
+            world.set_world_fact(fact,"open")
+            move=director.choose_warm_move(world.get_npc("Oren"))
+            start=world.clock_minutes
+            self.assertEqual(run(move,"EXECUTE "+beat.id),"")
+            self.assertEqual(world.clock_minutes,start+1)
+            self.assertEqual(value(),marker)
+            self.assertEqual(world.story.fired.get(beat.id,0),1)
+            event=next(e for e in world.get_narrative_log() if e["kind"]=="offscreen_resolution")
+            self.assertEqual(event["actor"],"Oren")
+            self.assertEqual(event["location_id"],loc)
+            self.assertIn(marker,event["text"])
+            self.assertEqual(run(move,"EXECUTE "+beat.id),"")
+            self.assertEqual(sum(e["kind"]=="offscreen_resolution" for e in world.get_narrative_log()),1)
+            self.assertEqual(world.get_location(world.player_location_id).recent_events,local_before)
+            self.assertEqual(world.get_location(world.player_location_id).affordances,props_before)
+            self.assertEqual(world.get_npc("Mera").relationships,rel_before)
+            self.assertEqual(world.get_rumors(),rumors_before)
+            self.assertNotIn(marker,world.build_scene_context())
+            self.assertNotIn(marker,str(sim.observation_queue.get_all()))
+            # The existing trusted directed transport can report the event
+            # later; delivery is a claim, not automatic shared world knowledge.
+            notices.send(sender="integration-test-session-s",recipient="integration-test-session-r",
+                claim=marker,evidence=f"fixture:offscreen:{event['id']}")
+            world.advance_clock(29)
+            self.assertNotIn(marker,str(sim.observation_queue.get_all()))
+            world.advance_clock(1)
+            self.assertIn(marker,str(sim.observation_queue.get_all().get("Tarin",[])))
+            self.assertNotIn(marker,str(sim.observation_queue.get_all().get(world.player_name,[])))
+            self.assertNotIn(marker,str(sim.observation_queue.get_all().get("Mera",[])))
+        finally:
+            close(session)
