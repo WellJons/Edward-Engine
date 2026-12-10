@@ -846,11 +846,11 @@ class NativeTurnReviewTests(unittest.TestCase):
             close(session)
 
 
-    def _local_political_fixture(self,*,treaty=False):
+    def _local_political_fixture(self,*,treaty=False,session=None):
         from examples.adventure.world_ledger import NpcTier
         from integrations.adventure_physical import PhysicalBinding
         from scripts.native_session_rehearsal import initial,close
-        session=initial([])
+        session=initial([]) if session is None else session
         try:
             sim,resources,routes,_,_=session
             w=sim.ledger
@@ -1164,4 +1164,56 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertEqual(w.to_dict()["world_facts"][key],"pending:"+h)
         finally:
             for fork in reversed(forks): close(fork)
+            close(s)
+
+
+    def test_native_private_political_receipts_never_enter_player_review(self):
+        import json
+        from core.turns import digest
+        from integrations.adventure_checkpoint import restore
+        from integrations.adventure_talemate_scene import _entry
+        from integrations.adventure_turn_review import stage
+        from integrations.adventure_narrative_context import export_context,checked_context
+        from scripts.native_session_rehearsal import initial,turn,snapshot,close,factory
+        actions=[FIRST]
+        s=initial(actions)
+        fork=None
+        try:
+            # First execute a genuine human-input turn through Adventure.
+            public=turn(s,FIRST,actions)
+            s=self._local_political_fixture(session=s)
+            sim,resources,routes,_,_=s
+            w=sim.ledger
+            terms,key,h=self._install_local_agreement(s,"bribe")
+            self._political_execute(s,"Tarin","make_offer",native=True)
+            self._political_execute(s,"Oren","accept_offer",native=True)
+            self.assertEqual(w.to_dict()["world_facts"][key],"signed:"+h)
+            self.assertEqual(resources.ledger.stock("body:oren","coin"),4)
+            private=[e for e in w.get_narrative_log()
+                     if e["kind"]=="offscreen_resolution" and terms["id"] in e["text"]]
+            self.assertEqual(len(private),2)
+            self.assertTrue(all(e["id"]>public["packet"]["action"]["id"] for e in private))
+            checkpoint=snapshot(s)
+            candidate=stage(checkpoint,base=None,action=FIRST,scope="synthetic")
+            p=candidate["packet"]
+            offered={e["entry"]["id"] for e in p["entries"]}
+            self.assertFalse(offered.intersection(e["id"] for e in private))
+            selected={e["id"]:digest(e) for e in public["packet"]["consequences"]}
+            kw=dict(base=None,world_hash=checkpoint["sha256"],
+                    evidence="fixture:private agreement and public inspection",scope="synthetic")
+            for event in private:
+                with self.assertRaises(ValueError):
+                    approve(candidate,reviewed_hashes=selected|{event["id"]:digest(_entry(event))},**kw)
+            approved=approve(candidate,reviewed_hashes=selected,**kw)
+            projected=checked_context(export_context(candidate,approved,base=None))
+            for marker in (terms["id"],terms["terms"],"body:oren"):
+                self.assertNotIn(marker,json.dumps(projected))
+                self.assertNotIn(marker,w.build_scene_context())
+                self.assertNotIn(marker,str(sim.observation_queue.get_all().get(w.player_name,[])))
+            fork=restore(json.loads(json.dumps(checkpoint)),factory=lambda:factory([]),scope="synthetic")
+            self.assertEqual(fork[0].ledger.to_dict()["world_facts"][key],"signed:"+h)
+            self.assertEqual(fork[1].ledger.stock("body:oren","coin"),4)
+            self.assertNotIn(terms["terms"],fork[0].ledger.build_scene_context())
+        finally:
+            if fork is not None: close(fork)
             close(s)
