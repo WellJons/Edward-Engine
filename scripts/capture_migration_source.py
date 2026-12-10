@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 from edward_director import connect
-from integrations.postgres_migration_source import capture,validate_capture,_status
+from integrations.postgres_migration_source import capture,validate_capture,_status,audit_actor_links
 from scripts.native_turn import write_new
 
 def main():
@@ -23,6 +23,7 @@ def main():
         try:
             result=capture(conn,expected=expected,canon_world=args.canon_world)
             p=validate_capture(result)
+            links=audit_actor_links(result)
         finally:
             conn.rollback()
         # A second transaction sees the actual latest runtime, unlike the
@@ -35,7 +36,7 @@ def main():
     write_new(target,result)
     print(json.dumps({"status":p["status"],"hash":result["hash"],
         "table_count":len(p["sections"]),"row_count":sum(s["count"] for s in p["sections"]),
-        "unmapped_table_count":len(p["unmapped_tables"]),
+        "unmapped_table_count":len(p["unmapped_tables"]),"actor_link_audit":links,
         "canonical_activation_allowed":False}))
 
 if __name__=="__main__":
