@@ -152,13 +152,20 @@ def seal_transition(world,migrated,projection,*,selection,handoff,inventory,stat
     new,new_log=native_journal(migrated)
     p=projection["packet"]
     ledger=_native_ledger(new)
-    if (new["player"]!=p["actor"] or new["minute"]!=old["minute"]
-        or old_log!=new_log or new["physical"]!=p["physical"]
-        or any(ledger[k]!=p["ledger"][k] for k in ("clock_minutes","tick","locations",
-            "world_facts","story","player_location_id","player_inventory","player_status"))
-        or any(old[k]!=new[k] for k in ("resources","routes","notices","journeys","couriers"))
-        or compare_saved_macro(old["macro"],new["macro"])):
-        raise ValueError("Native successor boundary differs from exact reviewed projection")
+    if new["player"]!=p["actor"] or new["minute"]!=old["minute"] or old_log!=new_log:
+        raise ValueError("Native successor identity, time or journal differs from reviewed projection")
+    if new["physical"]!=p["physical"]:
+        raise ValueError("Native successor physical history differs from reviewed projection")
+    for k in ("clock_minutes","tick","locations","world_facts","story","player_location_id",
+              "player_inventory","player_status"):
+        if ledger[k]!=p["ledger"][k]:
+            raise ValueError("Native successor boundary changed ledger."+k)
+    for k in ("resources","routes","notices","journeys","couriers"):
+        if old[k]!=new[k]:
+            raise ValueError("Native successor boundary changed "+k)
+    changed=compare_saved_macro(old["macro"],new["macro"])
+    if changed:
+        raise ValueError("Native successor boundary changed "+changed)
     validate_history(new["physical"],new["player"],ledger["world_facts"].get(KEY))
     archive=None
     if prior_archive is not None:
