@@ -40,6 +40,8 @@ def capture(sim, *, resources, routes, notices, macro, scope):
     if any(b.world is not world for b in (resources,routes,notices,macro)):
         raise ValueError("All bindings must belong to the same world")
     with world.lock:
+        if getattr(world,'_edward_resource_binding',None) is not resources:
+            raise ValueError('Saved resources are not the active world stock binding')
         # Capture uses only original component states; no additional agent
         # reconstruction or world advancement. Macro must already be synced.
         macro_state=macro.snapshot()
