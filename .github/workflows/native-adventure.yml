@@ -146,6 +146,11 @@ jobs:
         run: |
           git apply --check --unidiff-zero ../../patches/concordia-offscreen-storylets.patch
           git apply --unidiff-zero ../../patches/concordia-offscreen-storylets.patch
+      - name: Apply exact pinned reviewed resume patch
+        working-directory: vendor/concordia
+        run: |
+          git apply --check --unidiff-zero ../../patches/concordia-reviewed-resume.patch
+          git apply --unidiff-zero ../../patches/concordia-reviewed-resume.patch
       - name: Verify installed profile and idempotent installer
         run: |
           python scripts/external_engines.py check-adventure
