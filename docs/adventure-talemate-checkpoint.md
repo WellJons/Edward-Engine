@@ -1106,3 +1106,46 @@ No changes to main, live DB, PC or canonical story. Autonomous
 courier consent and broader spontaneous report content, response
 actions beyond authored acknowledgement, canonical migration
 and real-model qualification remain open.
+
+
+## Deliberate concealment, false historical claims, and attributed rumor relay
+
+All four CI runs at e8749cf0 completed successfully (including
+48594602663, 18 native review tests, and 48594602720, actual
+native diplomatic handoff into the independent Talemate process).
+
+b929b19f extends the existing source-bound treaty dispatch with
+three authored report modes: accurate (default), withhold_terms,
+and false_rejection. Only the original accepting actor can select
+these opportunities, and the original actual accepted treaty
+receipt is still mandatory. The latter two modes omit the terms;
+false_rejection states the opposite of the actual past decision.
+The private native journal stores the decision mode; transport
+and recipient perspective contain only the selected outward claim
+and source reference, not the hidden terms or a deception label.
+No change to the authoritative agreement state is implied.
+
+An existing guarded Warm Storylet can use edward_report_relay to
+choose a local second-hand report from an actual received treaty
+courier receipt. The original source and dispatch must remain
+verifiable. The exact mapped recipient can address only a living
+co-located NPC, not the player or a global audience. The receiver
+learns the immediate speaker and attributed original author, not
+that the report is true. Deferral does not disclose anything.
+The current adapter supports this single additional local hop;
+arbitrary multi-hop propagation and autonomous open-ended rumor
+generation are not enabled.
+
+79547a26 adds two native review cases (20 total expected) and
+extends the original physical courier case. It compares available
+honest and deceptive options, tests delayed false/withheld claims,
+preserves authoritative agreement state and confirms no automatic
+relay to uninvolved characters. 7601b382 adds exact mode/source
+validation, native MakeObservation and actual NPC memory
+rehydration after relay, and real export of all three variants
+to original Talemate perspective/save-load tests. Distinct test
+timeline IDs avoid conflation. General Engine and External smoke
+on 7601b382 passed. The new native suite and cross-engine
+qualification (48595561500 and 48595561461) were still running
+when this entry was drafted; verify results before calling them
+passed. No live model or canonical data used.
