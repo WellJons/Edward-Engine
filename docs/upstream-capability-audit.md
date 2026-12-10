@@ -138,3 +138,62 @@ automated Astra runtime.
 
 All changes are synthetic. New joint CI is pending; verify current runs
 before claiming integrated tests passed. No PC or website deployment.
+
+
+## 2026-12-11 — native character progression and conditional arcs
+
+The previous political integration (1073d47c) passed Engine, External,
+Native Adventure and Native Talemate (48610505974). Macro profile and
+directed-report routes are still synthetic.
+
+The native Talemate CharacterProgressionMixin can determine profile
+development and store suggestions. adventure_talemate_progression.py
+uses a detached one-subject private scene and exact retained reviewed
+personal consequences from Adventure. No omniscient journal, other
+character profile or raw player intention is supplied to the model.
+Own established/conditional capabilities and active bodily conditions
+are available. Native determine_character_development is the proposal
+seam; character_progression_process_calls runs with as_suggestions=True.
+It does not grant abilities or mutate the actual world. Native Call
+proposals are bounded and checked, including the empty result.
+
+A separately reviewed new ability proposal may be staged on a restored
+fixture checkpoint through existing PhysicalBinding.review_advancement.
+The director supplies explicit costs, limits, source selection and basis;
+the actual retained source digest and proposal hash are bound to the
+acquisition. Existing practice, breakthrough and transformation
+semantics are reused; no level cap, automatic immortality, healing,
+resource grant or overwrite of an established/forbidden ability.
+Non-ability profile suggestions remain private and unexecuted.
+NPC practice and protagonist transformation with an existing illness are
+separate diagnostic cases; physical eligibility and persistence are
+verified in an independent Adventure process. Fixture-model determinations
+are mocked, native suggestion storage and acquisition are actual APIs.
+
+Native Talemate AutoDirectMixin is deprecated (enabled always false).
+The original PlanMixin expansion writes scene prose and completes
+beats; it must not become a second story authority. The new
+adventure_talemate_arcs.py uses actual Plan/Beat, compute_chunks,
+compute_arc_info and the private native plan store. Opportunities require
+actual reviewed source anchors, conditions and alternatives. A beat can
+be completed or skipped only with a reviewed exact newly approved
+consequence. Pending beats remain pending; new opportunities can be added
+after the next actual turn. The tension curve never establishes a
+future event or automatically closes an arc. No native prose expansion
+or forced player decisions. Planning specs and semantic outcome reviews
+are supplied by a trusted caller, not yet autonomously generated.
+The private plan scene is not the player archive.
+
+Commits 209508cc, 3599d8fe, 21e59164 (progression), af2212b9
+(native arcs/catalog), f2370351 (CI deduplication and catalog tests),
+ba1a7ba5 (native active-character generator check), d17671a9
+(standalone arc regression on actual source turns).
+Engine tests 48612520609 success. Intermediate progression smoke
+48611684319 failed because the native characters property returns a
+truthy generator even when empty; corrected by ba1a7ba5. New native
+smoke 48612520533 and Adventure 48612520504 pending at this entry.
+The optional editor still fails its own qualification, not part of
+core smoke. No new code activated in a live world. Real model inference,
+automatic selection of relevant personal source/arc opportunities,
+reviewed psychological profile updates, successor migration, military
+operations, canonical migration and local deployment remain open.
