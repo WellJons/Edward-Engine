@@ -24,7 +24,7 @@ def review_resume(plan,*,observation,inventory,status,evidence,reviewer,scope):
         "canonical_activation_allowed":False})
 
 def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope,
-                   macro_attachment=None):
+                   macro_attachment=None,encounter=None):
     """Build original human/GM/NPC agents using only reviewed local seed data.
 
     The caller supplies a trusted offline fixture model. A zero relative
@@ -113,6 +113,14 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
         if queued.get(p["player"],[])!=[q["observation"]]:
             raise ValueError("Unexpected player opening observation")
         sim._edward_migration_origin=(plan["hash"],resume["hash"])
+        if encounter is not None:
+            from integrations.canon_migration_perception import verify_bound_encounter
+            from integrations.adventure_reviewed_observations import ReviewedObservations
+            if set(encounter)!={"source","binding"} or any(v for k,v in queued.items() if k!=p["player"]):
+                raise ValueError("Unexpected unreviewed initial observations")
+            policy=verify_bound_encounter(capture,identities,plan,encounter["source"],encounter["binding"],scope=scope)
+            sim._edward_reviewed_observations=ReviewedObservations(sim,policy,scope=scope)
+            sim._edward_encounter_origin=encounter["binding"]["hash"]
         if macro_attachment is not None:
             from integrations.canon_migration_economy import attachment_options
             from integrations.adventure_macro import MacroBinding
@@ -121,6 +129,8 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
             sim._edward_migration_macro_origin=macro_attachment["hash"]
         return sim,resources,guard
     except Exception:
+        inbox=getattr(sim,"_edward_reviewed_observations",None)
+        if inbox is not None: inbox.close()
         if guard is not None: guard.close()
         if resources is not None: resources.close()
         sim.stop()
@@ -131,6 +141,9 @@ def close_rehearsal(session):
     macro=getattr(sim,"_edward_migration_macro",None)
     if macro is not None:
         macro.close()
+    inbox=getattr(sim,"_edward_reviewed_observations",None)
+    if inbox is not None:
+        inbox.close()
     guard.close()
     resources.close()
     sim.stop()
@@ -166,12 +179,16 @@ def snapshot_local(session,*,scope):
             # trusted director must explicitly synchronize first.
             payload["macro"]=macro.snapshot()
             payload["macro_attachment"]=sim._edward_migration_macro_origin
+        inbox=getattr(sim,"_edward_reviewed_observations",None)
+        if inbox is not None:
+            payload["encounter"]=sim._edward_encounter_origin
+            payload["observation_quarantine"]=inbox.snapshot()
         import json
         payload=json.loads(_json(payload))
         return {"packet":payload,"hash":_digest(payload)}
 
 def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope,
-                  macro_attachment=None):
+                  macro_attachment=None,encounter=None):
     """Fresh local native restore; no macro-world invented for missing data."""
     from integrations.adventure_checkpoint import _digest,_json,verify_native_roster
     from integrations.adventure_resources import ResourceBinding
@@ -197,8 +214,12 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
         if (p["macro_attachment"]!=macro_attachment["hash"] or p["macro"]["epoch"]!=0
             or any(p["macro"].get(k)!=v for k,v in macro_options.items())):
             raise ValueError("Saved macro configuration differs from reviewed attachment")
+    if ("encounter" in p)!=("observation_quarantine" in p) or ("encounter" in p)!=(encounter is not None):
+        raise ValueError("Exact reviewed encounter required on restore")
+    if encounter is not None and p["encounter"]!=encounter["binding"]["hash"]:
+        raise ValueError("Saved encounter differs from reviewed source")
     sim,res,guard=open_rehearsal(capture,identities,geography,routes,physical,plan,resume,
-        input_reader=input_reader,model=model,scope=scope)
+        input_reader=input_reader,model=model,scope=scope,encounter=encounter)
     attached=[]
     try:
         guard.close()
@@ -239,8 +260,12 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
                 raise ValueError("Diagnostic macro restore differs from saved state")
             sim._edward_migration_macro=macro
             sim._edward_migration_macro_origin=macro_attachment["hash"]
+        if encounter is not None:
+            sim._edward_reviewed_observations.restore(p["observation_quarantine"])
         return sim,resources,routes_binding
     except Exception:
+        inbox=getattr(sim,"_edward_reviewed_observations",None)
+        if inbox is not None: inbox.close()
         for b in reversed(attached):
             b.close()
         sim.stop()
