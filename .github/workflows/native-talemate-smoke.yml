@@ -7,6 +7,7 @@ on:
       - 'patches/concordia-*.patch'
       - integrations/adventure_routes.py
       - integrations/adventure_offscreen.py
+      - integrations/adventure_political.py
       - integrations/adventure_checkpoint.py
       - integrations/talemate_provider.py
       - integrations/adventure_talemate_scene.py
