@@ -318,3 +318,180 @@ class PhysicalTests(unittest.TestCase):
                 own_physical_report(sim.ledger,sim.ledger.player_name)
         finally:
             self.close(session)
+
+
+    def test_native_opposed_choice_and_exact_contact_law_survive_restore(self):
+        from pathlib import Path
+        from concordia.components.agent.human_act_component import HumanActComponent
+        from examples.adventure import runner,story_state
+        from integrations.adventure_emotions import make_emotional_adventure
+        from integrations.adventure_physical import (
+            InteractionRule,propose_npc_physical_attempt,execute_npc_physical_proposal)
+        root=Path(__file__).resolve().parents[1]
+        def factory():
+            bible=story_state.WorldBible.from_json_path(
+                str(root/"fixtures"/"adventure"/"frontier_station.json"))
+            return make_emotional_adventure(model=runner.RichLocalMockModel(),
+                player_act_component=HumanActComponent(input_reader=lambda _:"Look."),
+                bible=bible,scope="synthetic",physical_context=True)
+        sim=factory()
+        w=sim.ledger
+        res=ResourceBinding(w,scope="synthetic")
+        routes=RouteBinding(w,[Route("river_station","watch_house",15)],scope="synthetic")
+        notices=NoticeBinding(w,[Channel("integration-test-s","integration-test-r",60)],scope="synthetic")
+        macro=MacroBinding(w,scope="synthetic",minutes_per_cycle=60)
+        session=(sim,res,routes,notices,macro)
+        other=None
+        p=PhysicalBinding(routes,res,{
+            "Tarin":{"holder":"body:tarin","abilities":{
+                "TARIN_SECRET_ATTACK":ability(cost={"mana":2})}},
+            "Mera":{"holder":"body:mera","abilities":{
+                "ward":ability(cost={"stamina":2}),"unknown_defense":ability("unestablished")}},
+        },scope="synthetic")
+        res.ledger.deposit("body:tarin","mana",6)
+        res.ledger.deposit("body:mera","stamina",2)
+        try:
+            a=sim.roster.get_live_entity("Tarin")
+            b=sim.roster.get_live_entity("Mera")
+            a.get_act_component()._randomize_choices=False
+            b.get_act_component()._randomize_choices=False
+            reports=[]
+            b.get_act_component()._logging_channel=reports.append
+            first=propose_npc_physical_attempt(sim,id="integration-test-attack-a",
+                actor="Tarin",target="Mera",allowed=["TARIN_SECRET_ATTACK"],scope="synthetic")
+            incoming=execute_npc_physical_proposal(p,first,id=first.id,evidence="fixture:private-attack")
+            self.assertEqual(res.ledger.stock("body:tarin","mana"),4)
+            self.assertEqual(p.injuries("Mera"),())
+            self.assertIsNone(p.response(incoming.id))
+            with self.assertRaises(ValueError):
+                propose_npc_physical_attempt(sim,id="integration-test-fake-response",
+                    actor="Mera",target="Tarin",allowed=["ward"],scope="synthetic",
+                    reaction_to="integration-test-nonexistent",cue="Visible pressure.")
+            response=propose_npc_physical_attempt(sim,id="integration-test-response-a",
+                actor="Mera",target="Tarin",allowed=["ward","unknown_defense"],scope="synthetic",
+                reaction_to=incoming.id,cue="VISIBLE_FLASH_912")
+            self.assertEqual(response.eligible,("ward",))
+            self.assertEqual(response.selected,"ward")
+            self.assertTrue(any("VISIBLE_FLASH_912" in str(x) for x in reports))
+            self.assertNotIn("TARIN_SECRET_ATTACK",str(reports))
+            self.assertNotIn("fixture:private-attack",str(reports))
+            self.assertEqual(res.ledger.stock("body:mera","stamina"),2)
+            receipt=execute_npc_physical_proposal(p,response,id=response.id,evidence="fixture:ward")
+            self.assertEqual(receipt.incoming,incoming.id)
+            self.assertEqual(res.ledger.stock("body:mera","stamina"),0)
+            self.assertEqual(execute_npc_physical_proposal(p,response,id=response.id,
+                evidence="fixture:ward"),receipt)
+            with self.assertRaises(ValueError):
+                p.respond(incoming=incoming.id,id="integration-test-double-response",actor="Mera",
+                    ability=None,controller="world",action="Decline.",cue="Visible flash.",
+                    evidence="fixture:second")
+            wound=dict(id="integration-test-exchange-wound",attempt=incoming.id,
+                description="Reviewed harm",blocks=["ward"],prevents_movement=False,
+                evidence="fixture:injury",min_recovery_minutes=60)
+            with self.assertRaisesRegex(ValueError,"no confirmed harmful contact"):
+                p.record_injury(**wound)
+            rule=InteractionRule("integration-test-ward-law","Tarin","TARIN_SECRET_ATTACK",
+                "Mera","ward",("frontal_contact","ward_intact"),"blocked","fixture:law")
+            self.assertIsNone(p.resolve_interaction(incoming.id,rules=[rule],
+                facts={"frontal_contact":"fixture:geometry"},evidence="fixture:incomplete"))
+            facts={"frontal_contact":"fixture:geometry","ward_intact":"fixture:ward-condition"}
+            with self.assertRaisesRegex(ValueError,"Ambiguous"):
+                p.resolve_interaction(incoming.id,rules=[rule,rule],facts=facts,evidence="fixture:ambiguous")
+            outcome=p.resolve_interaction(incoming.id,rules=[rule],facts=facts,evidence="fixture:contact")
+            self.assertEqual(outcome.result,"blocked")
+            self.assertEqual(p.resolve_interaction(incoming.id,rules=[rule],facts=facts,
+                evidence="fixture:contact"),outcome)
+            with self.assertRaisesRegex(ValueError,"Conflicting"):
+                p.review_interaction(incoming.id,result="contact",evidence="fixture:contradiction")
+            with self.assertRaisesRegex(ValueError,"no confirmed harmful contact"):
+                p.record_injury(**wound)
+            with self.assertRaisesRegex(ValueError,"not a reviewed counterattack"):
+                p.record_injury(**(wound|{"attempt":receipt.id}))
+            # The next attack is not automatically blocked. Mera has exhausted
+            # her ward resource; a failed/declined defense does not imply a hit.
+            second=p.attempt(id="integration-test-attack-b",actor="Tarin",
+                ability="TARIN_SECRET_ATTACK",target="Mera",controller="world",
+                action="Attempt technique.",evidence="fixture:second-attack")
+            decline=propose_npc_physical_attempt(sim,id="integration-test-response-b",actor="Mera",
+                target="Tarin",allowed=["ward"],scope="synthetic",reaction_to=second.id,
+                cue="Another visible flash.")
+            self.assertEqual(decline.eligible,())
+            self.assertIsNone(decline.selected)
+            no_response=execute_npc_physical_proposal(p,decline,id=decline.id,
+                evidence="fixture:depleted")
+            self.assertIsNone(no_response.ability)
+            self.assertEqual(res.ledger.stock("body:mera","stamina"),0)
+            self.assertIsNone(p.resolve_interaction(second.id,rules=[rule],facts=facts,
+                evidence="fixture:no-matching-law"))
+            contact_rule=InteractionRule("integration-test-contact-law","Tarin","TARIN_SECRET_ATTACK",
+                "Mera",None,("contact_confirmed",),"contact","fixture:local-contact-law")
+            contact=p.resolve_interaction(second.id,rules=[contact_rule],
+                facts={"contact_confirmed":"fixture:contact-evidence"},evidence="fixture:second-outcome")
+            self.assertEqual(contact.result,"contact")
+            self.assertEqual(p.injuries("Mera"),())
+            injury=p.record_injury(**(wound|{"attempt":second.id}))
+            self.assertEqual(p.injuries("Mera"),(injury,))
+            self.assertTrue(res.ledger.is_conserved())
+            saved=capture(sim,resources=res,routes=routes,notices=notices,macro=macro,
+                          scope="synthetic")
+            other=restore(json.loads(json.dumps(saved)),factory=factory,scope="synthetic")
+            fresh,rs,rr,rn,rm=other
+            q=rr.physical
+            self.assertEqual(q.response(incoming.id),receipt)
+            self.assertEqual(q.outcome(incoming.id),outcome)
+            self.assertEqual(q.response(second.id),no_response)
+            self.assertEqual(q.outcome(second.id),contact)
+            self.assertEqual(q.injuries("Mera"),(injury,))
+            self.assertEqual(rs.ledger.stock("body:mera","stamina"),0)
+            self.assertEqual(rs.ledger.stock("body:tarin","mana"),2)
+            self.assertEqual(fresh.ledger.clock_minutes,w.clock_minutes)
+        finally:
+            if other: self.close(other)
+            self.close(session)
+
+    def test_exact_human_defense_and_decline_are_not_npc_decisions(self):
+        session=self.session()
+        sim,res,routes,_,_=session
+        w=sim.ledger
+        p=routes.physical
+        try:
+            a=p.attempt(id="integration-test-human-incoming",actor="Tarin",ability="strike",
+                target=w.player_name,controller="world",action="Strike.",evidence="fixture:attack")
+            kw=dict(incoming=a.id,id="integration-test-human-defense",actor=w.player_name,
+                    ability="fire",controller="player",action="Use fire defensively.",
+                    cue="Visible strike.",evidence="fixture:human-defense")
+            with self.assertRaisesRegex(ValueError,"controller mismatch"):
+                p.respond(**(kw|{"controller":"world"}))
+            with self.assertRaisesRegex(ValueError,"No matching player response"):
+                p.respond(**kw)
+            p.authorize_player_response(incoming=a.id,id=kw["id"],ability=kw["ability"],action=kw["action"])
+            with self.assertRaisesRegex(ValueError,"Pending player"):
+                p.snapshot()
+            with self.assertRaisesRegex(ValueError,"No matching player response"):
+                p.respond(**(kw|{"action":"Different response."}))
+            self.assertEqual(res.ledger.stock("body:player","mana"),6)
+            p.authorize_player_response(incoming=a.id,id=kw["id"],ability=kw["ability"],action=kw["action"])
+            r=p.respond(**kw)
+            self.assertEqual(r.ability,"fire")
+            self.assertEqual(p.respond(**kw),r)
+            self.assertEqual(res.ledger.stock("body:player","mana"),2)
+            result=p.review_interaction(a.id,result="avoided",evidence="fixture:human-outcome")
+            self.assertEqual(result.result,"avoided")
+            b=p.attempt(id="integration-test-human-incoming-b",actor="Tarin",ability="strike",
+                target=w.player_name,controller="world",action="Strike.",evidence="fixture:attack-b")
+            no=dict(incoming=b.id,id="integration-test-human-decline",actor=w.player_name,
+                    ability=None,controller="player",action="I choose not to respond.",
+                    cue="Visible strike.",evidence="fixture:human-decline")
+            with self.assertRaisesRegex(ValueError,"No matching player response"):
+                p.respond(**no)
+            p.authorize_player_response(incoming=b.id,id=no["id"],ability=None,action=no["action"])
+            self.assertIsNone(p.respond(**no).ability)
+            self.assertIsNone(p.outcome(b.id))
+            # Pending at this stopped minute is saveable; after time moves
+            # an unresolved exchange cannot be silently saved as completed.
+            p.snapshot()
+            w.advance_clock(1)
+            with self.assertRaisesRegex(ValueError,"Unresolved response"):
+                p.snapshot()
+        finally:
+            self.close(session)
