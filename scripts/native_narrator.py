@@ -18,11 +18,13 @@ from integrations.adventure_talemate_scene import checked_turn,draft_turn
 from integrations.concordia_local import local_endpoint,_tag
 
 
-async def render_isolated(turn,*,client):
+async def render_isolated(turn,*,client,workspace):
     from talemate import instance
     from talemate.tale_mate import Scene,Player
     from talemate.character import Character
     from talemate.context import ActiveScene
+    from talemate.prompts.base import PrependTemplateDirectories
+    import talemate.prompts.base as prompt_base
     from talemate.agents.narrator import NarratorAgent
     from talemate.agents.editor import EditorAgent
     from talemate.agents.conversation import ConversationAgent
@@ -31,6 +33,9 @@ async def render_isolated(turn,*,client):
     # narrator has a RAG mixin. There is deliberately no other source in
     # this worker. Disable these paths rather than mock a private database.
     class ViewerScene(Scene):
+        @classmethod
+        def scenes_dir(cls):
+            return str(workspace)
         def context_history(self,budget=8192,**kwargs):
             return []
     class ViewerNarrator(NarratorAgent):
@@ -38,6 +43,7 @@ async def render_isolated(turn,*,client):
             return []
     scene=ViewerScene()
     scene.name="Diagnostic viewer"
+    scene.project_name="diagnostic_viewer"
     scene.description="Grounded fantasy. Only the supplied reviewed observations are available."
     scene.context=scene.description
     scene.perspectives.default="Second person limited to sensory observations. Do not choose for the player."
@@ -64,7 +70,8 @@ async def render_isolated(turn,*,client):
         # Worker is single-use, no other active scene or generation.
         instance.AGENTS.clear()
         instance.AGENTS.update(narrator=narrator,editor=editor,conversation=conversation)
-        with ActiveScene(scene):
+        builtins=Path(prompt_base.__file__).parent/"templates"
+        with ActiveScene(scene), PrependTemplateDirectories([str(builtins/"narrator"),str(builtins/"common")]):
             result=await draft_turn(turn,narrator=narrator,isolated_scene=scene,scope="synthetic")
         if scene.history or scene.archived_history or scene.filename:
             raise RuntimeError("Renderer attempted to persist or advance scene")
@@ -90,12 +97,14 @@ async def render_local(turn,*,model,max_context=8192):
         state.CONFIG_FILE=Path(directory)/"config.yaml"
         state.CONFIG=Config()
         try:
+            state.CONFIG.prompts.group_priority=["default"]
+            state.CONFIG.prompts.template_sources={}
             state.CONFIG.clients[name]=ClientConfig(type="ollama",name=name,
                 model=model,api_url=endpoint,enabled=True,
                 max_token_length=max_context,api_handles_prompt_template=True,
                 retry_empty_response=0,retry_rate_limit=0)
             client=OllamaClient(name=name)
-            return await render_isolated(turn,client=client)
+            return await render_isolated(turn,client=client,workspace=Path(directory))
         finally:
             state.CONFIG,state.CONFIG_FILE=old_config,old_file
 
