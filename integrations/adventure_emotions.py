@@ -15,7 +15,14 @@ def current_developments(memory):
     import json
     latest={}
     for raw in memory.scan(lambda m:m.startswith(DEVELOPMENT_TAG)):
-        item=json.loads(raw[len(DEVELOPMENT_TAG):])
+        try:
+            item=json.loads(raw[len(DEVELOPMENT_TAG):])
+        except (ValueError,TypeError):
+            continue
+        if (not isinstance(item,dict) or set(item)!={"topic","source_id","interpretation"}
+            or not isinstance(item["topic"],str) or type(item["source_id"]) is not int
+            or item["source_id"]<1 or not isinstance(item["interpretation"],str)):
+            continue
         previous=latest.get(item["topic"])
         if previous is None or item["source_id"]>previous[0]:
             latest[item["topic"]]=(item["source_id"],raw)
