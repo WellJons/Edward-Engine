@@ -46,7 +46,8 @@ def stage(world,*,base,action,scope):
         raise ValueError("Candidate must contain exactly one new chosen human action")
     if previous:
         old,old_log=ledger(previous["world"])
-        if p["player"]!=old["player"] or p["minute"]<old["minute"] or log[:len(old_log)]!=old_log:
+        if (p["player"]!=old["player"] or p["minute"]<old["minute"] or log[:len(old_log)]!=old_log
+            or p.get("diagnostic_model_mode","fixture")!=old.get("diagnostic_model_mode","fixture")):
             raise ValueError("Candidate changed approved world journal")
     latest=actions[-1]
     choices=[_entry(e) for e in log if e["id"]>latest["id"] and e["kind"] in _KINDS]
