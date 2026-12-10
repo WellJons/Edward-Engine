@@ -111,6 +111,7 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
         queued=sim.observation_queue.get_all()
         if queued.get(p["player"],[])!=[q["observation"]]:
             raise ValueError("Unexpected player opening observation")
+        sim._edward_migration_origin=(plan["hash"],resume["hash"])
         return sim,resources,guard
     except Exception:
         if guard is not None: guard.close()
@@ -123,3 +124,87 @@ def close_rehearsal(session):
     guard.close()
     resources.close()
     sim.stop()
+
+
+def snapshot_local(session,*,scope):
+    """Private stopped local snapshot; explicitly not the full-world schema."""
+    from integrations.adventure_checkpoint import _digest,_json
+    from examples.adventure.world_ledger import DEFAULT_WORLD_LEDGER_COMPONENT_KEY
+    sim,resources,guard=session
+    w=sim.ledger
+    if (scope!="synthetic" or sim.is_turn_busy() or resources.world is not w or guard.world is not w
+        or guard._closed or guard._active is not None or guard._player_permit is not None
+        or guard.last_rejection is not None or guard.journeys is not None
+        or (guard.physical is not None and
+            (guard.physical._permit is not None or guard.physical._response_permit is not None))):
+        raise ValueError("Expected reviewed stopped local boundary")
+    plan,resume=sim._edward_migration_origin
+    with w.lock:
+        native=sim.make_checkpoint_data()
+        saved=native["game_masters"][sim.game_master.name]["components"]["context_components"][DEFAULT_WORLD_LEDGER_COMPONENT_KEY]
+        res=resources.snapshot()
+        if _json(res.pop("world"))!=_json(saved):
+            raise ValueError("Native local world differs from resource snapshot")
+        payload={"schema":1,"scope":scope,"status":"private_local_rehearsal",
+            "plan":plan,"resume":resume,"minute":w.clock_minutes,"player":w.player_name,
+            "native_adventure":native,"resources":res,"routes":guard.snapshot_routes(),
+            "physical":guard.physical.snapshot() if guard.physical else None,
+            "canonical_activation_allowed":False}
+        import json
+        payload=json.loads(_json(payload))
+        return {"packet":payload,"hash":_digest(payload)}
+
+def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope):
+    """Fresh local native restore; no macro-world invented for missing data."""
+    from integrations.adventure_checkpoint import _digest,_json,verify_native_roster
+    from integrations.adventure_resources import ResourceBinding
+    from integrations.adventure_routes import RouteBinding,Route
+    from integrations.adventure_physical import PhysicalBinding
+    from examples.adventure.world_ledger import DEFAULT_WORLD_LEDGER_COMPONENT_KEY
+    from concordia.components.agent.memory import DEFAULT_MEMORY_COMPONENT_KEY
+    if (scope!="synthetic" or set(checkpoint)!={"packet","hash"}
+        or _digest(checkpoint["packet"])!=checkpoint["hash"]):
+        raise ValueError("Exact private local snapshot required")
+    p=checkpoint["packet"]
+    if (p["schema"]!=1 or p["scope"]!=scope or p["status"]!="private_local_rehearsal"
+        or p["canonical_activation_allowed"] is not False or p["plan"]!=plan["hash"]
+        or p["resume"]!=resume["hash"] or p["player"]!=plan["packet"]["player"]
+        or type(p["minute"]) is not int or p["minute"]<0):
+        raise ValueError("Local snapshot belongs to another reviewed origin")
+    sim,res,guard=open_rehearsal(capture,identities,geography,routes,physical,plan,resume,
+        input_reader=input_reader,model=model,scope=scope)
+    attached=[]
+    try:
+        guard.close()
+        res.close()
+        native=p["native_adventure"]
+        saved=native["game_masters"][sim.game_master.name]["components"]["context_components"][DEFAULT_WORLD_LEDGER_COMPONENT_KEY]
+        if saved["player_name"]!=p["player"] or saved["clock_minutes"]!=p["minute"]:
+            raise ValueError("Saved local identity or time differs")
+        for policy in ("knowledge_policy","movement_policy","journey_policy"):
+            if saved.get(policy)!=sim.ledger.to_dict().get(policy):
+                raise ValueError("Incompatible native "+policy)
+        sim.load_from_checkpoint(native)
+        verify_native_roster(sim,native)
+        w=sim.ledger
+        actual=w.to_dict()
+        for key in ("player_name","clock_minutes","player_location_id","player_inventory","player_status",
+                    "locations","npcs","world_facts","narrative_log","story"):
+            if _json(actual[key])!=_json(saved[key]):
+                raise ValueError("Local native restore changed "+key)
+        wanted=native["entities"][p["player"]]["components"]["context_components"][DEFAULT_MEMORY_COMPONENT_KEY]
+        if _json(sim.player_entity.get_component(DEFAULT_MEMORY_COMPONENT_KEY).get_state())!=_json(wanted):
+            raise ValueError("Local native human memory differs")
+        resources=ResourceBinding.restore(w,p["resources"]|{"world":saved},scope=scope,restore_world=False)
+        attached.append(resources)
+        routes_binding=RouteBinding(w,[Route(**r) for r in p["routes"]],scope=scope)
+        attached.append(routes_binding)
+        if p["physical"] is not None:
+            PhysicalBinding.restore(routes_binding,resources,p["physical"],scope=scope)
+            routes_binding.physical.attach_terminal_player(sim)
+        return sim,resources,routes_binding
+    except Exception:
+        for b in reversed(attached):
+            b.close()
+        sim.stop()
+        raise
