@@ -1,0 +1,40 @@
+diff --git a/examples/adventure/adventure_prefab.py b/examples/adventure/adventure_prefab.py
+--- a/examples/adventure/adventure_prefab.py
++++ b/examples/adventure/adventure_prefab.py
+@@ -514,3 +514,4 @@
+-      bible: story_state.WorldBible | None = None,
+-      enable_parallel_submind_prompts: bool = False,
+-  ):
++      bible: story_state.WorldBible | None = None,
++      enable_parallel_submind_prompts: bool = False,
++      reviewed_resume_observation: str | None = None,
++  ):
+@@ -574,7 +575,11 @@
+-    if bible is not None and bible.starting_inventory:
+-      initial_inventory: Sequence[str] = tuple(bible.starting_inventory)
+-    else:
+-      initial_inventory = (
+-          'unsealed inquiry writ',
+-          "inspector's pocket ledger",
+-      )
++    if reviewed_resume_observation is not None:
++      if bible is None or not reviewed_resume_observation.strip():
++        raise ValueError('Reviewed resume requires explicit bible and observation.')
++      initial_inventory: Sequence[str] = tuple(bible.starting_inventory)
++    elif bible is not None and bible.starting_inventory:
++      initial_inventory = tuple(bible.starting_inventory)
++    else:
++      initial_inventory = (
++          'unsealed inquiry writ',
++          "inspector's pocket ledger",
++      )
+@@ -717,2 +722,7 @@
+-    # Queue initial opening scene observation and seed the visible intro card.
+-    start_node = self.ledger.get_player_location()
++    # A resumed boundary is not a new intro or generated scene.
++    if reviewed_resume_observation is not None:
++      self.observation_queue.add(self._player_name, reviewed_resume_observation, ())
++      return
++
++    # Queue initial opening scene observation and seed the visible intro card.
++    start_node = self.ledger.get_player_location()
