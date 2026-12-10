@@ -51,6 +51,49 @@ class Injury:
     recovery_evidence:str|None=None
 
 
+# These records link existing attempts; they do not own resources or time.
+CONTACT_RESULTS={"blocked","avoided","contact","partial_contact"}
+
+
+@dataclass(frozen=True)
+class Reaction:
+    incoming:str
+    id:str
+    actor:str
+    ability:str|None
+    controller:str
+    action:str
+    cue:str
+    evidence:str
+    place:str
+    minute:int
+
+
+@dataclass(frozen=True)
+class InteractionRule:
+    """Trusted, narrow source-backed law, not an inferred power rating."""
+    id:str
+    attacker:str
+    attack:str
+    defender:str
+    defense:str|None
+    requires:tuple[str,...]
+    result:str
+    source:str
+
+
+@dataclass(frozen=True)
+class ExchangeOutcome:
+    incoming:str
+    response:str
+    result:str
+    evidence:str
+    rule:InteractionRule|None
+    facts:tuple[tuple[str,str],...]
+    place:str
+    minute:int
+
+
 class PhysicalBinding:
     def __init__(self,routes,resources,profiles,*,scope):
         if (scope!="synthetic" or not isinstance(routes,RouteBinding)
@@ -63,7 +106,10 @@ class PhysicalBinding:
         self._profiles={}
         self._attempts={}
         self._injuries={}
+        self._reactions={}
+        self._outcomes={}
         self._permit=None
+        self._response_permit=None
         self._closed=False
         self._broken=False
         if not isinstance(profiles,dict) or not profiles:
@@ -137,6 +183,7 @@ class PhysicalBinding:
         with self.world.lock:
             self._active()
             if (not _identity(id) or id in self._attempts or self._permit is not None
+                or self._response_permit is not None or any(r.id==id for r in self._reactions.values())
                 or not _text(ability) or not _text(action,16000)
                 or (target is not None and not self._exists(target))):
                 raise ValueError("Invalid one-shot player capability permission")
@@ -157,6 +204,8 @@ class PhysicalBinding:
                 or (target is not None and (not self._exists(target) or target==actor))):
                 raise ValueError("Invalid reviewed attempt")
             old=self._attempts.get(id)
+            if not old and any(r.id==id for r in self._reactions.values()):
+                raise ValueError("Response identity already used")
             if old:
                 if (old.actor,old.ability,old.target,old.controller,old.action,old.evidence)!=(
                     actor,ability,target,controller,action,evidence):
@@ -190,6 +239,148 @@ class PhysicalBinding:
             self._attempts[id]=a
             return a
 
+    def _incoming(self,incoming,actor=None):
+        """Actual uninjured primary attempt at the stopped encounter."""
+        self._active()
+        a=self._attempts.get(incoming)
+        if (a is None or a.target is None or (actor is not None and a.target!=actor)
+            or any(r.id==incoming for r in self._reactions.values())
+            or a.minute!=self.world.clock_minutes
+            or self.routes._origin(a.actor)!=a.place or self.routes._origin(a.target)!=a.place
+            or any(i.attempt==incoming for i in self._injuries.values())):
+            raise ValueError("No current primary attempt for this reaction")
+        return a
+
+    def authorize_player_response(self,*,incoming,id,ability,action):
+        """A separate exact human decision, including explicit refusal."""
+        with self.world.lock:
+            a=self._incoming(incoming,self.world.player_name)
+            if (not _identity(id) or id in self._attempts or incoming in self._reactions
+                or any(r.id==id for r in self._reactions.values())
+                or self._permit is not None or self._response_permit is not None
+                or (ability is not None and not _text(ability)) or not _text(action,16000)):
+                raise ValueError("Invalid one-shot player response")
+            self._response_permit=(a.id,id,ability,action)
+
+    def respond(self,*,incoming,id,actor,ability,controller,action,cue,evidence):
+        """Record one witnessed response to an actual incoming attempt.
+
+        Cue is trusted perception, not an omniscient disclosure. The existing
+        attempt consumes the response's own resources. A refusal is retained
+        without stock mutation. This alone does not determine contact.
+        """
+        with self.world.lock:
+            self._active()
+            if (not _identity(id) or not _identity(incoming) or not _text(actor)
+                or not _text(action,16000) or not _text(cue,4000) or not _text(evidence)
+                or (ability is not None and not _text(ability))):
+                raise ValueError("Invalid reviewed response")
+            expected="player" if actor==self.world.player_name else "world"
+            if controller!=expected:
+                raise ValueError("Response controller mismatch")
+            old=self._reactions.get(incoming)
+            if old is not None:
+                if (old.id,old.actor,old.ability,old.controller,old.action,old.cue,old.evidence)!=(
+                    id,actor,ability,controller,action,cue,evidence):
+                    raise ValueError("Conflicting response replay")
+                return old
+            a=self._incoming(incoming,actor)
+            if id in self._attempts or any(r.id==id for r in self._reactions.values()):
+                raise ValueError("Response identity already used")
+            if expected=="player":
+                permit,self._response_permit=self._response_permit,None
+                if permit!=(incoming,id,ability,action):
+                    raise ValueError("No matching player response decision")
+            elif self._response_permit is not None or self._permit is not None:
+                raise ValueError("Pending player decision")
+            if ability is not None:
+                if expected=="player":
+                    self.authorize_player(id=id,ability=ability,target=a.actor,action=action)
+                self.attempt(id=id,actor=actor,ability=ability,target=a.actor,
+                             controller=controller,action=action,evidence=evidence)
+            result=Reaction(incoming,id,actor,ability,controller,action,cue,evidence,
+                            a.place,a.minute)
+            self._reactions[incoming]=result
+            return result
+
+    def response(self,incoming):
+        with self.world.lock:
+            self._active()
+            return self._reactions.get(incoming)
+
+    def outcome(self,incoming):
+        with self.world.lock:
+            self._active()
+            return self._outcomes.get(incoming)
+
+    @staticmethod
+    def _facts(facts):
+        if (not isinstance(facts,dict) or len(facts)>32
+            or any(not _text(k) or not _text(v) for k,v in facts.items())):
+            raise ValueError("Verified condition references required")
+        return tuple(sorted(facts.items()))
+
+    @staticmethod
+    def _rule_matches(rule,a,r,facts):
+        if (not isinstance(rule,InteractionRule) or not _identity(rule.id)
+            or not _text(rule.source) or rule.result not in CONTACT_RESULTS
+            or not isinstance(rule.requires,tuple) or not rule.requires
+            or any(not _text(k) for k in rule.requires)
+            or len(set(rule.requires))!=len(rule.requires)
+            or not _text(rule.attacker) or not _text(rule.attack)
+            or not _text(rule.defender)
+            or (rule.defense is not None and not _text(rule.defense))):
+            raise ValueError("Invalid source-backed interaction law")
+        return ((rule.attacker,rule.attack,rule.defender,rule.defense)==
+                (a.actor,a.ability,r.actor,r.ability)
+                and set(rule.requires)<=dict(facts).keys())
+
+    def resolve_interaction(self,incoming,*,rules,facts,evidence):
+        """Automatically apply only an exact, grounded authored interaction.
+
+        No match returns None (needs review), including no defense. Multiple
+        matching rules are ambiguous, not an excuse to choose a convenient
+        outcome. Facts must be trusted evidence references, not model text.
+        """
+        facts=self._facts(facts)
+        if not isinstance(rules,(list,tuple)) or len(rules)>128 or not _text(evidence):
+            raise ValueError("Invalid trusted interaction input")
+        with self.world.lock:
+            self._active()
+            a=self._attempts.get(incoming)
+            r=self._reactions.get(incoming)
+            if a is None or r is None:
+                raise ValueError("A witnessed reaction is required")
+            matches=[rule for rule in rules if self._rule_matches(rule,a,r,facts)]
+            if len(matches)>1:
+                raise ValueError("Ambiguous interaction laws")
+            if not matches:
+                if incoming in self._outcomes:
+                    raise ValueError("Conflicting resolved interaction")
+                return None
+            rule=matches[0]
+            return self._record_outcome(incoming,rule.result,evidence,rule,facts)
+
+    def review_interaction(self,incoming,*,result,evidence):
+        """Explicit director fallback where no grounded law is available."""
+        with self.world.lock:
+            return self._record_outcome(incoming,result,evidence,None,())
+
+    def _record_outcome(self,incoming,result,evidence,rule,facts):
+        self._active()
+        r=self._reactions.get(incoming)
+        if r is None or result not in CONTACT_RESULTS or not _text(evidence):
+            raise ValueError("Invalid exchange outcome")
+        candidate=ExchangeOutcome(incoming,r.id,result,evidence,rule,facts,r.place,r.minute)
+        old=self._outcomes.get(incoming)
+        if old is not None:
+            if old!=candidate:
+                raise ValueError("Conflicting exchange outcome replay")
+            return old
+        self._incoming(incoming,r.actor)
+        self._outcomes[incoming]=candidate
+        return candidate
+
     def record_injury(self,*,id,attempt,description,blocks,prevents_movement,
                       evidence,min_recovery_minutes):
         """Trusted outcome separately reviewed; not inferred from an attempt."""
@@ -209,6 +400,12 @@ class PhysicalBinding:
                     prevents_movement,evidence,min_recovery_minutes):
                     raise ValueError("Conflicting injury replay")
                 return old
+            if any(r.id==attempt for r in self._reactions.values()):
+                raise ValueError("Defensive response is not a reviewed counterattack")
+            if attempt in self._reactions:
+                outcome=self._outcomes.get(attempt)
+                if outcome is None or outcome.result not in ("contact","partial_contact"):
+                    raise ValueError("Exchange has no confirmed harmful contact")
             if len(self._injuries)>=512:
                 raise ValueError("Diagnostic injury capacity reached")
             # This diagnostic resolves outcomes at the same stopped boundary
@@ -242,12 +439,17 @@ class PhysicalBinding:
     def snapshot(self):
         with self.world.lock:
             self._active()
-            if self._permit is not None:
+            if self._permit is not None or self._response_permit is not None:
                 raise ValueError("Pending player ability permission")
+            if any(k not in self._outcomes and r.minute!=self.world.clock_minutes
+                   for k,r in self._reactions.items()):
+                raise ValueError("Unresolved response at a past boundary; restore required")
             return {"schema":1,"scope":"synthetic","minute":self.world.clock_minutes,
                 "profiles":copy.deepcopy(self._profiles),
                 "attempts":[asdict(a) for _,a in sorted(self._attempts.items())],
-                "injuries":[asdict(i) for _,i in sorted(self._injuries.items())]}
+                "injuries":[asdict(i) for _,i in sorted(self._injuries.items())],
+                "reactions":[asdict(r) for _,r in sorted(self._reactions.items())],
+                "outcomes":[asdict(o) for _,o in sorted(self._outcomes.items())]}
 
     @classmethod
     def restore(cls,routes,resources,packet,*,scope):
@@ -283,7 +485,53 @@ class PhysicalBinding:
                         or not i.earliest_recovery<=i.recovered<=now or not _text(i.recovery_evidence)))):
                     raise ValueError("Invalid saved injury")
                 bound._injuries[i.id]=i
-            if len(bound._attempts)>512 or len(bound._injuries)>512:
+            response_ids=set()
+            for raw in packet.get("reactions",[]):
+                r=Reaction(**raw)
+                a=bound._attempts.get(r.incoming)
+                b=bound._attempts.get(r.id)
+                expected="player" if r.actor==bound.world.player_name else "world"
+                if (not _identity(r.id) or r.id in response_ids or r.incoming in bound._reactions
+                    or a is None or a.target!=r.actor or a.place!=r.place or a.minute!=r.minute
+                    or r.controller!=expected or not _text(r.action,16000)
+                    or not _text(r.cue,4000) or not _text(r.evidence)
+                    or (r.ability is None and b is not None)
+                    or (r.ability is not None and (b is None or
+                        (b.actor,b.target,b.ability,b.controller,b.action,b.evidence,b.place,b.minute)!=
+                        (r.actor,a.actor,r.ability,r.controller,r.action,r.evidence,r.place,r.minute)))):
+                    raise ValueError("Invalid saved physical response")
+                response_ids.add(r.id)
+                bound._reactions[r.incoming]=r
+            if response_ids & bound._reactions.keys():
+                raise ValueError("Recursive saved physical response")
+            for raw in packet.get("outcomes",[]):
+                rule=raw["rule"]
+                if rule is not None:
+                    rule=InteractionRule(**(rule|{"requires":tuple(rule["requires"])}))
+                facts=tuple(tuple(f) for f in raw["facts"])
+                o=ExchangeOutcome(**(raw|{"rule":rule,"facts":facts}))
+                r=bound._reactions.get(o.incoming)
+                a=bound._attempts.get(o.incoming)
+                if (r is None or a is None or o.incoming in bound._outcomes
+                    or (o.response,o.place,o.minute)!=(r.id,r.place,r.minute)
+                    or o.result not in CONTACT_RESULTS or not _text(o.evidence)
+                    or bound._facts(dict(facts))!=facts
+                    or (rule is None and facts)
+                    or (rule is not None and (rule.result!=o.result or
+                        not bound._rule_matches(rule,a,r,facts)))):
+                    raise ValueError("Invalid saved interaction outcome")
+                bound._outcomes[o.incoming]=o
+            for i in bound._injuries.values():
+                if i.attempt in response_ids or (i.attempt in bound._reactions and
+                    (i.attempt not in bound._outcomes or
+                     bound._outcomes[i.attempt].result not in ("contact","partial_contact"))):
+                    raise ValueError("Saved injury contradicts interaction outcome")
+            for k,r in bound._reactions.items():
+                if k not in bound._outcomes and (r.minute!=now
+                    or bound.routes._origin(r.actor)!=r.place
+                    or bound.routes._origin(bound._attempts[k].actor)!=r.place):
+                    raise ValueError("Saved unresolved response outside current encounter")
+            if len(bound._attempts)>512 or len(bound._injuries)>512 or len(bound._reactions)>512:
                 raise ValueError("Oversized physical checkpoint")
             return bound
         except Exception:
@@ -294,6 +542,7 @@ class PhysicalBinding:
         with self.world.lock:
             self._closed=True
             self._permit=None
+            self._response_permit=None
             if self.routes.physical is self:
                 self.routes.physical=None
 
@@ -369,6 +618,8 @@ class NpcPhysicalProposal:
     minute:int
     condition_sha256:str
     binding:object=field(repr=False,compare=False)
+    reaction_to:str|None=None
+    cue:str|None=None
 
 
 def _choice_boundary(bound,actor,target,allowed):
@@ -388,7 +639,7 @@ def _choice_boundary(bound,actor,target,allowed):
     return eligible,place,bound.world.clock_minutes,digest
 
 
-def propose_npc_physical_attempt(sim,*,id,actor,target,allowed,scope):
+def propose_npc_physical_attempt(sim,*,id,actor,target,allowed,scope,reaction_to=None,cue=None):
     """Native choice on a stopped synthetic encounter, no world mutation.
 
     Trusted encounter caller supplies actual observed target and allowable
@@ -406,14 +657,21 @@ def propose_npc_physical_attempt(sim,*,id,actor,target,allowed,scope):
         or len(allowed)>20 or any(not _text(a) for a in allowed)
         or len(set(allowed))!=len(allowed)):
         raise ValueError("Expected distinct trusted encounter techniques")
+    if (reaction_to is None and cue is not None) or (reaction_to is not None and
+        (not _identity(reaction_to) or not _text(cue,4000))):
+        raise ValueError("Reaction requires a trusted observed cue")
     allowed=tuple(sorted(allowed))
     world=sim.ledger
     with world.lock:
         bound=getattr(getattr(world,"_edward_route_binding",None),"physical",None)
         if not isinstance(bound,PhysicalBinding):
             raise ValueError("No active physical binding")
-        if id in bound._attempts:
+        if id in bound._attempts or any(r.id==id for r in bound._reactions.values()):
             raise ValueError("Existing attempt requires exact replay, not new NPC deliberation")
+        if reaction_to is not None:
+            incoming=bound._incoming(reaction_to,actor)
+            if target!=incoming.actor or reaction_to in bound._reactions:
+                raise ValueError("Invalid or already answered incoming attempt")
         boundary=_choice_boundary(bound,actor,target,allowed)
         eligible,place,minute,digest=boundary
         npc=sim.roster.get_live_entity(actor)
@@ -426,6 +684,8 @@ def propose_npc_physical_attempt(sim,*,id,actor,target,allowed,scope):
         # Original ConcatActComponent chooses from exact options. Never
         # parse free narrative as an effect, or infer the user's permission.
         scene="The confirmed encounter target is "+target+"." if target else "No external target is assigned."
+        if reaction_to is not None:
+            scene+=" You perceive the following immediate cue: "+cue+". Choose a response, not the outcome."
         spec=choice_action_spec(
             call_to_action=("PHYSICAL_ENCOUNTER_CHOICE: "+scene+" Based on your own goals, condition and "
                             "observations, choose one attempted technique or decline. "
@@ -440,7 +700,11 @@ def propose_npc_physical_attempt(sim,*,id,actor,target,allowed,scope):
             or sim.roster.get_live_entity(actor) is not npc
             or _choice_boundary(bound,actor,target,allowed)!=boundary):
             raise ValueError("Stale physical choice; restore stopped boundary")
-        return NpcPhysicalProposal(id,actor,target,allowed,eligible,selected,place,minute,digest,bound)
+        if reaction_to is not None:
+            bound._incoming(reaction_to,actor)
+            if reaction_to in bound._reactions:
+                raise ValueError("Incoming attempt already answered")
+        return NpcPhysicalProposal(id,actor,target,allowed,eligible,selected,place,minute,digest,bound,reaction_to,cue)
 
 
 def execute_npc_physical_proposal(bound,proposal,*,id,evidence):
@@ -462,6 +726,15 @@ def execute_npc_physical_proposal(bound,proposal,*,id,evidence):
         selected=proposal.selected
         if selected is not None and selected not in proposal.eligible:
             raise ValueError("Choice not in eligible techniques")
+        if proposal.reaction_to is not None:
+            old=bound._reactions.get(proposal.reaction_to)
+            if old is None and _choice_boundary(bound,proposal.actor,proposal.target,proposal.allowed)!=(
+                proposal.eligible,proposal.place,proposal.minute,proposal.condition_sha256):
+                raise ValueError("Stale physical proposal; no stock spent")
+            return bound.respond(incoming=proposal.reaction_to,id=id,actor=proposal.actor,
+                ability=selected,controller="world",action=("Attempt technique: "+selected
+                if selected is not None else "Decline all listed techniques."),
+                cue=proposal.cue,evidence=evidence)
         if selected is None and id in bound._attempts:
             raise ValueError("Decline conflicts with existing attempt")
         args=dict(id=id,actor=proposal.actor,ability=selected,target=proposal.target,
