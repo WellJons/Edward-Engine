@@ -6,7 +6,8 @@ All private inputs and receipts remain director-side.
 """
 import argparse
 import json
-from integrations.adventure_scene_quality import prepare,prepare_next,review,readout,turning_points_from_world
+from integrations.adventure_scene_quality import (prepare,prepare_next,review,readout,
+    turning_points_from_world,propose_model_assessment)
 from scripts.native_turn import read,write_new
 
 
@@ -24,6 +25,9 @@ def main():
     r=sub.add_parser("review")
     for field in ("context","brief","draft","assessment","out"):
         r.add_argument("--"+field,required=True)
+    m=sub.add_parser("model-assess",help="Read-only critic in separate local native model process")
+    for field in ("context","brief","draft","plan","model","out"):
+        m.add_argument("--"+field,required=True)
     s=sub.add_parser("readout")
     for field in ("pair","context","brief","receipt","out"):
         s.add_argument("--"+field,required=True)
@@ -49,6 +53,24 @@ def main():
     elif a.command=="review":
         result=review(context,read(a.brief),read(a.draft),**read(a.assessment))
         status=result.get("status",result.get("packet",{}).get("status"))
+    elif a.command=="model-assess":
+        from integrations.concordia_local import installed_profile,local_endpoint,_tag
+        from concordia.contrib.language_models.ollama.ollama_model import OllamaLanguageModel
+        import ollama
+        # The critic does not need an embedding model. Verify the one
+        # installed artifact before and after the read-only request.
+        profile=installed_profile(a.model,a.model)
+        model=OllamaLanguageModel(_tag(a.model),system_message=
+            "Act as a critical editor. Return only the requested JSON, not prose.")
+        model._client=ollama.Client(host=local_endpoint(),timeout=180)
+        plan=read(a.plan)
+        if set(plan)!={"direction","continuity"}:
+            raise ValueError("Expected reviewed direction and continuity plan")
+        result=propose_model_assessment(context,read(a.brief),read(a.draft),
+            model=model,scope="synthetic",**plan)
+        if installed_profile(a.model,a.model)!=profile:
+            raise ValueError("Local critic artifact changed during review")
+        status=result["packet"]["status"]
     else:
         result=readout(read(a.pair),context,read(a.brief),read(a.receipt))
         status=result["status"]

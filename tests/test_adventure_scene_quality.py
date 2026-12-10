@@ -177,3 +177,31 @@ class SagaQualityTests(unittest.TestCase):
             self.assessment[k]["verdict"]="fail"
         result=self.run_review()
         self.assertEqual(result["failed"],["character_discovery","felt_danger"])
+
+
+    def test_separate_model_critic_can_reject_but_not_approve_publication(self):
+        import json
+        from integrations.adventure_scene_quality import propose_model_assessment
+        result={"brief_hash":self.brief["hash"],"draft_hash":digest(self.draft),
+            "assessment":copy.deepcopy(self.assessment),"witness_performance":self.performances}
+        class Critic:
+            def __init__(self): self.prompts=[]
+            def sample_text(self,prompt,**kwargs):
+                self.prompts.append(prompt)
+                return json.dumps(result)
+        model=Critic()
+        args=dict(model=model,direction=self.direction,continuity=self.continuity,scope="synthetic")
+        p=propose_model_assessment(self.context,self.brief,self.draft,**args)["packet"]
+        self.assertEqual(p["status"],"model_pass_proposal")
+        self.assertFalse(p["publication_allowed"])
+        self.assertNotIn("native_review",p)
+        self.assertIn("A bell rang before the departure.",model.prompts[0])
+        self.assertIn("Attempt to disprove",model.prompts[0])
+        result["assessment"]["felt_danger"]["verdict"]="fail"
+        p=propose_model_assessment(self.context,self.brief,self.draft,**args)["packet"]
+        self.assertEqual(p["status"],"model_rejected")
+        self.assertEqual(p["failed"],["felt_danger"])
+        self.assertFalse(p["world_changed"])
+        result["draft_hash"]="wrong"
+        with self.assertRaisesRegex(ValueError,"another draft"):
+            propose_model_assessment(self.context,self.brief,self.draft,**args)
