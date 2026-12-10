@@ -5,6 +5,9 @@ on:
     branches: [integration/concordia-talemate]
     paths:
       - integrations/talemate_provider.py
+      - integrations/adventure_talemate_scene.py
+      - scripts/native_scene_handoff.py
+      - tests/native_talemate_scene.py
       - integrations/adventure_talemate_knowledge.py
       - integrations/adventure_transport.py
       - scripts/native_notice_handoff.py
@@ -48,3 +51,12 @@ jobs:
         run: |
           cp ../../tests/native_talemate_notice.py tests/test_edward_native_notice.py
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_notice.py
+      - name: Native Adventure resolved turn and review boundary
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_scene_handoff --out "${{ runner.temp }}/native-scene.json"
+      - name: Native Talemate real prompt rendering on reviewed scene
+        working-directory: vendor/talemate
+        env:
+          EDWARD_SCENE_HANDOFF: "${{ runner.temp }}/native-scene.json"
+        run: |
+          cp ../../tests/native_talemate_scene.py tests/prompts/test_edward_native_scene.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_native_scene.py
