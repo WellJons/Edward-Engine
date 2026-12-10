@@ -680,3 +680,86 @@ class MilitaryTests(unittest.TestCase):
             if stock: stock.close()
             if clone: clone.bus.close()
             close(s)
+
+
+    def test_native_same_world_successor_human_turn_and_restore(self):
+        import copy
+        from scripts.native_session_rehearsal import initial,snapshot,close,factory,FIRST
+        from integrations.adventure_turn_review import prepare_successor,_native_ledger
+        from integrations.adventure_successor import prepare_handoff,stage_ledger_projection
+        from integrations.adventure_successor_session import migrate
+        from integrations.adventure_checkpoint import restore
+        from integrations.adventure_physical import deceased
+        from integrations.adventure_talemate_scene import export_reviewed_turn,_entry
+        from examples.adventure.roster_manager import add_memory_direct,extract_entity_memories
+        source=initial([])
+        successor=resumed=None
+        try:
+            sim,res,_,_,_=source
+            w=sim.ledger
+            former=w.player_name
+            actor="Tarin"
+            add_memory_direct(sim.player_entity,"FORMER_CONTROL_SECRET_916")
+            add_memory_direct(sim.roster.get_live_entity(actor),"SUCCESSOR_PERSONAL_MEMORY_916")
+            add_memory_direct(sim.roster.get_live_entity("Mera"),"UNRELATED_MEMORY_916")
+            w.set_world_fact("fixture.retained.world","same world")
+            res.ledger.deposit("body:tarin","food",3)
+            w.advance_clock(5)
+            phys=source[2].physical
+            phys.record_condition(id="integration-test-control-illness",actor=former,
+                kind="illness",origin="fixture terminal illness",description="Fixture condition.",
+                blocks=["walk"],prevents_movement=True,evidence="fixture",min_recovery_minutes=120)
+            phys.record_condition_death(sim,id="integration-test-control-death",
+                condition="integration-test-control-illness",evidence="fixture",scope="synthetic")
+            base=snapshot(source)
+            selection=prepare_successor(base,successor=actor,scope="synthetic")
+            handoff=prepare_handoff(base,selection=selection,scope="synthetic")
+            kw=dict(selection=selection,handoff=handoff,inventory=["Tarin's rope"],
+                status="Reviewed condition.",reviewer="fixture independent migration review",scope="synthetic")
+            projection=stage_ledger_projection(base,**kw)
+            with self.assertRaises(ValueError):
+                migrate(base,projection,**(kw|{"inventory":["former player's cloak"]}))
+            actions=[FIRST]
+            successor=migrate(base,projection,**kw,factory=lambda:factory(actions,player_name=actor))
+            new=successor[0]
+            self.assertEqual(new.ledger.player_name,actor)
+            self.assertTrue(deceased(new.ledger,former))
+            self.assertEqual(new.ledger.clock_minutes,base["packet"]["minute"])
+            self.assertEqual(new.ledger.to_dict()["world_facts"]["fixture.retained.world"],"same world")
+            memory=str(extract_entity_memories(new.player_entity))
+            self.assertIn("SUCCESSOR_PERSONAL_MEMORY_916",memory)
+            self.assertNotIn("FORMER_CONTROL_SECRET_916",memory)
+            self.assertNotIn("UNRELATED_MEMORY_916",memory)
+            self.assertIn("UNRELATED_MEMORY_916",str(extract_entity_memories(new.roster.get_live_entity("Mera"))))
+            self.assertIsNone(new.roster.get_live_entity(actor))
+            self.assertEqual(successor[1].ledger.stock("body:tarin","food"),3)
+            self.assertEqual(successor[1].ledger.stock("body:player","food"),4)
+            before=new.player_steps_completed
+            new.play(max_steps=before+1,verbose=False)
+            self.assertEqual(actions,[])
+            self.assertEqual(new.player_steps_completed,before+1)
+            final=snapshot(successor)
+            self.assertGreater(final["packet"]["minute"],base["packet"]["minute"])
+            log=new.ledger.get_narrative_log()
+            action=[e for e in log if e["kind"]=="player_action"][-1]
+            self.assertEqual((action["actor"],action["text"]),(actor,FIRST))
+            consequences={e["id"]:digest(_entry(e)) for e in log if e["id"]>action["id"]
+                and e["kind"]=="scene_resolution"}
+            self.assertTrue(consequences)
+            view=export_reviewed_turn(new,run_id="integration-test-successor-turn",
+                action_id=action["id"],reviewed_hashes=consequences,scope="synthetic")
+            self.assertEqual(view["packet"]["viewer"],actor)
+            self.assertNotIn("FORMER_CONTROL_SECRET_916",str(view))
+            self.assertNotIn("UNRELATED_MEMORY_916",str(view))
+            self.assertEqual(w.player_name,former)
+            self.assertEqual(w.clock_minutes,base["packet"]["minute"])
+            resumed=restore(final,factory=lambda:factory([],player_name=actor),scope="synthetic")
+            self.assertEqual(resumed[0].ledger.player_name,actor)
+            self.assertTrue(deceased(resumed[0].ledger,former))
+            self.assertIn("SUCCESSOR_PERSONAL_MEMORY_916",str(extract_entity_memories(resumed[0].player_entity)))
+            self.assertEqual(resumed[0].ledger.clock_minutes,final["packet"]["minute"])
+            self.assertEqual(_native_ledger(final["packet"])["player_inventory"],["Tarin's rope"])
+        finally:
+            if resumed: close(resumed)
+            if successor: close(successor)
+            close(source)
