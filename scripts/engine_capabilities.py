@@ -1,7 +1,7 @@
 """Read-only pinned engine discovery and Astra capability routing."""
 import argparse
 import json
-from integrations.engine_capabilities import (catalog,discover,inspect_source,verify_catalog,request,ask_astra,qualify,qualify_selection,NEEDS)
+from integrations.engine_capabilities import (catalog,discover,inspect_source,verify_catalog,request,ask_astra,qualify,qualify_selection,research_astra,NEEDS)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -27,6 +27,13 @@ def main():
     a.add_argument("--bridge",required=True)
     a.add_argument("--timeout",type=int,default=45)
     a.add_argument("--qualify",action="store_true",help="Run the selected fixed upstream test suite, if registered")
+    r=sub.add_parser("astra-research",help="Discover a capability absent from the curated catalog")
+    r.add_argument("engine",choices=("concordia","talemate"))
+    r.add_argument("--prefix",required=True)
+    r.add_argument("--topic",required=True,help="Public technical topic only, never private story context")
+    r.add_argument("--offset",type=int,default=0)
+    r.add_argument("--bridge",required=True)
+    r.add_argument("--timeout",type=int,default=45)
     args=parser.parse_args()
     if args.command=="catalog": result=catalog()
     elif args.command=="verify": result=verify_catalog()
@@ -38,10 +45,15 @@ def main():
     else:
         from providers.astra.client import AstraClient
         if not 0<=args.timeout<=180: parser.error("timeout must be 0..180")
-        result=ask_astra(AstraClient(args.bridge),args.need,scope="synthetic",timeout=args.timeout)
-        if args.qualify and result.get("packet",{}).get("status") in ("existing_adapter","integration_required"):
-            result={"selection":result,"qualification":qualify_selection(
-                request(args.need,scope="synthetic"),result)}
+        client=AstraClient(args.bridge)
+        if args.command=="astra-research":
+            result=research_astra(client,args.engine,prefix=args.prefix,topic=args.topic,
+                offset=args.offset,scope="synthetic",timeout=args.timeout)
+        else:
+            result=ask_astra(client,args.need,scope="synthetic",timeout=args.timeout)
+            if args.qualify and result.get("packet",{}).get("status") in ("existing_adapter","integration_required"):
+                result={"selection":result,"qualification":qualify_selection(
+                    request(args.need,scope="synthetic"),result)}
     print(json.dumps(result,ensure_ascii=False,indent=2))
 
 if __name__=="__main__":

@@ -90,3 +90,43 @@ class EngineCapabilityTests(unittest.TestCase):
             for raw in ('<testsuite/>','<testsuite><testcase classname="a" name="one"/><testcase classname="a" name="one"/></testsuite>'):
                 f.write_text(raw)
                 with self.assertRaises(ValueError): _qualification_counts(f)
+
+
+    def test_astra_can_discover_unregistered_native_symbol_in_two_steps(self):
+        import json
+        from integrations.engine_capabilities import research_astra
+        path="src/talemate/agents/extra.py"
+        other="src/talemate/agents/other.py"
+        page={"engine":"talemate","commit":"fixture","total":2,"paths":[path,other],"next_offset":None}
+        source={"engine":"talemate","commit":"fixture","path":path,"source_hash":"fixture",
+            "doc":"Example","functions":[],"classes":[{"name":"Feature","methods":["perform"],"doc":""}]}
+        class Client:
+            def __init__(self): self.ids=[]
+            def submit(self,ident,prompt,*,scope):
+                self.ids.append(ident)
+                self.input=json.loads(prompt.split("\n",1)[1])
+                self.scope=scope
+            def json_result(self,ident,timeout):
+                if ident.startswith("cap-scan-"):
+                    return {"request_hash":self.input["hash"],"paths":[path]}
+                return {"inspection_hash":self.input["hash"],"path":path,
+                    "symbol":"Feature.perform","reason":"Original feature may address the technical need."}
+        c=Client()
+        with patch("integrations.engine_capabilities.discover",return_value=page),patch(
+            "integrations.engine_capabilities.inspect_source",return_value=source) as inspect:
+            r=research_astra(c,"talemate",prefix="src/talemate/agents/",topic="example capability",scope="synthetic")
+            inspect.assert_called_once_with("talemate",path)
+        self.assertEqual(len(c.ids),2)
+        self.assertEqual(r["packet"]["symbol"],"Feature.perform")
+        self.assertEqual(r["packet"]["status"],"discovered_candidate")
+        self.assertFalse(r["packet"]["live_enabled"])
+
+    def test_discovery_cannot_inspect_unoffered_paths_or_invent_symbol(self):
+        from integrations.engine_capabilities import _selected_sources,_discovery_result,_seal
+        b=_seal({"scope":"synthetic","topic":"fixture","page":{"engine":"talemate","paths":["a.py"]}})
+        with self.assertRaises(ValueError):
+            _selected_sources(b,{"request_hash":b["hash"],"paths":["evil.py"]})
+        i=_seal({"sources":[{"path":"a.py","functions":["real"],"classes":[]}]})
+        with self.assertRaisesRegex(ValueError,"Symbol was not found"):
+            _discovery_result(i,{"inspection_hash":i["hash"],"path":"a.py","symbol":"imagined",
+                "reason":"This is a fictional feature."})
