@@ -146,7 +146,7 @@ def generate(*,rollover=False):
         if rollover:
             # Fill the original native journal, not a fabricated JSON log.
             # All filler entries are private director diagnostics.
-            for i in range(1990):
+            for i in range(1999-len(s[0].ledger.get_narrative_log())):
                 s[0].ledger.append_narrative_entry(kind='diagnostic_private',actor='Fixture',text=f'PRIVATE_ARCHIVE_FILLER_{i}')
         checkpoint=snapshot(s)
     finally:
