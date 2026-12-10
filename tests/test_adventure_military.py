@@ -288,3 +288,64 @@ class MilitaryTests(unittest.TestCase):
             if arrived: close(arrived)
             if traveling: close(traveling)
             close(s)
+
+
+    def test_native_civilian_consequences_require_mapping_and_persist_without_military_stock_change(self):
+        from scripts.native_session_rehearsal import initial,snapshot,close,factory
+        from integrations.adventure_checkpoint import restore
+        from integrations.adventure_talemate_scene import _entry
+        from integrations.adventure_civilian_consequences import stage_civilian_effect
+        from integrations.adventure_turn_review import advance_world_step
+        s=initial([])
+        other=None
+        try:
+            sim,res,_,_,macro=s
+            w=sim.ledger
+            loc=w.player_location_id
+            civ=macro._context.planet.civ
+            polity=next(iter(civ.polities))
+            population=civ.polities[polity].population
+            grain=civ.stock(polity,"grain")
+            self.assertGreater(grain,0)
+            event=w.append_narrative_entry(kind="scene_resolution",actor=w.player_name,
+                text="Fixture: reviewed civilian agricultural disruption and grain loss.",
+                location_id=loc)
+            kw=dict(source_id=event["id"],source_hash=digest(_entry(event)),polity=polity,
+                harvest_loss=0.25,cycles=2,civilian_death_fraction=0,
+                grain_loss=grain/4,reviewer="fixture: independent civilian-only outcome",scope="synthetic")
+            with self.assertRaises(ValueError):
+                stage_civilian_effect(snapshot(s),**kw)
+            w.set_world_fact("edward.civilian.polity."+loc,polity)
+            base=snapshot(s)
+            for bad in (kw|{"source_hash":"wrong"},kw|{"grain_loss":grain+1},
+                        kw|{"cycles":0},kw|{"scope":"canonical"}):
+                with self.assertRaises(ValueError):
+                    stage_civilian_effect(base,**bad)
+            result=stage_civilian_effect(base,**kw)["packet"]
+            self.assertFalse(result["publication_allowed"])
+            self.assertEqual(result["receipt"]["after"]["population"],population)
+            self.assertEqual(result["receipt"]["after"]["blight"],[0.25,2])
+            self.assertEqual(civ.stock(polity,"grain"),grain)
+            self.assertEqual(base["packet"]["physical"],result["world"]["packet"]["physical"])
+            self.assertEqual(base["packet"]["resources"],result["world"]["packet"]["resources"])
+            self.assertEqual(base["packet"]["minute"],result["world"]["packet"]["minute"])
+            other=restore(result["world"],factory=lambda:factory([]),scope="synthetic")
+            m=other[4]
+            native=m._context.planet.civ
+            self.assertEqual(list(native.polities[polity].blight),[0.25,2])
+            self.assertAlmostEqual(native.stock(polity,"grain"),grain*0.75)
+            self.assertTrue(native.ledger.is_conserved())
+            for key,person in civ.polities.items():
+                if key!=polity:
+                    self.assertEqual(person.population,native.polities[key].population)
+                    self.assertEqual(civ.stock(key,"grain"),native.stock(key,"grain"))
+            self.assertFalse(any("civilian_review" in str(v) for v in other[0].observation_queue.get_all().values()))
+            with self.assertRaises(ValueError):
+                stage_civilian_effect(result["world"],**kw)
+            advance_world_step(other[0],minutes=60,scope="synthetic")
+            snapshot(other)
+            self.assertEqual(m.cycle,1)
+            self.assertEqual(native.polities[polity].blight[1],1)
+        finally:
+            if other: close(other)
+            close(s)
