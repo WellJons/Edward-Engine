@@ -140,3 +140,74 @@ orchestration is covered by mock-based tests. Actual local LLM+DB execution
 is still unverified, and this command prepares but does not invoke Talemate.
 The native Talemate CI test separately feeds the actual viewer-scoped
 adapter output into its native narrator with a deterministic model response.
+
+
+## Current native-first direction and first-play gates (2026-12-10)
+
+The original responsibility boundaries above describe the early hybrid
+experiment. The later user-approved [native-first migration](native-first-migration.md)
+supersedes its choice of the legacy PostgreSQL simulator as the default
+runtime. Adventure is now the primary local simulation, Deep Time is the
+macro candidate with verified shared-clock adapter, Talemate supplies
+story and perspectives, and the old SQL state is a migration/fallback
+source. Do not run both simulators as concurrent authorities.
+
+The checked-out Concordia base is not the final Adventure profile:
+five ordered pinned patches add directed observations, guarded turns,
+location observations, scheduled journeys and terminal NPC lifecycle.
+Use the same profile installer locally and in cross-engine CI:
+
+    python scripts/external_engines.py fetch
+    python scripts/external_engines.py prepare-adventure
+    python scripts/external_engines.py check-adventure
+    python scripts/external_engines.py install-concordia
+    python scripts/external_engines.py install-talemate
+
+The installer verifies both submodule identities and clean real Git index.
+It builds the expected patched tree in a disposable Git index, applies
+only the exact known patches to a pristine tracked worktree, and verifies
+the entire tracked tree afterwards. Repeated preparation is a no-op;
+unexpected tracked edits and partial profiles are refused, not reset.
+Untracked files are not validated or deleted. Do not use a checkout with
+arbitrary untracked executable code. An earlier manually patched partial
+profile requires explicit clean checkout or reviewed migration. No
+credentials, DB writes, model requests or canon imports occur here.
+Actual Windows/macOS environment installation is not proven by this
+source change; it is separate from verifying the patch set.
+
+Current cross-engine tests already exercise a human turn, visible source
+handoff, Talemate native prompt, private report, paired checkpoint and
+independent Concordia restore. Component-level tests cover emotions,
+travel, resources, physical consequences, death and observer boundaries.
+They use synthetic content and deterministic fixture models. The raw
+`scripts/adventure.py` upstream launcher is a diagnostic/example, not the
+fully bound Chronicle session. Do not present it as a playable canonical
+runtime.
+
+First-play work is now prioritized as three gates, not indefinite
+feature expansion:
+
+1. One executable native session entry point: attach the existing
+   adapters, route human-only input, run world turns, review actual
+   consequences, invoke an isolated Talemate narrator and preserve a
+   jointly restorable approved boundary. No autonomous irreversible
+   consequences from unresolved proposals. Verify a multi-turn synthetic
+   session, including rejected action, restore and resumed narration.
+2. On the actual intended local hardware, configure a real model and
+   embeddings, run the original model harness and private NPC contexts,
+   then measure turn latency, consistency, dialogue quality and knowledge
+   leakage. Mock CI is not evidence that local inference is fast or good.
+3. Read Notion protocol and canonical checkpoint privately, map only
+   verified identities, places, abilities, relationships, obligations,
+   and event history, replay representative scenes without publication,
+   compare state and narrative against the source, then request approval
+   for the first live continuation. Keep the legacy state intact.
+
+Full tactical damage simulation, universal laws for every ability,
+global inheritance, advanced visual presentation and full off-screen
+societal coverage can follow the first playable release, provided
+unsupported consequences are explicitly review-gated rather than
+silently invented. Do not replace grounded canon with test fixtures.
+A first release is playable only when the three gates are actually
+verified; passing component tests alone does not establish a percentage
+of completion.
