@@ -15,7 +15,7 @@ LOCK = json.loads((ROOT / "external-engines.lock.json").read_text(encoding="utf-
 ADVENTURE_PATCHES = tuple(ROOT / "patches" / (name + ".patch") for name in (
     "concordia-directed-observations", "concordia-guarded-turns",
     "concordia-location-observations", "concordia-scheduled-journeys",
-    "concordia-terminal-npc",
+    "concordia-terminal-npc", "concordia-offscreen-storylets",
 ))
 
 
