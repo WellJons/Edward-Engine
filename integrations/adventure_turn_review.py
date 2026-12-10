@@ -11,7 +11,7 @@ import re
 from integrations.adventure_checkpoint import validate,_digest
 from integrations.adventure_talemate_checkpoint import (
     validate_session,_match_world,_match_session_world,archive_reviewed_source,
-    append_reviewed_source,pair_session_checkpoint,
+    append_reviewed_source,pair_session_checkpoint,native_journal,match_journal_extension,MAX_SESSION_TURNS,
 )
 from integrations.adventure_talemate_scene import _entry,_KINDS,_reviewed_log_turn
 from core.turns import digest
@@ -20,13 +20,7 @@ RUN="integration-test-native-session"
 
 
 def ledger(checkpoint):
-    p=validate(checkpoint)
-    gm=p["native_adventure"]["game_masters"]
-    found=[m["components"]["context_components"]["__world_ledger__"]
-           for m in gm.values() if "__world_ledger__" in m["components"]["context_components"]]
-    if len(found)!=1 or found[0]["clock_minutes"]!=p["minute"] or found[0]["player_name"]!=p["player"]:
-        raise ValueError("Invalid native world boundary")
-    return p,found[0]["narrative_log"]
+    return native_journal(checkpoint)
 
 
 def _seal(p):
@@ -55,23 +49,30 @@ def stage(world,*,base,action,scope):
     previous=validate_session(base) if base is not None else None
     p,log=ledger(world)
     profile=model_profile(p)
-    actions=[_entry(e) for e in log if e["kind"]=="player_action"]
     history=[t["packet"]["action"] for t in previous["turns"]] if previous else []
-    if (len(actions)!=len(history)+1 or actions[:-1]!=history
-        or actions[-1]["text"]!=action or actions[-1]["actor"]!=p["player"]
-        or len(actions)>8):
-        raise ValueError("Candidate must contain exactly one new chosen human action")
+    revision=len(history)+1
+    if revision>MAX_SESSION_TURNS:
+        raise ValueError("Bounded diagnostic turn limit reached")
     if previous:
         old,old_log=ledger(previous["world"])
-        if (p["player"]!=old["player"] or p["minute"]<old["minute"] or log[:len(old_log)]!=old_log
+        if (p["player"]!=old["player"] or p["minute"]<old["minute"]
             or profile!=model_profile(old)):
-            raise ValueError("Candidate changed approved world journal")
-    latest=actions[-1]
+            raise ValueError("Candidate changed approved world identity")
+        added=match_journal_extension(old_log,log)
+    else:
+        if not log or log[0]["id"]!=1:
+            raise ValueError("First candidate cannot begin after journal eviction")
+        added=log
+    actions=[_entry(e) for e in added if e["kind"]=="player_action"]
+    if (len(actions)!=1 or actions[0]["text"]!=action
+        or actions[0]["actor"]!=p["player"]):
+        raise ValueError("Candidate must contain exactly one new chosen human action")
+    latest=actions[0]
     choices=[_entry(e) for e in log if e["id"]>latest["id"] and e["kind"] in _KINDS]
     if not choices or len(choices)>32:
         raise ValueError("No bounded candidate consequences to review")
     return _seal({"scope":scope,"base":base["sha256"] if base else None,
-        "revision":len(actions),"world":world,"action":action,
+        "revision":revision,"world":world,"action":action,
         "entries":[{"entry":e,"hash":digest(e)} for e in choices]})
 
 
