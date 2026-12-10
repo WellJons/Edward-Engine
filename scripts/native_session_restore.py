@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import io
 import json
+from unittest.mock import patch
 from pathlib import Path
 from integrations.adventure_talemate_checkpoint import validate_session
 from scripts.native_session_rehearsal import REJECTED,INVALID
@@ -13,6 +14,21 @@ def verify(pair):
     data=validate_session(pair)
     before=data["turns"][-1]["packet"]
     original=json.dumps(pair,sort_keys=True,allow_nan=False)
+    # A fixture checkpoint cannot be restored under a different model's
+    # embeddings. Rejection must occur before constructing any LLM client.
+    profile={"mode":"local_ollama","endpoint":"http://127.0.0.1:11434",
+             "model":"diagnostic:latest","model_digest":"a"*64,
+             "embedding_model":"diagnostic-embed:latest","embedding_digest":"b"*64}
+    with patch("integrations.concordia_local.installed_profile",return_value=profile), \
+         patch("integrations.concordia_local.factories") as build:
+        try:
+            propose("Look at the ferry gate.",base=pair,model_name=profile["model"],
+                    embedding_model=profile["embedding_model"])
+        except ValueError as exc:
+            assert "artifacts differ" in str(exc)
+        else:
+            raise AssertionError("Mismatched model was accepted")
+        build.assert_not_called()
     candidate=propose("Look at the ferry gate.",base=pair)
     p=validate_candidate(candidate,pair)
     w,log=ledger(p["world"])
