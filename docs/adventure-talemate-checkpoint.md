@@ -1059,3 +1059,50 @@ Next open items remain remote political delivery through the
 existing transport, real-model qualification, and private
 source-based canonical migration. Do not equate fixture tests
 with a finished story runtime.
+
+
+## Source-bound diplomatic courier and independent recipient choice (2026-12-10)
+
+Previous native review 48592914449 passed (16/16). All four
+workflows at 68db02f passed, including 48593167462 (17/17)
+and 48593167938 (Talemate). The prior historical abstract report
+with a repudiation during transit is now qualified.
+
+ddf81448 extends the existing Warm native Storylet effect seam
+with edward_treaty_dispatch and edward_treaty_reaction; no separate
+scheduler, journal, storage or political engine. The author must
+explicitly choose the authored opportunity and own the exact
+retained accepted treaty receipt. The physical courier is a trusted
+preassigned carrier; no independent courier-consent model here.
+The existing CourierBinding can_start is a read-only structural
+preflight. Actual JourneyBinding and TravelPolicy still own
+route checks and conserved provisions; insufficient stock does
+not commit the ordinary scoped fact or fire the storylet. No
+automatic dispatch at signing; the author may defer. Sealed
+claim reports a past acceptance, not current treaty status.
+
+566fa438 links a recipient choice to an actual delivered custody
+record, native digest, original authored dispatch, fired log and
+retained acceptance hash. Only the exact mapped recipient may
+act. Missing/evicted sources fail closed. No automatic acceptance
+of the report, change in faction standing, or war. The new
+18th native test uses a separate synthetic distant clerk, original
+agent.act/resolve path with a fixture model, defer, insufficient
+supplies, exact provision consumption, native journey, repudiation
+after departure, blocked road, checkpoint/restore, delayed
+delivery and independent recipient defer/acknowledgment.
+
+e8749cf0 presents only the verified historical report to the
+eligible recipient in the original Warm call-to-action. The same
+native exercise exports the actual delivered envelope to the
+independent Talemate process. The existing original disclosure
+and save/load test is parametrized with a diplomatic receipt,
+verifying author, courier, time and private audience. This test
+does not establish real-model story quality. CI 48594602663
+and 48594602720 started; do not mark the new 18th and the new
+cross-engine case passed without actual confirmation.
+
+No changes to main, live DB, PC or canonical story. Autonomous
+courier consent and broader spontaneous report content, response
+actions beyond authored acknowledgement, canonical migration
+and real-model qualification remain open.
