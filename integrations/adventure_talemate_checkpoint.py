@@ -13,6 +13,10 @@ from integrations.adventure_checkpoint import validate as validate_world,_digest
 from integrations.adventure_talemate_scene import checked_turn,_entry
 from core.turns import digest
 
+# Bounded diagnostic archive, not a production unbounded history store.
+MAX_SESSION_TURNS=256
+NATIVE_JOURNAL_LIMIT=2000
+
 
 def _match_world(world_checkpoint,turn,*,historical=False):
     """Pinned native ledger location; validate exact source event identity."""
@@ -157,7 +161,7 @@ async def restore_native_scene(pair,*,scene,scope):
 
 def _session_turns(turns):
     """Bounded diagnostic session, not a second narrative engine."""
-    if not isinstance(turns,list) or not 1<=len(turns)<=8:
+    if not isinstance(turns,list) or not 1<=len(turns)<=MAX_SESSION_TURNS:
         raise ValueError("Expected bounded reviewed turn sequence")
     packets=[checked_turn(t) for t in turns]
     first=packets[0]
@@ -172,18 +176,61 @@ def _session_turns(turns):
     return packets
 
 
+def native_journal(world_checkpoint):
+    w=validate_world(world_checkpoint)
+    gm=w["native_adventure"]["game_masters"]
+    found=[m["components"]["context_components"]["__world_ledger__"]
+           for m in gm.values() if "__world_ledger__" in m["components"]["context_components"]]
+    if len(found)!=1 or found[0]["clock_minutes"]!=w["minute"] or found[0]["player_name"]!=w["player"]:
+        raise ValueError("Invalid native world boundary")
+    log=found[0]["narrative_log"]
+    if (not isinstance(log,list) or len(log)>NATIVE_JOURNAL_LIMIT
+        or any(type(e.get("id")) is not int or e["id"]<1 for e in log)
+        or any(b["id"]!=a["id"]+1 for a,b in zip(log,log[1:]))
+        or (log and log[0]["id"]!=1 and len(log)!=NATIVE_JOURNAL_LIMIT)):
+        raise ValueError("Native journal is not a contiguous retained suffix")
+    return w,log
+
+
 def _match_session_world(world_checkpoint,turns):
     packets=_session_turns(turns)
-    for i,t in enumerate(turns):
-        _match_world(world_checkpoint,t,historical=i<len(turns)-1)
-    w=validate_world(world_checkpoint)
-    ledger=next(m["components"]["context_components"]["__world_ledger__"]
-                for m in w["native_adventure"]["game_masters"].values()
-                if "__world_ledger__" in m["components"]["context_components"])
-    actual=[_entry(e) for e in ledger["narrative_log"] if e["kind"]=="player_action"]
-    if actual!=[p["action"] for p in packets]:
-        raise ValueError("Unreviewed or missing player turn in saved world")
+    w,log=native_journal(world_checkpoint)
+    if not log:
+        raise ValueError("Missing native journal")
+    first=log[0]["id"]
+    indexed={e["id"]:e for e in log}
+    for p in packets:
+        if p["viewer"]!=w["player"] or p["minute"]>w["minute"]:
+            raise ValueError("World and reviewed turn boundary mismatch")
+        for e in [p["action"],*p["consequences"]]:
+            if e["id"]<first and p is not packets[-1]:
+                # Older sources were validated before eviction when archived.
+                # This is not authentication of an arbitrary re-sealed save.
+                continue
+            if e["id"] not in indexed or _entry(indexed[e["id"]])!=e:
+                raise ValueError("Reviewed source does not match retained native journal")
+    _match_world(world_checkpoint,turns[-1])
+    actual=[_entry(e) for e in log if e["kind"]=="player_action"]
+    if actual!=[p["action"] for p in packets if p["action"]["id"]>=first]:
+        raise ValueError("Unreviewed or missing player turn in retained journal")
     return packets
+
+
+def match_journal_extension(old,new):
+    """Require overlap with the actual prior approved native journal.
+
+    Only front eviction under the original 2000-entry cap is allowed.
+    No gap, rewrite, lost new action, or unobserved whole-window rollover.
+    """
+    if not old or not new:
+        raise ValueError("Missing native journal at continuation")
+    first,last=new[0]["id"],old[-1]["id"]
+    if first>last or new[-1]["id"]<=last or first<old[0]["id"]:
+        raise ValueError("Native journal continuity lost")
+    retained=[e for e in old if e["id"]>=first]
+    if new[:len(retained)]!=retained:
+        raise ValueError("Candidate changed approved world journal")
+    return [e for e in new if e["id"]>last]
 
 
 def _time_message(previous,p):
