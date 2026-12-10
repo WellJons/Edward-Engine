@@ -44,6 +44,8 @@ class ControllerHistoryTests(unittest.TestCase):
         bad=copy.deepcopy(p); bad["attempts"][-1]["controller"]="world"; variants.append(bad)
         bad=copy.deepcopy(p); bad["attempts"][-1]["minute"]=9; variants.append(bad)
         bad=copy.deepcopy(p); bad["controller_epochs"].reverse(); variants.append(bad)
+        bad=copy.deepcopy(p); bad["attempts"].append({"id":"late","actor":"A","controller":"world","minute":10}); variants.append(bad)
+        bad=copy.deepcopy(p); bad["attempts"][-1]["target"]="B"; variants.append(bad)
         for bad in variants:
             with self.assertRaises(ValueError):
                 validate_history(bad,"C",anchor)
