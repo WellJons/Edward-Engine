@@ -63,6 +63,9 @@ def prepare(context,*,witnesses,motifs,previous_pressure,recent_modes):
             or any(not isinstance(i,str) or i not in earlier for i in w["personal_scenes"])):
             raise ValueError("Witness continuity requires actual retained sources and communication profile")
         normalized.append({k:v for k,v in w.items() if k not in ("communication","voice")})
+    expected_speakers={e["actor"] for e in events if e["kind"]=="npc_resolution"}
+    if not expected_speakers <= {w["actor"] for w in normalized}:
+        raise ValueError("Visible native NPC speaker omitted from witness review")
     for m in motifs:
         if (not isinstance(m,dict) or set(m)!={"id","setup_event","payoff_event"}
             or type(m["setup_event"]) is not int or str(m["setup_event"]) not in earlier):
@@ -96,7 +99,7 @@ def review(context,brief,draft,*,direction,continuity,assessment,witness_perform
     c=checked_context(context)
     if not _text(reviewer,3,2000):
         raise ValueError("Explicit reviewer attestation required")
-    if draft.get("history_hash")!=digest(c["prior"]):
+    if not isinstance(draft,dict) or draft.get("history_hash")!=digest(c["prior"]):
         raise ValueError("Draft missing exact reviewed history binding")
     native=review_draft(c["turn"],draft,reviewed_hash=digest(draft),
         evidence=reviewer,scope="synthetic")
@@ -171,3 +174,29 @@ def readout(pair,context,brief,receipt):
         raise ValueError("Changed saga quality approval")
     # Only existing viewer readout, never director-private review material.
     return approved_readout(pair,native)|{"quality_reviewed":True}
+
+
+def prepare_next(context,*,previous_context,previous_brief,previous_receipt,witnesses,motifs):
+    """Derive the next scene's pressure/modes from an exact prior approval.
+
+    Previous emotional momentum must not be reset just because the next
+    request runs in a fresh process. Relevant witnesses/motifs are selected
+    from evidence for the new scene; not every old obligation is payable now.
+    """
+    now=checked_context(context)
+    old=checked_context(previous_context)
+    if now["prior"]!=[*old["prior"],old["turn"]]:
+        raise ValueError("Previous quality review is not the immediate approved predecessor")
+    if (not isinstance(previous_receipt,dict) or set(previous_receipt)!={"packet","hash"}
+        or digest(previous_receipt["packet"])!=previous_receipt["hash"]
+        or previous_receipt["packet"].get("status")!="quality_approved"):
+        raise ValueError("Prior quality approval required")
+    r=previous_receipt["packet"]
+    expected=review(previous_context,previous_brief,r["native_review"]["packet"]["draft"],
+        direction=r["direction"],continuity=r["continuity"],assessment=r["assessment"],
+        witness_performance=r["witness_performance"],reviewer=r["reviewer"])
+    if expected!=previous_receipt:
+        raise ValueError("Changed prior quality approval")
+    modes=[*previous_brief["packet"]["recent_modes"],r["direction"]["mode"]][-5:]
+    return prepare(context,witnesses=witnesses,motifs=motifs,
+        previous_pressure=r["continuity"]["exit_pressure"],recent_modes=modes)
