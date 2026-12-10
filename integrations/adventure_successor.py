@@ -147,3 +147,50 @@ def review_perspective(world,handoff,*,selection,reviewed_hashes,reviewer,scope,
             "status":"reviewed_private_perspective","publication_allowed":False})
     finally:
         bus.close()
+
+
+def stage_ledger_projection(world,*,selection,handoff,inventory,status,reviewer,scope):
+    """Prepare a private native ledger identity projection, not a live session.
+
+    Adventure stores human inventory/status separately from NPC records.
+    These values require exact independent review of the successor's own
+    belongings and condition; missing data is not inherited from the old
+    protagonist. A retired technical identity keeps original death and
+    physical receipt references valid. The old player archive and NPC
+    identity stay in the private migration receipt, never in model prose.
+    Native bus/GM/scheduler bindings are NOT reconfigured by this function.
+    """
+    from integrations.adventure_control_history import KEY,stage_history
+    from examples.adventure.world_ledger import NpcRecord,NpcTier
+    if (scope!="synthetic" or not isinstance(inventory,list) or len(inventory)>256
+        or any(not isinstance(x,str) or not x.strip() or len(x)>256 for x in inventory)
+        or not isinstance(status,str) or not status.strip() or len(status)>2000
+        or not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>500):
+        raise ValueError("Explicit independently reviewed successor belongings and condition required")
+    history=stage_history(world,selection=selection,handoff=handoff,scope=scope)
+    p=world["packet"]
+    old=p["player"]
+    actor=handoff["packet"]["actor"]
+    ledger=copy.deepcopy(_native_ledger(p))
+    npc=ledger["npcs"].pop(actor)
+    if old in ledger["npcs"]:
+        raise ValueError("Former player already has a conflicting NPC identity")
+    death=next(d for d in p["physical"]["deaths"] if d["actor"]==old)
+    retired=NpcRecord(name=old,role_summary="Retired former player identity",
+        goal="No active goals: deceased.",traits="Technical terminal record; not an acting NPC.",
+        location_id=death["place"],tier=NpcTier.DEAD)
+    ledger["npcs"][old]=retired.to_dict()
+    receipt={"former":old,"successor":actor,"minute":p["minute"],
+        "former_location":ledger["player_location_id"],
+        "former_inventory":copy.deepcopy(ledger["player_inventory"]),
+        "former_status":ledger["player_status"],"former_world":world["sha256"],
+        "successor_npc_record":npc,"successor_inventory":copy.deepcopy(inventory),
+        "successor_status":status,"reviewer":reviewer}
+    ledger.update(player_name=actor,player_location_id=npc["location_id"],
+        player_inventory=copy.deepcopy(inventory),player_status=status)
+    ledger["world_facts"][KEY]=history["packet"]["anchor"]
+    ledger["world_facts"]["edward.successor.retirement."+digest({"former":old,"world":world["sha256"]})]=digest(receipt)
+    return _seal({"scope":scope,"base":world["sha256"],"handoff":handoff["hash"],
+        "actor":actor,"ledger":ledger,"physical":history["packet"]["physical"],
+        "receipt":receipt,"history":history["hash"],"status":"ledger_projection_prepared",
+        "controller_migrated":False,"publication_allowed":False})
