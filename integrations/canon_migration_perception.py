@@ -46,7 +46,7 @@ def review_encounter(capture,identities,source,*,decisions,reviewer):
     labels=set()
     for d in decisions:
         if not isinstance(d,dict) or set(d)!={"actor","candidate_hash","public_label","name_known",
-                "access","comprehension","evidence"}:
+                "access","comprehension","evidence","translation_sources"}:
             raise ValueError("Exact reviewed encounter disposition required")
         a=by_id.get(d["actor"])
         label=d["public_label"]
@@ -64,10 +64,18 @@ def review_encounter(capture,identities,source,*,decisions,reviewer):
             raise ValueError("Nonverbal source must remain nonverbal")
         if a["speech_mode"]=="ancient_language" and d["comprehension"]=="direct":
             raise ValueError("Ancient language requires separate confirmed comprehension")
+        ts=d["translation_sources"]
+        if (not isinstance(ts,list) or any(not isinstance(k,str) or k not in by_id or k==a["actor"] for k in ts)
+            or len(set(ts))!=len(ts) or (ts and (d["access"]!="same_room" or d["comprehension"]!="direct"))):
+            raise ValueError("Invalid reviewed translation bridge")
         if not d["name_known"] and _contains_identity(label,a):
             raise ValueError("Hidden identity in player-facing label")
         reviewed[a["actor"]]=a|d
         labels.add(label.casefold())
+    for a in reviewed.values():
+        if any(k not in reviewed or reviewed[k]["access"]!="same_room"
+               or reviewed[k]["comprehension"] not in ("translation_required","unknown") for k in a["translation_sources"]):
+            raise ValueError("Translation bridge must target a reviewed local utterance source")
     return _seal({"capture":capture["hash"],"source":source["hash"],"identities":identities["hash"],
         "boundary":source["packet"]["boundary"],"decisions":decisions,"reviewer":reviewer,
         "actors":[reviewed[k] for k in sorted(reviewed)],"status":"private_reviewed_encounter",
@@ -115,10 +123,11 @@ def bind_encounter(capture,identities,plan,source,review,*,scope):
         if (reviewed["native_name"]!=a["native_name"]
             or (reviewed["access"] in ("same_room","adjacent_visible") and a["location"]!=p["player_location"])):
             raise ValueError("Native placement differs from reviewed encounter")
-    # Include explicitly withheld identities even for unplaced actors.
-    # An unreviewed NPC may not silently become publicly known by default.
+    # An absent actor is not automatically unknown: old companions may
+    # be mentioned in a local conversation. Explicitly hidden names remain
+    # protected even when the actor is not seeded.
     hidden=[a for a in source["packet"]["candidates"] if a["controller"]=="world"
-        and (a["actor"] not in actors or not actors[a["actor"]]["name_known"])]
+        and (a["name_disclosed"] is False or (a["actor"] in actors and not actors[a["actor"]]["name_known"]))]
     return _seal({"scope":scope,"capture":capture["hash"],"plan":plan["hash"],
         "source":source["hash"],"review":review,"hidden":hidden,
         "status":"private_fixed_encounter_policy","canonical_activation_allowed":False})
@@ -144,7 +153,7 @@ def bind_source_draft(capture,identities,draft,*,reviewer):
     decisions=[]
     source_keys={"actor","grounding_source_id","grounding_source_hash","source_location","location_detail",
         "speech_mode","name_disclosed"}
-    decision_keys={"public_label","name_known","access","comprehension","evidence"}
+    decision_keys={"public_label","name_known","access","comprehension","evidence","translation_sources"}
     for row in draft["actors"]:
         if not isinstance(row,dict) or set(row)!=source_keys|decision_keys:
             raise ValueError("Exact source-bound encounter draft required")
