@@ -191,6 +191,8 @@ def qualify(capability,*,scope,python=None,timeout=300):
     import contextlib
     import sys
     import tempfile
+    import tarfile
+    import os
     from pathlib import Path
     from scripts.external_engines import check,concordia_python
     from scripts.native_session import talemate_python,worker_env
@@ -214,10 +216,38 @@ def qualify(capability,*,scope,python=None,timeout=300):
     # Use only the original registered module paths. No model-selected pytest
     # options or arbitrary imports. Native dependencies must already exist.
     with tempfile.TemporaryDirectory(prefix="edward-capability-") as directory:
-        report=Path(directory)/"junit.xml"
+        temp=Path(directory)
+        report=temp/"junit.xml"
+        # Run against a disposable copy of the exact upstream source. The
+        # installed environment supplies dependencies, not writable scene
+        # files. Explicit import roots select this checkout rather than the
+        # editable source in the production vendor directory.
+        checkout=temp/"source"
+        checkout.mkdir()
+        archive=temp/"pinned.tar"
+        subprocess.run(["git","archive","--format=tar","--output="+str(archive),
+            LOCK[engine]["commit"]],cwd=root,check=True,timeout=60)
+        with tarfile.open(archive) as tf:
+            tf.extractall(checkout,filter="data")
+        home=temp/"home"
+        home.mkdir()
+        env=worker_env(os.pathsep.join(map(str,(checkout/"src",checkout))))
+        for key in ("HOME","USERPROFILE","APPDATA","LOCALAPPDATA","XDG_CONFIG_HOME",
+                    "XDG_CACHE_HOME","XDG_DATA_HOME","TMP","TEMP","TMPDIR"):
+            env[key]=str(home)
+        env["PYTHONDONTWRITEBYTECODE"]="1"
+        # Import location is checked before running the native suite. This
+        # avoids accidentally exercising a different editable checkout.
+        module="concordia" if engine=="concordia" else "talemate"
+        origin=subprocess.run([str(py),"-c",
+            "import importlib.util,sys,pathlib; s=importlib.util.find_spec(sys.argv[1]); "
+            "assert s is not None; p=pathlib.Path(sys.argv[2]).resolve(); "
+            "paths=([s.origin] if s.origin and s.origin!='namespace' else list(s.submodule_search_locations or [])); "
+            "assert paths and all(pathlib.Path(x).resolve().is_relative_to(p) for x in paths)",
+            module,str(checkout)],cwd=checkout,env=env,check=True,timeout=30)
         run=subprocess.run([str(py),"-m","pytest","-o","addopts=","-p","no:cacheprovider",
-            "-q","--junitxml",str(report),*tests],cwd=root,
-            env=worker_env(root),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+            "-q","--junitxml",str(report),*tests],cwd=checkout,
+            env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
             timeout=timeout,check=False,text=True,encoding="utf-8",errors="replace")
         counts=_qualification_counts(report) if report.is_file() else {"passed":0,"failed":0,"skipped":0}
     with contextlib.redirect_stdout(sys.stderr):
@@ -225,6 +255,10 @@ def qualify(capability,*,scope,python=None,timeout=300):
     if catalog()!=c:
         raise ValueError("Capability catalog changed during qualification")
     ok=run.returncode==0 and counts["passed"]>0 and counts["failed"]==counts["skipped"]==0
+    if not ok:
+        # Only synthetic test output. Never send this log back through the
+        # shared model bridge; preserve the bounded diagnostic for the host.
+        print(run.stdout[-8000:],file=sys.stderr)
     return _seal({"scope":scope,"catalog_hash":c["hash"],"capability":capability,
         "engine":engine,"commit":LOCK[engine]["commit"],"source_hash":source["source_hash"],
         "tests":list(tests),"counts":counts,"exit_code":run.returncode,

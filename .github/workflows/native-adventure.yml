@@ -53,6 +53,7 @@ jobs:
         run: |
           python -m scripts.engine_capabilities qualify wildfire --python "$(command -v python)" > "$RUNNER_TEMP/wildfire-capability.json"
           python -m scripts.engine_capabilities qualify treaties --python "$(command -v python)" > "$RUNNER_TEMP/treaties-capability.json"
+          cat "$RUNNER_TEMP/wildfire-capability.json" "$RUNNER_TEMP/treaties-capability.json"
           python -c "import json,os,pathlib; p=pathlib.Path(os.environ['RUNNER_TEMP']); assert all(json.loads((p/(x+'-capability.json')).read_text())['packet']['status']=='upstream_tests_passed' for x in ('wildfire','treaties'))"
       - name: Native Deep Time macro-economy and geography tests
         working-directory: vendor/concordia

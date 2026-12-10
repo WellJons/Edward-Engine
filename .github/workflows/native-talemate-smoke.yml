@@ -48,6 +48,7 @@ jobs:
         run: |
           python -m scripts.engine_capabilities qualify character-progression > "$RUNNER_TEMP/progression-capability.json"
           python -m scripts.engine_capabilities qualify editor-checks > "$RUNNER_TEMP/editor-capability.json"
+          cat "$RUNNER_TEMP/progression-capability.json" "$RUNNER_TEMP/editor-capability.json"
           python -c "import json,os,pathlib; p=pathlib.Path(os.environ['RUNNER_TEMP']); assert all(json.loads((p/(x+'-capability.json')).read_text())['packet']['status']=='upstream_tests_passed' for x in ('progression','editor'))"
       - name: Test native narrator on upstream isolated scene fixture
         working-directory: vendor/talemate
