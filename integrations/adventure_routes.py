@@ -43,6 +43,8 @@ class RouteBinding:
         self.world = world
         self._routes = {}
         self._active = None
+        self._player_permit = None
+        self._last_rejection = None
         self._closed = False
         with world.lock:
             for route in routes:
@@ -106,34 +108,98 @@ class RouteBinding:
             raise RouteViolation("Destination is not an unambiguous existing exit")
         return matches.pop()
 
-    def _apply_delta(self, delta, *, acting_entity, narrative_event, record_in_narrative_log=True):
+    def _inspect_delta(self, delta, actor):
+        """Check the existing native delta before any clock or map mutation."""
         if not isinstance(delta, Mapping):
             raise RouteViolation("Invalid world delta")
+        if self._closed:
+            raise RouteViolation("Route binding is closed")
+        origin = self._origin(actor)
+        if delta.get("new_exits"):
+            raise RouteViolation("Unreviewed map change")
+        minutes = delta.get("advance_minutes", 2)
+        if type(minutes) is not int or minutes < 1:
+            raise RouteViolation("Invalid elapsed world time")
+        candidate = delta.get("move_to")
+        if candidate is None or candidate == "":
+            return None
+        target = self._target(origin, candidate)
+        route = self._routes.get((origin,target))
+        if route is None or not route.open:
+            raise RouteViolation("Route is unknown or closed")
+        if minutes < route.minutes:
+            raise RouteViolation("Elapsed time cannot cover this route")
+        return route
+
+    def authorize_player_move(self, action, destination):
+        """Trusted caller explicitly approves one human action and route.
+
+        No model, NPC or substring heuristic may issue this permission.
+        The interactive caller must establish actual user intent. Direct
+        apply_delta calls remain trusted diagnostic operations.
+        """
+        if not isinstance(action,str) or not action.strip() or len(action)>16000:
+            raise RouteViolation("Exact nonempty player action required")
         with self.world.lock:
-            if self._closed:
-                raise RouteViolation("Route binding is closed")
-            # Native frontier may propose new locations, but a model delta
-            # cannot authorize a new physical route. Trusted map updates
-            # should use a separate reviewed path.
-            if delta.get("new_exits"):
-                raise RouteViolation("Unreviewed map change")
-            minutes = delta.get("advance_minutes", 2)
-            if type(minutes) is not int or minutes < 1:
-                raise RouteViolation("Invalid elapsed world time")
-            candidate = delta.get("move_to")
-            if candidate is None or candidate == "":
+            if self._closed or self._active is not None or self._player_permit is not None:
+                raise RouteViolation("Another route authorization is active")
+            origin=self._origin(self.world.player_name)
+            target=self._target(origin,destination)
+            route=self._routes.get((origin,target))
+            if route is None or not route.open:
+                raise RouteViolation("Route is unknown or closed")
+            self._player_permit=(action.strip(),origin,target)
+            return route
+
+    def take_player_move(self, action):
+        """Consume once, even on mismatch or a newly blocked route."""
+        with self.world.lock:
+            permit,self._player_permit=self._player_permit,None
+            if permit is None:
+                return None
+            expected,origin,target=permit
+            route=self._routes.get((origin,target))
+            if (action.strip()!=expected or self._origin(self.world.player_name)!=origin
+                or route is None or not route.open):
+                return None
+            return route
+
+    @property
+    def last_rejection(self):
+        with self.world.lock:
+            return dict(self._last_rejection) if self._last_rejection else None
+
+    def review_foreground(self, delta, actor, approved_target):
+        """Return a rejection reason or None at the actual resolver boundary.
+
+        Must run in the same world lock as apply_delta. A rejected proposal
+        is never partially committed or sent to the player as a world event.
+        NPC movement is subject to routes/time too; remote NPCs cannot alter
+        the player's inventory or status through the native global fields.
+        """
+        with self.world.lock:
+            try:
+                route=self._inspect_delta(delta,actor)
+                if actor==self.world.player_name and route is not None and route.destination!=approved_target:
+                    raise RouteViolation("Movement not authorized by the player")
+                if (actor!=self.world.player_name and self._origin(actor)!=self.world.player_location_id
+                    and any(delta.get(k) for k in ("add_inventory","remove_inventory","player_status"))):
+                    raise RouteViolation("Remote NPC cannot directly modify player state")
+            except RouteViolation as err:
+                self._last_rejection={"actor":actor,"reason":str(err),"minute":self.world.clock_minutes}
+                return str(err)
+            return None
+
+    def _apply_delta(self, delta, *, acting_entity, narrative_event, record_in_narrative_log=True):
+        with self.world.lock:
+            route = self._inspect_delta(delta,acting_entity)
+            if route is None:
                 return self._original_delta(delta, acting_entity=acting_entity,
                     narrative_event=narrative_event,
                     record_in_narrative_log=record_in_narrative_log)
             if self._active is not None:
                 raise RouteViolation("Nested unresolved movement")
-            origin = self._origin(acting_entity)
-            target = self._target(origin, candidate)
-            route = self._routes.get((origin,target))
-            if route is None or not route.open:
-                raise RouteViolation("Route is unknown or closed")
-            if minutes < route.minutes:
-                raise RouteViolation("Elapsed time cannot cover this route")
+            origin,target=route.origin,route.destination
             self._active = (acting_entity,origin,target,self.world.clock_minutes,route.minutes)
             try:
                 # The stock resolver advances native world time before invoking
@@ -157,6 +223,8 @@ class RouteBinding:
 
     def snapshot_routes(self):
         with self.world.lock:
+            if self._player_permit is not None or self._active is not None:
+                raise RouteViolation("Cannot save an unconsumed player movement permit")
             return [{"origin":r.origin,"destination":r.destination,
                      "minutes":r.minutes,"open":r.open}
                     for _,r in sorted(self._routes.items())]
@@ -170,4 +238,5 @@ class RouteBinding:
             self.world.apply_delta = self._original_delta
             self.world.move_entity = self._original_move
             self.world._edward_route_binding = None
+            self._player_permit = None
             self._closed = True

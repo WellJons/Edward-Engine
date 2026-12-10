@@ -1,0 +1,103 @@
+diff --git a/examples/adventure/adventure_specific_components.py b/examples/adventure/adventure_specific_components.py
+--- a/examples/adventure/adventure_specific_components.py
++++ b/examples/adventure/adventure_specific_components.py
+@@ -1648,3 +1648,8 @@
+-    pre_move_target_id = ''
+-    if is_player:
+-      current_node = self._ledger.get_location(loc_id)
++    route_binding = getattr(self._ledger, '_edward_route_binding', None)
++    approved_route = (
++        route_binding.take_player_move(putative_action)
++        if is_player and route_binding is not None else None
++    )
++    pre_move_target_id = ''
++    if is_player and route_binding is None:
++      current_node = self._ledger.get_location(loc_id)
+@@ -1699,2 +1704,11 @@
+-    transition_note = ''
+-    if pre_move_target_id:
++    transition_note = ''
++    if route_binding is not None and is_player:
++      transition_note = (
++          f'Approved route: {approved_route.destination}, minimum '
++          f'{approved_route.minutes} elapsed minutes. Resolve only the chosen '
++          'departure from the origin. Do not narrate destination contents '
++          'before arrival. Movement is not guaranteed.\n'
++          if approved_route is not None else
++          'No approved movement this turn; keep the player in place.\n'
++      )
++    if pre_move_target_id:
+@@ -1931,1 +1945,1 @@
+-    if is_player and pre_move_target_id and not delta.get('move_to'):
++    if route_binding is None and is_player and pre_move_target_id and not delta.get('move_to'):
+@@ -1934,1 +1948,1 @@
+-    elif is_player and delta.get('move_to') and not pre_move_target_id:
++    elif route_binding is None and is_player and delta.get('move_to') and not pre_move_target_id:
+@@ -2033,1 +2047,1 @@
+-      if self._ledger.story.doom.total_minutes >= 600:
++      if route_binding is None and self._ledger.story.doom.total_minutes >= 600:
+@@ -2040,14 +2054,22 @@
+-      for co_npc in self._ledger.npcs_at_location(loc_id):
+-        self._observation_queue.add(
+-            co_npc.name,
+-            f'{actor}: {putative_action.strip()}',
+-            (),
+-        )
+-
+-    narrative_event = self._ledger.break_verbatim_clue_runs(narrative_event)
+-    applied = self._ledger.apply_delta(
+-        delta,
+-        acting_entity=actor,
+-        narrative_event=narrative_event,
+-        record_in_narrative_log=record_in_narrative_log,
+-    )
++    # Apply the existing ledger only after the structured physical proposal
++    # passes the trusted route binding. Rejected text is not a world event.
++    with self._ledger.lock:
++      rejection = (
++          route_binding.review_foreground(
++              delta, actor, approved_route.destination if approved_route else None
++          ) if route_binding is not None else None
++      )
++      if rejection:
++        narrative_event = 'Unresolved proposal; review required.'
++        applied = {'location_id': loc_id, 'moved_to': None, 'story': {}}
++      else:
++        if is_player and putative_action.strip():
++          for co_npc in self._ledger.npcs_at_location(loc_id):
++            self._observation_queue.add(
++                co_npc.name, f'{actor}: {putative_action.strip()}', ()
++            )
++        narrative_event = self._ledger.break_verbatim_clue_runs(narrative_event)
++        applied = self._ledger.apply_delta(
++            delta, acting_entity=actor, narrative_event=narrative_event,
++            record_in_narrative_log=record_in_narrative_log,
++        )
+@@ -2061,2 +2083,2 @@
+-    if self._submind_council is not None:
+-      self._submind_council.on_resolution_complete(
++    if not rejection and self._submind_council is not None:
++      self._submind_council.on_resolution_complete(
+diff --git a/examples/adventure/story_director.py b/examples/adventure/story_director.py
+--- a/examples/adventure/story_director.py
++++ b/examples/adventure/story_director.py
+@@ -5744,3 +5744,7 @@
+-    moved: list[tuple[str, str, str]] = []
+-    with self._ledger.lock:
+-      hour = (self._ledger.clock_minutes % (24 * 60)) // 60
++    moved: list[tuple[str, str, str]] = []
++    with self._ledger.lock:
++      if getattr(self._ledger, '_edward_route_binding', None) is not None:
++        # A routine is an intention, not a completed physical journey.
++        # Defer the stock instantaneous movement until a timed route resolves.
++        return moved
++      hour = (self._ledger.clock_minutes % (24 * 60)) // 60
+diff --git a/examples/adventure/world_ledger.py b/examples/adventure/world_ledger.py
+--- a/examples/adventure/world_ledger.py
++++ b/examples/adventure/world_ledger.py
+@@ -2419,2 +2419,3 @@
+-      if acting_entity == self._player_name and moved_to:
+-        for entry in reversed(self._narrative_log):
++      if (acting_entity == self._player_name and moved_to
++          and getattr(self, '_edward_route_binding', None) is None):
++        for entry in reversed(self._narrative_log):
