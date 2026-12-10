@@ -130,6 +130,16 @@ jobs:
           PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_progression_handoff --input "${{ runner.temp }}/progression-input.json" --proposal "${{ runner.temp }}/progression-proposal.json" --out "${{ runner.temp }}/progression-reviewed.json"
           PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_progression_handoff --input "${{ runner.temp }}/transformation-input.json" --proposal "${{ runner.temp }}/transformation-proposal.json" --out "${{ runner.temp }}/transformation-reviewed.json"
 
+      - name: Generate actual approved source turns for conditional arc planning
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_session_rehearsal --out "${{ runner.temp }}/arc-source.json"
+      - name: Native private conditional arc changes after actual world outcomes
+        working-directory: vendor/talemate
+        env:
+          EDWARD_ARC_INPUT: "${{ runner.temp }}/arc-source.json"
+        run: |
+          cp ../../tests/native_talemate_arcs.py tests/test_edward_native_arcs.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_arcs.py
+
       - name: Run unified native session qualification command
         run: |
           python -m scripts.native_session --concordia-python "$(command -v python)"
