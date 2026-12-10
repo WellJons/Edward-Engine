@@ -178,7 +178,8 @@ class PhysicalTests(unittest.TestCase):
         from concordia.typing.entity import free_action_spec
         from examples.adventure import runner,story_state,world_ledger
         from integrations.adventure_emotions import make_emotional_adventure
-        from integrations.adventure_physical import PHYSICAL_REPORT_KEY,own_physical_report
+        from integrations.adventure_physical import (PHYSICAL_REPORT_KEY,own_physical_report,
+            propose_npc_physical_attempt,execute_npc_physical_proposal)
         root=Path(__file__).resolve().parents[1]
         def factory():
             bible=story_state.WorldBible.from_json_path(
@@ -218,18 +219,53 @@ class PhysicalTests(unittest.TestCase):
             # Exercise actual native prefab act path, not merely report callback.
             # ReportFunction logs the exact context returned by native pre_act.
             reports=[]
-            a.get_component(PHYSICAL_REPORT_KEY)._logging_channel=reports.append
+            a.get_act_component()._logging_channel=reports.append
             a.act(spec)
             self.assertTrue(any("TARIN_PRIVATE_TECHNIQUE" in str(x) for x in reports))
             self.assertNotIn("MERA_PRIVATE_TECHNIQUE",str(reports))
             other_reports=[]
-            b.get_component(PHYSICAL_REPORT_KEY)._logging_channel=other_reports.append
+            b.get_act_component()._logging_channel=other_reports.append
             b.act(spec)
             self.assertTrue(any("MERA_PRIVATE_TECHNIQUE" in str(x) for x in other_reports))
             self.assertNotIn("TARIN_PRIVATE_TECHNIQUE",str(other_reports))
-            p.attempt(id="integration-test-self-spend",actor="Tarin",
-                ability="TARIN_PRIVATE_TECHNIQUE",target=None,controller="world",
-                action="Attempt technique.",evidence="fixture:self-spend")
+            # Native CHOICE uses the original actor's own prompt and action
+            # component. Mock choice order is fixed for reproducibility.
+            a.get_act_component()._randomize_choices=False
+            b.get_act_component()._randomize_choices=False
+            with self.assertRaises(ValueError):
+                propose_npc_physical_attempt(sim,actor="Tarin",target="Oren",
+                    allowed=["TARIN_PRIVATE_TECHNIQUE"],scope="synthetic")
+            with self.assertRaises(ValueError):
+                propose_npc_physical_attempt(sim,actor=w.player_name,target="Tarin",
+                    allowed=["fire"],scope="synthetic")
+            decline=propose_npc_physical_attempt(sim,actor="Mera",target="Tarin",
+                allowed=["TARIN_PRIVATE_TECHNIQUE"],scope="synthetic")
+            self.assertIsNone(decline.selected)
+            self.assertIsNone(execute_npc_physical_proposal(p,decline,
+                id="integration-test-decline",evidence="fixture:decline"))
+            self.assertEqual(res.ledger.stock("body:mera","stamina"),7)
+            stale=propose_npc_physical_attempt(sim,actor="Mera",target="Tarin",
+                allowed=["MERA_PRIVATE_TECHNIQUE"],scope="synthetic")
+            self.assertEqual(stale.selected,"MERA_PRIVATE_TECHNIQUE")
+            res.ledger.deposit("body:mera","stamina",1)
+            with self.assertRaisesRegex(ValueError,"Stale physical proposal"):
+                execute_npc_physical_proposal(p,stale,id="integration-test-stale",
+                    evidence="fixture:stale")
+            self.assertEqual(res.ledger.stock("body:mera","stamina"),8)
+            proposal=propose_npc_physical_attempt(sim,actor="Tarin",target="Mera",
+                allowed=["TARIN_PRIVATE_TECHNIQUE","unknown_power","MERA_PRIVATE_TECHNIQUE"],
+                scope="synthetic")
+            self.assertEqual(proposal.eligible,("TARIN_PRIVATE_TECHNIQUE",))
+            self.assertEqual(proposal.selected,"TARIN_PRIVATE_TECHNIQUE")
+            self.assertEqual(res.ledger.stock("body:tarin","mana"),3)
+            now=w.clock_minutes
+            attempt=execute_npc_physical_proposal(p,proposal,
+                id="integration-test-self-spend",evidence="fixture:self-spend")
+            self.assertEqual(attempt.target,"Mera")
+            self.assertEqual(execute_npc_physical_proposal(p,proposal,
+                id="integration-test-self-spend",evidence="fixture:self-spend"),attempt)
+            self.assertEqual(w.clock_minutes,now)
+            self.assertEqual(p.injuries("Mera"),())
             after=own_physical_report(w,"Tarin")
             self.assertIn('"mana": 1',after)
             self.assertIn("insufficient_resources",after)
@@ -254,6 +290,9 @@ class PhysicalTests(unittest.TestCase):
             other=restore(json.loads(json.dumps(saved)),factory=factory,scope="synthetic")
             fresh,rs,rr,rn,rm=other
             self.assertEqual(own_physical_report(fresh.ledger,"Tarin"),injured)
+            with self.assertRaisesRegex(ValueError,"different physical session"):
+                execute_npc_physical_proposal(rr.physical,proposal,
+                    id="integration-test-new-session",evidence="fixture:other")
             rs.ledger.deposit("body:tarin","mana",5)
             self.assertIn('"mana": 6',own_physical_report(fresh.ledger,"Tarin"))
             self.assertIn('"mana": 1',own_physical_report(w,"Tarin"))
