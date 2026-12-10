@@ -31,11 +31,19 @@ def _allowed(beat,npc):
         or {"npc_present":npc.name} not in beat.preconditions
         or {"location_is":npc.location_id} not in beat.preconditions):
         return False
+    return _fact_transitions(beat)
+
+
+def _fact_transitions(beat):
     expected={}
     for condition in beat.preconditions:
+        if not isinstance(condition,Mapping) or len(condition)!=1:
+            return False
         if set(condition)=={"fact_is"}:
             pair=condition["fact_is"]
             if isinstance(pair,(list,tuple)) and len(pair)==2 and all(isinstance(s,str) for s in pair):
+                if pair[0] in expected:
+                    return False
                 expected[pair[0]]=pair[1]
     changed=set()
     for effect in beat.effects:
@@ -103,17 +111,79 @@ def resolve(director,name,move,action,location):
             and current==beat and _allowed(current,npc)
             and action.strip()==f"EXECUTE {current.id}"
             and current in director.eligible("warm",location_id=location,npc_name=name)):
-            before=world.to_dict().get("world_facts",{})
-            director.fire_storylet(current,source=name,is_warm=True)
-            after=world.to_dict().get("world_facts",{})
-            result=json.dumps({"beat":current.id,"changes":[
-                {"fact":key,"before":before[key],"after":after[key]}
-                for effect in current.effects for key,_ in [effect["set_fact"]]]},
-                ensure_ascii=False,sort_keys=True)
-            world.append_narrative_entry(kind="offscreen_resolution",actor=name,
-                location_id=location,text=result)
-            return result
+            return _commit(director,current,source=name,location=location,kind="offscreen_resolution")
         if action.strip() and action.strip() not in ("DEFER","DEFER NOW"):
             world.append_narrative_entry(kind="offscreen_intention",actor=name,
                 location_id=location,text=action.strip()[:1600])
         return ""
+
+
+def _commit(director,beat,*,source,location,kind):
+    world=director._ledger
+    before=world.to_dict().get("world_facts",{})
+    director.fire_storylet(beat,source=source,is_warm=True)
+    after=world.to_dict().get("world_facts",{})
+    result=json.dumps({"beat":beat.id,"minute":world.clock_minutes,"changes":[
+        {"fact":key,"before":before[key],"after":after[key]}
+        for effect in beat.effects for key,_ in [effect["set_fact"]]]},
+        ensure_ascii=False,sort_keys=True)
+    world.append_narrative_entry(kind=kind,actor=source,location_id=location,text=result)
+    return result
+
+
+def _timed_location(world,beat):
+    """Only trusted, location-specific fact transitions, never global endings."""
+    if (beat.trigger!="doom" or not beat.once or "edward-timed" not in beat.tags
+        or not _ID.fullmatch(beat.id) or not beat.effects or len(beat.effects)>8
+        or not _fact_transitions(beat)):
+        return None
+    conditions={k:[c[k] for c in beat.preconditions if k in c]
+                for k in ("location_is","clock_minute_gte","clock_minute_lt")}
+    locs,starts,ends=(conditions[k] for k in
+                    ("location_is","clock_minute_gte","clock_minute_lt"))
+    if (len(locs)!=1 or not isinstance(locs[0],str) or not locs[0]
+        or locs[0].startswith("edward_transit_")
+        or len(starts)!=1 or type(starts[0]) is not int or starts[0]<0
+        or len(ends)>1 or (ends and (type(ends[0]) is not int or ends[0]<=starts[0]))):
+        return None
+    node=world.get_location(locs[0])
+    if node is None or node.location_id!=locs[0]:
+        return None
+    # Deliberately exclude player-specific progression and hidden-clue
+    # predicates. A timer does not confer knowledge or player consent.
+    if any(next(iter(c)) not in ("location_is","clock_minute_gte",
+            "clock_minute_lt","fact_is","npc_present","npc_absent","npc_tier",
+            "fired_count_lt") for c in beat.preconditions):
+        return None
+    return locs[0],starts[0]
+
+
+def advance_timed(director):
+    """Called by native StoryDirector.on_clock at the actual world boundary.
+
+    No independent clock or persisted schedule. Due state and fired IDs
+    live in native StoryState. A large clock jump evaluates the current
+    facts, not invented intermediate history. Expired windows are skipped.
+    """
+    world=director._ledger
+    with world.lock:
+        if not director.active or world.story.ended:
+            return []
+        pool=[]
+        for beat in world.story.storylets.values():
+            if beat.trigger!="doom":
+                continue
+            spec=_timed_location(world,beat)
+            if spec is not None and spec[1]<=world.clock_minutes:
+                pool.append((spec[1],-beat.weight,beat.id,spec[0]))
+        if len(pool)>256:
+            raise ValueError("Too many due timed storylets in diagnostic boundary")
+        completed=[]
+        for _,_,id_,location in sorted(pool):
+            beat=world.story.storylets[id_]
+            if beat not in director.eligible("doom",location_id=location):
+                continue
+            _commit(director,beat,source="StoryDirector",location=location,
+                    kind="timed_resolution")
+            completed.append(id_)
+        return completed
