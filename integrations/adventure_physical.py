@@ -95,6 +95,17 @@ class ExchangeOutcome:
     minute:int
 
 
+@dataclass(frozen=True)
+class WitnessReceipt:
+    """One explicitly reviewed local observation queued natively."""
+    incoming:str
+    viewer:str
+    place:str
+    minute:int
+    text:str
+    evidence:str
+
+
 class PhysicalBinding:
     def __init__(self,routes,resources,profiles,*,scope):
         if (scope!="synthetic" or not isinstance(routes,RouteBinding)
@@ -109,6 +120,7 @@ class PhysicalBinding:
         self._injuries={}
         self._reactions={}
         self._outcomes={}
+        self._witnesses={}
         self._permit=None
         self._response_permit=None
         self._reflex_dispatch=None
@@ -478,6 +490,59 @@ class PhysicalBinding:
         self._outcomes[incoming]=candidate
         return candidate
 
+    @staticmethod
+    def _witness_text(a,o):
+        # Only the confirmed, recognized contact result. Never serialize
+        # private capability IDs, stock, rule, evidence or hidden wounds.
+        wording={"blocked":"was blocked","avoided":"was avoided",
+                 "contact":"made contact","partial_contact":"made partial contact"}
+        return f"You witnessed {a.actor}'s attempt against {a.target}: it {wording[o.result]}."
+
+    def publish_recognized_outcome(self,sim,*,incoming,viewer,evidence,scope):
+        """Queue a verified recognized outcome in native MakeObservation.
+
+        Trusted caller establishes perception and recognition of both
+        participants and the actual result. Co-location alone grants no
+        knowledge. Do not use for someone who only heard a sound, for a
+        rumor, or for an invisible effect. Queueing is not yet acquisition.
+        """
+        from examples.adventure.adventure_prefab import AdventureSimulation
+        if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
+            or sim.ledger is not self.world or not _identity(incoming)
+            or not _text(viewer) or not _text(evidence)):
+            raise ValueError("Expected reviewed synthetic witness and native simulation")
+        with self.world.lock:
+            self._active()
+            if not self._exists(viewer):
+                raise ValueError("Unknown observation audience")
+            a=self._attempts.get(incoming)
+            o=self._outcomes.get(incoming)
+            if a is None or o is None:
+                raise ValueError("Confirmed physical outcome required")
+            receipt=WitnessReceipt(incoming,viewer,o.place,o.minute,
+                                   self._witness_text(a,o),evidence)
+            old=self._witnesses.get((incoming,viewer))
+            if old is not None:
+                if old!=receipt:
+                    raise ValueError("Conflicting witness receipt replay")
+                return old
+            if (o.minute!=self.world.clock_minutes
+                or self.routes._origin(viewer)!=o.place
+                or self.routes._origin(a.actor)!=o.place
+                or self.routes._origin(a.target)!=o.place):
+                raise ValueError("Witness not at actual outcome boundary")
+            if len(self._witnesses)>=2048:
+                raise ValueError("Diagnostic witness capacity reached")
+            # No world rumor, no direct memory injection, no LLM
+            # observer selection. Native MakeObservation delivers it.
+            try:
+                sim.observation_queue.add(viewer,receipt.text,())
+            except Exception:
+                self._broken=True
+                raise
+            self._witnesses[(incoming,viewer)]=receipt
+            return receipt
+
     def record_injury(self,*,id,attempt,description,blocks,prevents_movement,
                       evidence,min_recovery_minutes):
         """Trusted outcome separately reviewed; not inferred from an attempt."""
@@ -548,7 +613,8 @@ class PhysicalBinding:
                 "attempts":[asdict(a) for _,a in sorted(self._attempts.items())],
                 "injuries":[asdict(i) for _,i in sorted(self._injuries.items())],
                 "reactions":[asdict(r) for _,r in sorted(self._reactions.items())],
-                "outcomes":[asdict(o) for _,o in sorted(self._outcomes.items())]}
+                "outcomes":[asdict(o) for _,o in sorted(self._outcomes.items())],
+                "witnesses":[asdict(w) for _,w in sorted(self._witnesses.items())]}
 
     @classmethod
     def restore(cls,routes,resources,packet,*,scope):
@@ -625,6 +691,19 @@ class PhysicalBinding:
                         not bound._rule_matches(rule,a,r,facts)))):
                     raise ValueError("Invalid saved interaction outcome")
                 bound._outcomes[o.incoming]=o
+            for raw in packet.get("witnesses",[]):
+                w=WitnessReceipt(**raw)
+                a=bound._attempts.get(w.incoming)
+                o=bound._outcomes.get(w.incoming)
+                key=(w.incoming,w.viewer)
+                if (a is None or o is None or key in bound._witnesses
+                    or not bound._exists(w.viewer) or not _text(w.evidence)
+                    or (w.place,w.minute)!=(o.place,o.minute)
+                    or w.text!=bound._witness_text(a,o)):
+                    raise ValueError("Invalid saved physical witness receipt")
+                bound._witnesses[key]=w
+            if len(bound._witnesses)>2048:
+                raise ValueError("Oversized physical witness checkpoint")
             for i in bound._injuries.values():
                 if i.attempt in response_ids or (i.attempt in bound._reactions and
                     (i.attempt not in bound._outcomes or
