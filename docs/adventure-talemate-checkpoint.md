@@ -269,3 +269,60 @@ representative emotional/dramatic scene rehearsals. Avoid a fictitious
 completion percentage or precise number of chat turns. Keep advancing
 the existing engines and reuse upstream mechanisms, not more engines
 or parallel state stores.
+
+
+## Reviewed archive across native journal rollover (2026-12-10)
+
+Previous viewer-history test failed because the original perspective
+projection formats messages via Scene.conversation_format, which calls
+the native summarizer's scene_history_format. The isolated renderer now
+instantiates original SummarizeAgent without a model client. The
+ordinary two-turn/three-step cross-engine qualification passed
+(48524573312); the original perspective history reaches the actual
+narrator prompt.
+
+The native Adventure journal is a contiguous suffix capped at 2000.
+The existing cumulative native Talemate archive holds the exact
+previously reviewed visible source messages; it is not another world
+authority. The diagnostic sequence now permits up to 256 approved
+turns instead of eight. At each new staged boundary, the complete
+retained overlap with the actual prior approved native journal must
+match byte-for-byte in its JSON representation; only a front eviction
+at full native capacity is accepted. IDs must be positive, consecutive
+and unique, and the newly appended suffix must contain exactly one
+explicit player action. A complete window rollover without overlap
+fails closed. Latest reviewed source entries must still be present
+in the native journal. Retained old source IDs must match their
+reviewed projection, and older evicted ones remain in the already
+reviewed Talemate archive. A first candidate cannot begin after
+eviction. No unreviewed player action may appear in the retained
+journal. This trusts the previous approved pair; a digest alone
+does not authenticate a rewritten historical save after eviction.
+Keep independent approved checkpoints for rollback.
+
+Native upstream append_narrative_entry previously deduplicated equal
+kind/text across its last four records, regardless of speaker, place
+or tick. The guarded profile adds actor/location/tick equality to
+that existing check, while preserving native same-tick duplicate
+submission handling. Original unbound behavior is unchanged.
+Repeated same-tick inputs still need a separate explicit input
+identity if a future runtime allows multiple player turns without
+a tick advance. The native server's submit_player_action and
+foreground resolver both call record_player_action, hence the
+same-tick guard is not simply removed.
+
+The existing unified qualification supports
+`python -m scripts.native_session --rollover`. It fills the actual
+native ledger to 1999 entries using private fixture records, restores,
+adds 100 more, completes a second native human turn, restores the
+cumulative Talemate archive, verifies its first reviewed event reaches
+the narrator, and attempts a third native turn after the shared save.
+No real canon or model. Normal and rollover runs are part of CI.
+Additional unit tests reject gaps, duplicate IDs, truncated non-full
+suffixes, overlap rewrites, full window loss and regression of IDs.
+Engine tests 48524998746 passed. The new rollover and guarded
+deduplication tests are pending final CI verification. The increased
+256-turn cap is not a measured 256-turn playtest or an unlimited
+archive. Long-range semantic recall, native reviewed summary
+coverage, performance and real-model narrative evaluation remain
+separate requirements.
