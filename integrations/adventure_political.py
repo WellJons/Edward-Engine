@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from core.turns import digest
 
-KEYS=("edward_succession","edward_offer","edward_answer")
+KEYS=("edward_succession","edward_offer","edward_answer","edward_repudiate")
 
 
 def _offscreen():
@@ -67,6 +67,13 @@ def shape(effect,location,beat):
         return (_terms(terms,location) and "edward-local-agreement" in beat.tags
                 and {"npc_present":terms["proposer"]} in beat.preconditions
                 and {"npc_present":terms["recipient"]} in beat.preconditions)
+    if key=="edward_repudiate":
+        v=effect[key]
+        return (isinstance(v,list) and len(v)==4 and o._valid_id(v[0])
+                and _terms(v[1],location) and o._valid_id(v[2])
+                and v[3] in (v[1]["proposer"],v[1]["recipient"])
+                and "edward-local-agreement" in beat.tags
+                and all({"npc_present":v[1][k]} in beat.preconditions for k in ("proposer","recipient")))
     v=effect[key]
     return (isinstance(v,list) and len(v)==3 and o._valid_id(v[0])
             and _terms(v[1],location) and type(v[2]) is bool
@@ -104,6 +111,54 @@ def _offer_receipt(world,offer_id,t,location):
     return False
 
 
+def _answer_receipt(world,answer_id,offer_id,t,location):
+    original=world.story.storylets.get(answer_id)
+    if (original is None or world.story.fired.get(answer_id,0)!=1
+        or {"edward_answer":[offer_id,t,True]} not in original.effects
+        or not any(f["storylet_id"]==answer_id and f["source"]==t["recipient"]
+                   for f in world.story.fired_log)):
+        return False
+    for e in reversed(world.get_narrative_log()):
+        if (e["kind"]=="offscreen_resolution" and e["actor"]==t["recipient"]
+            and e["location_id"]==location):
+            d=json.loads(e["text"])
+            if d.get("beat")==answer_id:
+                p=d.get("political",{})
+                return (p.get("kind")=="agreement_answer" and p.get("terms")==t
+                        and p.get("offer")==offer_id and p.get("accepted") is True)
+    return False
+
+
+def _death_recognized(world,receipt,viewer):
+    return any(e["kind"]=="death_notice" and e["actor"]==viewer
+        and e["location_id"]==receipt.place
+        and json.loads(e["text"]).get("receipt")==receipt.id
+        and json.loads(e["text"]).get("deceased")==receipt.actor
+        for e in world.get_narrative_log())
+
+
+def terms_text(t):
+    """The actual terms, including structured consideration, not just flavor."""
+    if t["kind"]=="bribe":
+        return (f"{t['proposer']} offers {t['amount']} {t['resource']} to {t['recipient']}; "
+                f"requested favor concerns {t['faction']}/{t['asset']}. {t['terms']}")
+    return f"{t['proposer_faction']} and {t['recipient_faction']}: {t['terms']}"
+
+
+def choice_text(beat):
+    for effect in beat.effects:
+        if "edward_offer" in effect:
+            t=effect["edward_offer"]
+            return f"Offer {t['id']} before minute {t['expires']}: {terms_text(t)}"
+        if "edward_answer" in effect:
+            _,t,accepted=effect["edward_answer"]
+            return f"{'Accept' if accepted else 'Decline'} {t['id']} before minute {t['expires']}: {terms_text(t)}"
+        if "edward_repudiate" in effect:
+            _,t,_,_=effect["edward_repudiate"]
+            return f"Repudiate the already signed agreement {t['id']}: {terms_text(t)}"
+    return beat.beat
+
+
 def plan(world,beat,effect,source,location):
     o=_offscreen()
     key=next(iter(effect))
@@ -119,6 +174,7 @@ def plan(world,beat,effect,source,location):
             or dead is None or dead.tier.value!="dead" or dead.faction!=faction
             or receipt is None or receipt.id!=death_id or receipt.place!=location
             or facts.get("edward.offscreen.death_notice."+death_id)!=successor
+            or not _death_recognized(world,receipt,successor)
             or facts.get(o._mandate_key(faction,asset))!=previous
             or o._effective_controller(world,faction,asset)!=previous
             or facts.get("edward.offscreen.successor."+faction+"."+asset)!=successor):
@@ -131,6 +187,20 @@ def plan(world,beat,effect,source,location):
             or facts.get(_key(t["id"]))!="open"):
             return False
         return {"kind":"agreement_offer","terms":t,"terms_hash":digest(t)}
+    if key=="edward_repudiate":
+        offer_id,t,answer_id,actor=effect[key]
+        # Offer expiry limits acceptance, not repudiation after signing.
+        if (source!=actor or facts.get(_key(t["id"]))!="signed:"+digest(t)
+            or not all(o._local_actor(world,t[k],location) for k in ("proposer","recipient"))
+            or not _offer_receipt(world,offer_id,t,location)
+            or not _answer_receipt(world,answer_id,offer_id,t,location)):
+            return False
+        if t["kind"]=="treaty":
+            faction=t["proposer_faction"] if actor==t["proposer"] else t["recipient_faction"]
+            if not o.mandate_is(world,[faction,"diplomacy",actor],location,actor):
+                return False
+        return {"kind":"agreement_repudiation","terms":t,"terms_hash":digest(t),
+                "offer":offer_id,"answer":answer_id,"actor":actor}
     offer_id,t,accepted=effect[key]
     if (source!=t["recipient"] or not _parties(world,t,location)
         or facts.get(_key(t["id"]))!="pending:"+digest(t)
@@ -165,6 +235,9 @@ def apply(world,p,beat):
     if p["kind"]=="agreement_offer":
         world.set_world_fact(_key(t["id"]),"pending:"+p["terms_hash"])
         return
+    if p["kind"]=="agreement_repudiation":
+        world.set_world_fact(_key(t["id"]),"repudiated:"+p["terms_hash"])
+        return  # do not invent a refund, reciprocal response or automatic war
     payment=p.get("payment")
     if payment:
         resources=world._edward_resource_binding
@@ -190,16 +263,21 @@ def local_report(world,actor,result,location):
     data=json.loads(result)
     p=data.get("political",{})
     kind=p.get("kind")
-    if kind not in ("agreement_offer","agreement_answer"):
+    if kind not in ("agreement_offer","agreement_answer","agreement_repudiation"):
         return None
     t=p["terms"]
     sender,recipient=(t["proposer"],t["recipient"]) if kind=="agreement_offer" else (
         t["recipient"],t["proposer"])
+    if kind=="agreement_repudiation" and p["actor"]==t["proposer"]:
+        sender,recipient=t["proposer"],t["recipient"]
     if sender!=actor or _offscreen()._local_actor(world,recipient,location) is None:
         return None
-    message=(f"{sender} proposes: {t['terms']} (offer {t['id']}, expires at minute {t['expires']})."
-        if kind=="agreement_offer" else
-        f"{sender} {'accepts' if p['accepted'] else 'declines'} offer {t['id']}.")
+    if kind=="agreement_offer":
+        message=f"{sender} proposes: {terms_text(t)} (offer {t['id']}, expires at minute {t['expires']})."
+    elif kind=="agreement_repudiation":
+        message=f"{sender} repudiates agreement {t['id']}."
+    else:
+        message=f"{sender} {'accepts' if p['accepted'] else 'declines'} offer {t['id']}."
     return recipient,message
 
 
@@ -223,8 +301,8 @@ def review_death_notice(sim,*,deceased,viewer,evidence,scope):
         key="edward.offscreen.death_notice."+receipt.id
         old=world.to_dict()["world_facts"].get(key)
         if old is not None:
-            if old!=viewer:
-                raise ValueError("Diagnostic death notice already bound to another viewer")
+            if old!=viewer or not _death_recognized(world,receipt,viewer):
+                raise ValueError("Diagnostic death notice already bound or missing evidence")
             return key
         world.set_world_fact(key,viewer)
         sim.observation_queue.add(viewer,f"You recognized that {deceased} has died.",())
