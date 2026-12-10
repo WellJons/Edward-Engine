@@ -215,6 +215,32 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     assert any(s["entry_id"]==target["id"] for s in draft2["recalled_sources"]), (target,draft2["recalled_sources"])
     assert seen and all("The gate has a brass hinge." in prompt for prompt in seen)
     assert all("PRIVATE_ARCHIVE_FILLER" not in prompt and "REMOTE_PRIVATE_SESSION_478" not in prompt for prompt in seen)
+    # Exercise the actual local embedding adapter, mocking only Ollama's
+    # network boundary. Repeated inputs must not cause another inference.
+    import ollama
+    from integrations.adventure_narrative_recall import local_embedding
+    class EmbeddingClient:
+        def __init__(self):
+            self.digest="a"*64
+            self.batches=[]
+        def list(self):
+            return {"models":[{"model":"diagnostic-embed:latest","digest":self.digest}]}
+        def embed(self,*,model,input,truncate):
+            assert model=="diagnostic-embed:latest" and truncate is False
+            self.batches.append(list(input))
+            return {"embeddings":[[1.,float(i+1)] for i,_ in enumerate(input)]}
+    backend=EmbeddingClient()
+    monkeypatch.setattr(ollama,"Client",lambda **kwargs:backend)
+    embed=local_embedding("diagnostic-embed")
+    texts=[f"Exact event {i}" for i in range(35)]
+    vectors=embed(texts+[texts[0]])
+    assert [len(b) for b in backend.batches]==[32,3]
+    assert vectors[0]==vectors[-1]
+    assert embed([texts[1],texts[0]])==[vectors[1],vectors[0]]
+    assert len(backend.batches)==2
+    backend.digest="b"*64
+    with pytest.raises(ValueError,match="artifact changed"):
+        embed([texts[0]])
     if os.getenv("EDWARD_SESSION_OUTPUT"):
         Path(os.environ["EDWARD_SESSION_OUTPUT"]).write_text(json.dumps(pair,allow_nan=False),encoding="utf-8")
 
