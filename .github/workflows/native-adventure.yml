@@ -150,6 +150,8 @@ jobs:
           PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
           PYTHONHASHSEED: "0"
         run: python -m scripts.native_session_rehearsal --out external-runtime/adventure/native-session.json
+      - name: Verify native local-model qualification with fixture backend
+        run: python -m scripts.native_model_probe --fixture --concordia-python "$(command -v python)"
       - name: Preserve diagnostic reports
         if: always()
         uses: actions/upload-artifact@v4
