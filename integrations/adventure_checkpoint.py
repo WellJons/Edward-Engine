@@ -117,6 +117,25 @@ def restore(checkpoint, *, factory, scope):
         if saved_world["clock_minutes"]!=packet["minute"] or saved_world["player_name"]!=packet["player"]:
             raise ValueError("Native local checkpoint identity/time differs")
         sim.load_from_checkpoint(native)
+        # Native EntityAgent.set_state logs and skips unknown component keys
+        # and catches component errors. Verify the actual restored roster
+        # instead of assuming that the factory preserved all NPC capabilities.
+        from examples.adventure.roster_manager import DEFAULT_ROSTER_COMPONENT_KEY
+        from integrations.adventure_emotions import EMOTIONAL_KEYS
+        expected_roster=native["game_masters"][sim.game_master.name]["components"]["context_components"][DEFAULT_ROSTER_COMPONENT_KEY]
+        restored_roster=sim.roster.get_state()
+        expected_live=expected_roster["live_entity_states"]
+        actual_live=restored_roster["live_entity_states"]
+        if set(expected_live)!=set(actual_live):
+            raise ValueError("Native restored roster identity mismatch")
+        for name,state in expected_live.items():
+            wanted=state["context_components"]
+            actual=actual_live[name]["context_components"]
+            if set(wanted)!=set(actual):
+                raise ValueError("Native NPC component layout mismatch")
+            for key in EMOTIONAL_KEYS:
+                if key in wanted and _json(wanted[key])!=_json(actual[key]):
+                    raise ValueError("Native emotional component restore mismatch")
         world=sim.ledger
         if world.clock_minutes!=packet["minute"] or world.player_name!=packet["player"]:
             raise ValueError("Native local restore did not match checkpoint")

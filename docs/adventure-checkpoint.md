@@ -29,3 +29,13 @@ and roster, then attach resources, routes, notices and native macro state.
 Restore into a new native sim, check timeline, pending shipments, pending
 reports, route closures, and independent evolution. No actual saga characters
 or local hardware required.
+
+## Emotional prefab compatibility
+
+Native EntityAgent.set_state skips unknown keys and logs errors rather than
+always raising. The combined restore now verifies the live NPC identity and
+component layout, including exact state of the attached Island emotional
+components. Tests run the same joint checkpoint with the enriched native
+NPC prefab, and reject restoring it through the ordinary Adventure factory.
+This check is not a full audit of every generic component or cold factory
+configuration; matching trusted constructors remain required.

@@ -83,6 +83,13 @@ class NativeCheckpointTests(unittest.TestCase):
             self.assertEqual(set(other.roster.get_state()["live_entity_states"]),
                              set(saved_roster["live_entity_states"]))
             self.assertEqual(other.roster.get_state()["archived_memories"],saved_roster["archived_memories"])
+            from integrations.adventure_emotions import EMOTIONAL_KEYS
+            for name,state in saved_roster["live_entity_states"].items():
+                for key in EMOTIONAL_KEYS:
+                    if key in state["context_components"]:
+                        actual=other.roster.get_live_entity(name).get_component(key).get_state()
+                        self.assertEqual(json.loads(json.dumps(actual)),
+                            json.loads(json.dumps(state["context_components"][key])),key)
             self.assertEqual(other.roster.collect_all_entity_memories(other.player_entity),saved_memories)
             self.assertEqual(other.observation_queue.get_all(),saved_queue)
             self.assertFalse(guard.routes[("river_station","watch_house")].open)
@@ -130,6 +137,33 @@ class NativeCheckpointTests(unittest.TestCase):
                 guard.close()
                 stock.close()
                 other.stop()
+            for binding in (macro,notices,routes,res):
+                if binding is not None: binding.close()
+            sim.stop()
+
+
+@unittest.skipUnless(native,"Native Concordia dependency in dedicated CI")
+class EmotionalCheckpointTests(NativeCheckpointTests):
+    def factory(self,actions=None):
+        import test_adventure_emotions
+        return test_adventure_emotions.EmotionalNpcTests().factory(actions)[0]
+
+    def test_native_world_and_agents_restore_with_pending_effects(self):
+        super().test_native_world_and_agents_restore_with_pending_effects()
+
+    def test_incompatible_plain_factory_cannot_silently_drop_emotions(self):
+        sim=self.factory()
+        world=sim.ledger
+        res=routes=notices=macro=None
+        try:
+            routes=RouteBinding(world,[Route("river_station","watch_house",15)],scope="synthetic")
+            res=ResourceBinding(world,scope="synthetic")
+            notices=NoticeBinding(world,[Channel(S,R,120)],scope="synthetic")
+            macro=MacroBinding(world,scope="synthetic",minutes_per_cycle=60)
+            checkpoint=capture(sim,resources=res,routes=routes,notices=notices,macro=macro,scope="synthetic")
+            with self.assertRaisesRegex(ValueError,"component layout mismatch"):
+                restore(checkpoint,factory=super().factory,scope="synthetic")
+        finally:
             for binding in (macro,notices,routes,res):
                 if binding is not None: binding.close()
             sim.stop()
