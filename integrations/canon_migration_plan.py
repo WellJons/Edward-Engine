@@ -112,10 +112,27 @@ def prepare_plan(capture,identities,geography,routes,physical,*,placements,revie
                 if not positions[aid]["native_placement_allowed"] else "awaiting_review")
         disposition.append({"actor":aid,"native_name":a["native_name"],"status":status,
             "source_location":a["source_location"],"actor_hash":a["actor_hash"]})
+    # Coverage is explicit: a missing native record must never look like
+    # a confirmed absence of capability, condition, relationship or person.
+    pending=[]
+    for aid,a in sorted(actors.items()):
+        s=selected.get(aid)
+        pr=s["profile"]["packet"] if s and s["profile"] else None
+        codes={c["code"] for c in p["capabilities"] if c["actor"]==aid}
+        fields=next(x["physical_fields"] for x in p["conditions"] if x["actor"]==aid)
+        pending.append({"actor":aid,
+            "unmapped_capabilities":sorted(codes-set(pr["profile"]["abilities"] if pr else {})),
+            "unmapped_physical_fields":sorted(set(fields)-{c["packet"]["field"] for c in s["conditions"]} if s else set(fields)),
+            "unselected_claim_candidates":len(a["known_claim_candidates"])-len(next((v["claim_hashes"]
+                for v in placements if v["actor"]==aid),[])),
+            "withheld_claims":len(a["withheld"])})
     return _seal({"capture":capture["hash"],"identities":identities["hash"],"geography":geography["hash"],
         "routes":routes["hash"],"physical":physical["hash"],"boundary":i["boundary"],
         "placements":placements,"reviewer":reviewer,"actor_disposition":disposition,
-        "seeds":[selected[k] for k in sorted(selected)],"player":player["native_name"],
+        "seeds":[selected[k] for k in sorted(selected)],"pending_actor_fields":pending,
+        "pending_world_layers":["player_inventory_and_physical_state","political_affiliations_and_stocks",
+            "world_calendar","historical_archive","actual_native_simulation","real_model_qualification"],
+        "player":player["native_name"],
         "player_location":r["locations"][player["source_location"]],
         "status":"private_integrated_rehearsal_plan","canonical_activation_allowed":False})
 
@@ -129,4 +146,7 @@ def plan_summary(plan):
     return {"actors":len(p["actor_disposition"]),"dispositions":counts,"reviewed_seeds":len(p["seeds"]),
         "selected_memory_count":sum(len(a["memories"]) for a in p["seeds"]),
         "physical_profiles":sum(a["profile"] is not None for a in p["seeds"]),
+        "unmapped_capabilities":sum(len(a["unmapped_capabilities"]) for a in p["pending_actor_fields"]),
+        "unmapped_physical_fields":sum(len(a["unmapped_physical_fields"]) for a in p["pending_actor_fields"]),
+        "unselected_claim_candidates":sum(a["unselected_claim_candidates"] for a in p["pending_actor_fields"]),
         "canonical_activation_allowed":False}
