@@ -1759,3 +1759,52 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertEqual(approved["packet"]["boundary"],"player_decision")
         finally:
             close(session)
+
+
+    def test_selected_macro_capability_delivers_private_crisis_without_player_input(self):
+        from scripts.native_session_rehearsal import initial,close,snapshot,factory
+        from integrations.engine_capabilities import request,resolve,stage_selected_macro_report
+        from integrations.adventure_checkpoint import restore
+        from integrations.adventure_talemate_knowledge import export_received_report
+        from integrations.adventure_turn_review import approve_autonomous
+        session=initial([])
+        other=None
+        try:
+            sim,_,_,notices,macro=session
+            planet=macro._context.planet
+            polity=sorted(planet.civ.polities)[0]
+            planet.civ.polities[polity].food_ratio=0.6
+            base=snapshot(session)
+            retained=copy.deepcopy(base)
+            brief=request("politics",scope="synthetic")
+            sel=resolve(brief,{"request_hash":brief["hash"],"choice":"polity-crises",
+                "reason":"Detect an actual native polity crisis and route a private report."})
+            sender="integration-test-session-s"
+            recipient="integration-test-session-r"
+            args=dict(base=base,world_hash=base["sha256"],boundary="continue_world",scope="synthetic",
+                sender=sender,recipient=recipient,minutes=30,polity=polity,authorized_sender=sender)
+            with self.assertRaises(ValueError):
+                stage_selected_macro_report(brief,sel,**(args|{"authorized_sender":"integration-test-not-authorized"}))
+            result=stage_selected_macro_report(brief,sel,**args)["packet"]
+            self.assertEqual(result["status"],"candidate_needs_director_review")
+            self.assertEqual(result["step"]["human_steps"],0)
+            self.assertEqual(base,retained)
+            self.assertEqual(sim.ledger.clock_minutes,base["packet"]["minute"])
+            self.assertEqual(notices.received(recipient),"")
+            candidate=result["candidate"]
+            p=candidate["packet"]
+            self.assertEqual(p["entries"],[])
+            review=approve_autonomous(candidate,base=base,world_hash=p["world"]["sha256"],
+                reviewed_hashes={},boundary="continue_world",evidence="fixture:private crisis dispatch",scope="synthetic")
+            self.assertEqual(review["packet"]["visible"],[])
+            other=restore(p["world"],factory=lambda:factory([]),scope="synthetic")
+            packet=export_received_report(other[3],run_id="integration-test-crisis",recipient=recipient,
+                message_id=result["dispatch_id"],scope="synthetic")["packet"]
+            self.assertEqual(packet["actor"],"Tarin")
+            self.assertIn("historical_polity_crisis_report",packet["report"]["claim"])
+            self.assertIn("famine",packet["report"]["claim"])
+            self.assertIn("historical_polity_crisis_report",str(other[0].observation_queue.get_all().get("Tarin",[])))
+            self.assertNotIn("historical_polity_crisis_report",str(other[0].observation_queue.get_all().get("Mera",[])))
+        finally:
+            if other: close(other)
+            close(session)

@@ -1,7 +1,7 @@
 """Read-only pinned engine discovery and Astra capability routing."""
 import argparse
 import json
-from integrations.engine_capabilities import (catalog,discover,inspect_source,verify_catalog,request,ask_astra,qualify,qualify_selection,research_astra,stage_selected_world_step,NEEDS)
+from integrations.engine_capabilities import (catalog,discover,inspect_source,verify_catalog,request,ask_astra,qualify,qualify_selection,research_astra,stage_selected_world_step,stage_selected_macro_report,NEEDS)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -38,6 +38,13 @@ def main():
     for field in ("selection","base","world-hash","out"):
         stage.add_argument("--"+field,required=True)
     stage.add_argument("--continue-world",action="store_true",required=True)
+    macro=sub.add_parser("stage-macro-report",help="Stage one approved historical macro report on a fixture fork")
+    for field in ("selection","base","world-hash","sender","recipient","out"):
+        macro.add_argument("--"+field,required=True)
+    macro.add_argument("--minutes",type=int,required=True)
+    macro.add_argument("--polity")
+    macro.add_argument("--authorized-sender")
+    macro.add_argument("--continue-world",action="store_true",required=True)
     args=parser.parse_args()
     if args.command=="catalog": result=catalog()
     elif args.command=="verify": result=verify_catalog()
@@ -46,6 +53,17 @@ def main():
     elif args.command=="request": result=request(args.need,scope="synthetic")
     elif args.command=="qualify":
         result=qualify(args.capability,scope="synthetic",python=args.python,timeout=args.timeout)
+    elif args.command=="stage-macro-report":
+        from scripts.native_turn import read,write_new
+        import contextlib,sys
+        with contextlib.redirect_stdout(sys.stderr):
+            private=stage_selected_macro_report(request("politics",scope="synthetic"),
+                read(args.selection),base=read(args.base),world_hash=args.world_hash,
+                boundary="continue_world",scope="synthetic",sender=args.sender,
+                recipient=args.recipient,minutes=args.minutes,polity=args.polity,
+                authorized_sender=args.authorized_sender)
+        write_new(args.out,private)
+        result={"status":private["packet"]["status"],"hash":private["hash"],"live_enabled":False}
     elif args.command=="stage-initiative":
         from scripts.native_turn import read,write_new
         import contextlib,sys

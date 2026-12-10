@@ -386,3 +386,49 @@ def stage_selected_world_step(brief,selection,*,base,world_hash,boundary,scope,f
             "publication_allowed":False,"live_enabled":False})
     finally:
         close(session)
+
+
+def stage_selected_macro_report(brief,selection,*,base,world_hash,boundary,scope,
+                                sender,recipient,minutes,polity=None,authorized_sender=None,factory=None):
+    """Route a registered macro report through an approved synthetic channel.
+
+    Host supplies the exact world, recipients, elapsed time and authority;
+    none of these are model-selected fields. No live operation, publication,
+    automatic signing, economic mutation or invented player input.
+    """
+    import copy
+    from integrations.adventure_checkpoint import validate,restore
+    from integrations.adventure_turn_review import (model_profile,advance_world_step,stage_autonomous)
+    from scripts.native_session_rehearsal import snapshot,close,factory as fixture_factory
+    if scope!="synthetic" or boundary!="continue_world" or type(minutes) is not int or not 1<=minutes<=1440:
+        raise ValueError("An explicit reviewed elapsed world-only boundary is required")
+    if brief!=request("politics",scope=scope):
+        raise ValueError("Expected registered political capability request")
+    p=selection["packet"]
+    ident=p["capability"]["id"]
+    if ident not in ("treaties","polity-crises") or selection!=resolve(brief,{
+        "request_hash":brief["hash"],"choice":ident,"reason":p["reason"]}) or p["status"]!="existing_adapter":
+        raise ValueError("Expected exact registered political adapter")
+    if ident=="treaties" and (polity is not None or authorized_sender is not None):
+        raise ValueError("Public treaty publication has no private polity authority argument")
+    old=validate(base)
+    if base["sha256"]!=world_hash or model_profile(old)!={"mode":"fixture"}:
+        raise ValueError("Exact fixture world boundary required")
+    session=restore(copy.deepcopy(base),factory=factory or (lambda:fixture_factory([])),scope=scope)
+    try:
+        sim,_,_,notices,macro=session
+        if not notices.recipient_entity(recipient):
+            raise ValueError("Report needs an existing explicitly mapped local recipient")
+        if ident=="treaties":
+            message=macro.public_treaty_report(notices,sender=sender,recipient=recipient)
+        else:
+            report=macro.polity_crisis_review(polity,scope=scope)
+            message=macro.dispatch_polity_crisis(notices,report,polity=polity,
+                sender=sender,recipient=recipient,authorized_sender=authorized_sender,scope=scope)
+        step=advance_world_step(sim,minutes=minutes,scope=scope)
+        candidate=stage_autonomous(snapshot(session),base=base,scope=scope)
+        return _seal({"scope":scope,"status":"candidate_needs_director_review",
+            "selection_hash":selection["hash"],"base":world_hash,"step":step,"candidate":candidate,
+            "dispatch_id":message,"recipient":recipient,"publication_allowed":False,"live_enabled":False})
+    finally:
+        close(session)
