@@ -155,13 +155,21 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
         def get_config(self): return {}
     # Reuse actual prior reviewed source and the actual native Chroma index.
     # This first check binds recall provenance to the real paired save.
+    seen.clear()
     recalled=await render_local(second,model="diagnostic",max_context=4096,
                                 context=context,embedding_function=CueEmbedding())
-    assert recalled["recalled_sources"]
+    assert recalled["recalled_sources"]==[]  # already in recent native history
+    assert seen and all("Earlier witnessed events" not in p for p in seen)
     receipt=review_draft(second,recalled,reviewed_hash=digest(recalled),
                          evidence="fixture:reviewed recall",scope="synthetic")
     assert approved_readout(pair,receipt)["revision"]==2
     altered=copy.deepcopy(recalled)
+    # Exercise exact prior source binding independently of recent dedup.
+    old_entry=first["packet"]["consequences"][0]
+    altered["recalled_sources"]=[{"entry_id":old_entry["id"],"source_hash":digest(old_entry)}]
+    receipt=review_draft(second,altered,reviewed_hash=digest(altered),
+                         evidence="fixture:known source reference",scope="synthetic")
+    assert approved_readout(pair,receipt)["revision"]==2
     altered["recalled_sources"][0]["source_hash"]="0"*64
     receipt=review_draft(second,altered,reviewed_hash=digest(altered),
                         evidence="fixture:wrong recall",scope="synthetic")
