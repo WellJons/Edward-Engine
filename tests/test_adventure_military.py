@@ -513,3 +513,71 @@ class MilitaryTests(unittest.TestCase):
             self.assertFalse(chosen["controller_migrated"])
         finally:
             close(s)
+
+
+    def test_native_successor_handoff_preserves_own_memory_without_old_player_knowledge(self):
+        from scripts.native_session_rehearsal import initial,snapshot,close
+        from integrations.adventure_successor import prepare_handoff,build_detached_human
+        from integrations.adventure_turn_review import prepare_successor
+        from examples.adventure import roster_manager
+        from concordia.typing.entity import free_action_spec
+        import copy
+        s=initial([])
+        buses=[]
+        try:
+            sim=s[0]
+            w=sim.ledger
+            roster_manager.add_memory_direct(sim.player_entity,"FORMER_PLAYER_SECRET_442")
+            roster_manager.add_memory_direct(sim.roster.get_live_entity("Tarin"),"TARIN_OWN_PROMISE_783")
+            roster_manager.add_memory_direct(sim.roster.get_live_entity("Mera"),"MERA_PRIVATE_516")
+            from examples.adventure.world_ledger import NpcTier
+            oren=sim.roster.rehydrate_from_cold("Oren",target_tier=NpcTier.WARM)
+            roster_manager.add_memory_direct(oren,"OREN_OWN_DEBT_924")
+            sim.roster.hibernate_to_cold("Oren")
+            with self.assertRaises(ValueError):
+                prepare_successor(snapshot(s),successor="Tarin",scope="synthetic")
+            physical=s[2].physical
+            physical.record_condition(id="integration-test-handoff-fever",actor=w.player_name,
+                kind="illness",origin="fixture: terminal illness",description="Fixture terminal condition.",
+                blocks=["walk"],prevents_movement=True,evidence="fixture reviewed condition",
+                min_recovery_minutes=120)
+            physical.record_condition_death(sim,id="integration-test-handoff-terminal",
+                condition="integration-test-handoff-fever",evidence="fixture reviewed terminal outcome",
+                scope="synthetic")
+            base=snapshot(s)
+            for name,marker in (("Tarin","TARIN_OWN_PROMISE_783"),("Oren","OREN_OWN_DEBT_924")):
+                selection=prepare_successor(base,successor=name,scope="synthetic")
+                handoff=prepare_handoff(base,selection=selection,scope="synthetic")
+                p=handoff["packet"]
+                self.assertEqual(p["world"],base["sha256"])
+                self.assertEqual(p["identity"]["name"],name)
+                self.assertFalse(p["controller_migrated"])
+                self.assertFalse(p["publication_allowed"])
+                self.assertNotIn("FORMER_PLAYER_SECRET_442",str(p))
+                self.assertNotIn("MERA_PRIVATE_516",str(p))
+                self.assertNotIn("body:player",str(p))
+                self.assertEqual(p["own_physical_profile"] is not None,name=="Tarin")
+                actions=["Look at my surroundings."]
+                human,bus=build_detached_human(base,handoff,selection=selection,
+                    input_reader=lambda _:actions.pop(0),scope="synthetic")
+                buses.append(bus)
+                self.assertEqual(human.name,name)
+                self.assertIn(marker,roster_manager.extract_entity_memories(human))
+                self.assertNotIn("FORMER_PLAYER_SECRET_442",str(roster_manager.extract_entity_memories(human)))
+                self.assertNotIn("MERA_PRIVATE_516",str(roster_manager.extract_entity_memories(human)))
+                human.act(free_action_spec(call_to_action="What does {name} do?",tag="diagnostic"))
+                self.assertEqual(actions,[])
+                changed=copy.deepcopy(handoff)
+                changed["packet"]["actor"]="Mera"
+                changed["hash"]=digest(changed["packet"])
+                with self.assertRaises(ValueError):
+                    build_detached_human(base,changed,selection=selection,
+                        input_reader=lambda _:"Unexpected",scope="synthetic")
+            self.assertEqual(w.player_name,base["packet"]["player"])
+            self.assertTrue(physical.death(w.player_name))
+            self.assertEqual(s[1].ledger.stock("body:player","food"),4)
+            self.assertEqual(w.clock_minutes,base["packet"]["minute"])
+        finally:
+            for bus in buses:
+                bus.close()
+            close(s)
