@@ -101,3 +101,34 @@ def build_detached_human(world,handoff,*,selection,input_reader,scope,embedder=N
     except Exception:
         bus.close()
         raise
+
+
+def review_perspective(world,handoff,*,selection,reviewed_hashes,reviewer,scope,embedder=None):
+    """Export a bounded explicitly reviewed subset of this person's memory.
+
+    No raw checkpoint, global journal, emotional state, old player history,
+    private evidence or inferred public knowledge enters the narrator.
+    The reviewer must confirm that each selected memory may be recalled
+    from the successor's actual viewpoint. A memory is a belief or
+    recollection, not an authoritative external fact.
+    """
+    from examples.adventure.roster_manager import extract_entity_memories
+    if (scope!="synthetic" or not isinstance(reviewer,str) or not reviewer.strip()
+        or len(reviewer)>500 or not isinstance(reviewed_hashes,list)
+        or len(reviewed_hashes)>12 or any(not isinstance(h,str) for h in reviewed_hashes)
+        or len(set(reviewed_hashes))!=len(reviewed_hashes)):
+        raise ValueError("Explicit bounded private perspective review required")
+    human,bus=build_detached_human(world,handoff,selection=selection,
+        input_reader=lambda _: (_ for _ in ()).throw(RuntimeError("No human turn during perspective review")),
+        scope=scope,embedder=embedder)
+    try:
+        by_hash={digest(m):m for m in extract_entity_memories(human)}
+        if any(h not in by_hash or not by_hash[h].strip() or len(by_hash[h])>2000 for h in reviewed_hashes):
+            raise ValueError("Expected exact reviewed successor memory only")
+        p=handoff["packet"]
+        return _seal({"scope":scope,"world":world["sha256"],"handoff":handoff["hash"],
+            "actor":p["actor"],"minute":p["minute"],
+            "memories":[{"hash":h,"text":by_hash[h]} for h in reviewed_hashes],
+            "status":"reviewed_private_perspective","publication_allowed":False})
+    finally:
+        bus.close()
