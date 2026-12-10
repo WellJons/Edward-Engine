@@ -16,6 +16,7 @@ ADVENTURE_PATCHES = tuple(ROOT / "patches" / (name + ".patch") for name in (
     "concordia-directed-observations", "concordia-guarded-turns",
     "concordia-location-observations", "concordia-scheduled-journeys",
     "concordia-terminal-npc", "concordia-offscreen-storylets",
+    "concordia-reviewed-resume",
 ))
 
 
@@ -69,11 +70,17 @@ def _profile_matches(path, patches=ADVENTURE_PATCHES):
 def _prepare(path, patches=ADVENTURE_PATCHES):
     if _profile_matches(path, patches):
         return False
+    pending = patches
     if not _pristine(path):
-        raise SystemExit("Concordia has unexpected edits; refusing to overwrite them")
+        # Upgrade only the exact previously qualified profile; never accept
+        # arbitrary local edits as part of the migration.
+        if patches == ADVENTURE_PATCHES and _profile_matches(path,patches[:-1]):
+            pending = patches[-1:]
+        else:
+            raise SystemExit("Concordia has unexpected edits; refusing to overwrite them")
     applied = []
     try:
-        for patch in patches:
+        for patch in pending:
             _git(path, "apply", "--check", "--unidiff-zero", patch)
             _git(path, "apply", "--unidiff-zero", patch)
             applied.append(patch)
