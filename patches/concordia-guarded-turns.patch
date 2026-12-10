@@ -81,7 +81,182 @@ diff --git a/examples/adventure/adventure_specific_components.py b/examples/adve
 diff --git a/examples/adventure/story_director.py b/examples/adventure/story_director.py
 --- a/examples/adventure/story_director.py
 +++ b/examples/adventure/story_director.py
-@@ -5744,3 +5744,7 @@
+@@ -3205,81 +3205,93 @@
+-      beat_used = str(delta.get('beat_used') or '').strip()
+-      if acting_entity != ledger.player_name and ledger.tick > 1:
+-        beat_used = ''
+-      elif not beat_used and self._last_offered_ids:
+-        for offered_id in self._last_offered_ids:
+-          cand = story.storylets.get(offered_id)
+-          if cand is not None and self._narrative_echoes_beat(
+-              narrative_event, cand
+-          ):
+-            beat_used = cand.id
+-            break
+-        if (
+-            not beat_used
+-            and acting_entity == ledger.player_name
+-            and not is_move_turn
+-            and ledger.tick > 1
+-        ):
+-          for offered_id in self._last_offered_ids:
+-            cand = story.storylets.get(offered_id)
+-            if (
+-                cand is not None
+-                and story.fired.get(cand.id, 0) == 0
+-                and (
+-                    'climax' in cand.tags
+-                    or 'payoff' in cand.tags
+-                    or 'clue_gate' in cand.tags
+-                )
+-            ):
+-              beat_used = cand.id
+-              break
+-      if (
+-          acting_entity == ledger.player_name
+-          and beat_used
+-          and beat_used in story.storylets
+-          and story.storylets[beat_used].trigger == 'ending'
+-          and last_player_actions
+-          and 'clean sweep' in last_player_actions[-1]
+-          and 'e_clean_sweep_for_corrigan' in story.storylets
+-      ):
+-        beat_used = 'e_clean_sweep_for_corrigan'
+-      if beat_used and beat_used in story.storylets:
+-        storylet = story.storylets[beat_used]
+-        can_fire_ending = storylet.trigger != 'ending' or (
+-            acting_entity == ledger.player_name
+-            and not is_move_turn
+-            and (
+-                story.truths_discovered() >= max(1, len(story.truths))
+-                or story.doom_stage >= max(1, len(story.doom.stages) - 1)
+-            )
+-        )
+-        blocked_on_move = (
+-            is_move_turn
+-            and ledger.tick > 1
+-            and story.tone.reveal_strictness == 'strict'
+-            and storylet.trigger == 'scene'
+-            and (
+-                'clue_gate' in storylet.tags
+-                or 'payoff' in storylet.tags
+-                or any('reveal_clue' in eff for eff in storylet.effects)
+-            )
+-        )
+-        if (
+-            can_fire_ending
+-            and not blocked_on_move
+-            and not (storylet.once and story.fired.get(beat_used, 0) > 0)
+-        ):
+-          if storylet.effects or self._narrative_echoes_beat(
+-              narrative_event, storylet
+-          ):
+-            self.fire_storylet(storylet, source=acting_entity, is_warm=False)
+-            summary['beat_used'] = beat_used
+-            loc_obj = ledger.get_location(active_location_id)
+-            self._ensure_text_supported_in_log(
+-                storylet.beat,
+-                label=(
+-                    loc_obj.name if loc_obj is not None else active_location_id
+-                ),
+-                location_id=active_location_id,
+-                existing_prose=narrative_event,
+-            )
+-
++      beat_used = str(delta.get('beat_used') or '').strip()
++      guarded = getattr(ledger, '_edward_route_binding', None) is not None
++      if guarded:
++        # Offered storylets are opportunities, not a prescribed plot.
++        # The foreground candidate must explicitly identify an eligible beat.
++        proposed = story.storylets.get(beat_used)
++        if (acting_entity != ledger.player_name
++            or proposed is None or beat_used not in self._last_offered_ids
++            or proposed not in self.eligible(proposed.trigger,
++                                             location_id=active_location_id)):
++          beat_used = ''
++      elif acting_entity != ledger.player_name and ledger.tick > 1:
++        beat_used = ''
++      elif not beat_used and self._last_offered_ids:
++        for offered_id in self._last_offered_ids:
++          cand = story.storylets.get(offered_id)
++          if cand is not None and self._narrative_echoes_beat(
++              narrative_event, cand
++          ):
++            beat_used = cand.id
++            break
++        if (
++            not beat_used
++            and acting_entity == ledger.player_name
++            and not is_move_turn
++            and ledger.tick > 1
++        ):
++          for offered_id in self._last_offered_ids:
++            cand = story.storylets.get(offered_id)
++            if (
++                cand is not None
++                and story.fired.get(cand.id, 0) == 0
++                and (
++                    'climax' in cand.tags
++                    or 'payoff' in cand.tags
++                    or 'clue_gate' in cand.tags
++                )
++            ):
++              beat_used = cand.id
++              break
++      if (
++          not guarded
++          and acting_entity == ledger.player_name
++          and beat_used
++          and beat_used in story.storylets
++          and story.storylets[beat_used].trigger == 'ending'
++          and last_player_actions
++          and 'clean sweep' in last_player_actions[-1]
++          and 'e_clean_sweep_for_corrigan' in story.storylets
++      ):
++        beat_used = 'e_clean_sweep_for_corrigan'
++      if beat_used and beat_used in story.storylets:
++        storylet = story.storylets[beat_used]
++        can_fire_ending = storylet.trigger != 'ending' or (
++            acting_entity == ledger.player_name
++            and not is_move_turn
++            and (
++                story.truths_discovered() >= max(1, len(story.truths))
++                or story.doom_stage >= max(1, len(story.doom.stages) - 1)
++            )
++        )
++        blocked_on_move = (
++            is_move_turn
++            and ledger.tick > 1
++            and story.tone.reveal_strictness == 'strict'
++            and storylet.trigger == 'scene'
++            and (
++                'clue_gate' in storylet.tags
++                or 'payoff' in storylet.tags
++                or any('reveal_clue' in eff for eff in storylet.effects)
++            )
++        )
++        if (
++            can_fire_ending
++            and not blocked_on_move
++            and not (storylet.once and story.fired.get(beat_used, 0) > 0)
++        ):
++          if guarded or storylet.effects or self._narrative_echoes_beat(
++              narrative_event, storylet
++          ):
++            self.fire_storylet(storylet, source=acting_entity, is_warm=False)
++            summary['beat_used'] = beat_used
++            if not guarded:
++              loc_obj = ledger.get_location(active_location_id)
++              self._ensure_text_supported_in_log(
++                  storylet.beat,
++                  label=(
++                      loc_obj.name if loc_obj is not None else active_location_id
++                  ),
++                  location_id=active_location_id,
++                  existing_prose=narrative_event,
++              )
++
+@@ -5744,3 +5756,7 @@
 -    moved: list[tuple[str, str, str]] = []
 -    with self._ledger.lock:
 -      hour = (self._ledger.clock_minutes % (24 * 60)) // 60
