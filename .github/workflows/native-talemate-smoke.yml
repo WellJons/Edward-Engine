@@ -69,6 +69,18 @@ jobs:
         run: |
           cp ../../tests/native_talemate_notice.py tests/test_edward_native_notice.py
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_notice.py
+      - name: Produce private reviewed progression source in native Adventure
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_progression_handoff --out "${{ runner.temp }}/native-progression.json"
+      - name: Native Talemate character progression suggestions
+        working-directory: vendor/talemate
+        env:
+          EDWARD_PROGRESSION_INPUT: "${{ runner.temp }}/native-progression.json"
+          EDWARD_PROGRESSION_PROPOSAL: "${{ runner.temp }}/native-progression-proposal.json"
+        run: |
+          cp ../../tests/native_talemate_progression.py tests/test_edward_native_progression.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_progression.py
+      - name: Stage reviewed native ability and independently restore it
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_progression_handoff --input "${{ runner.temp }}/native-progression.json" --proposal "${{ runner.temp }}/native-progression-proposal.json" --out "${{ runner.temp }}/native-progression-result.json"
       - name: Native Adventure resolved turn and review boundary
         env:
           EDWARD_REQUIRE_GUARDED_TURNS: "1"

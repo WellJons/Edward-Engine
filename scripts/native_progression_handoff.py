@@ -1,85 +1,70 @@
-"""Cross-engine progression rehearsal using separate installed runtimes."""
+"""Actual retained native source for private Talemate progression fixture."""
 import argparse
 import contextlib
+import io
 import json
-import sys
 from pathlib import Path
 from core.turns import digest
-from integrations.adventure_talemate_progression import prepare,apply_reviewed
+from integrations.adventure_talemate_scene import _entry
+from integrations.adventure_talemate_progression import prepare,stage_ability
 from scripts.native_session_rehearsal import initial,close,snapshot,factory
-from scripts.native_turn import read,write_new
-
+from integrations.adventure_checkpoint import restore
 
 def generate():
     session=initial([])
     try:
-        sim,res,routes,notices,macro=session
+        sim=session[0]
+        w=sim.ledger
+        # Diagnostic source is deliberately authored at a native journal
+        # boundary; not a claim that the fixture model learned by itself.
         actor="Tarin"
-        p=routes.physical
-        attempt=p.attempt(id="integration-test-watch-practice",actor=actor,ability="watch",
-            target=None,controller="world",action="Practice observing the landing.",
-            evidence="fixture:reviewed practice")
-        sim.ledger.advance_clock(60)
-        world=snapshot(session)
-        source=next(a for a in world["packet"]["physical"]["attempts"] if a["id"]==attempt.id)
-        request=prepare(world,actor=actor,basis="practice",source_id=attempt.id,
-            source_hash=digest(source),scope="synthetic")
-        return world,request
+        e=w.append_narrative_entry(kind="npc_resolution",actor=actor,
+            text="Tarin completes a reviewed exercise and discovers a way to sense nearby vibrations.",
+            location_id=w.get_npc(actor).location_id)
+        w.append_narrative_entry(kind="diagnostic_private",actor="Mera",
+            text="UNRELATED_PRIVATE_PROFILE_976")
+        base=snapshot(session)
+        brief=prepare(base,actor=actor,reviewed_hashes={e["id"]:digest(_entry(e))},
+            reviewer="fixture:reviewed personal consequence",scope="synthetic")
+        return {"world":base,"brief":brief}
     finally:
         close(session)
 
-
-def verify(world,request,proposal):
-    from integrations.adventure_checkpoint import restore
-    b=request["packet"]
-    x=proposal["packet"]["proposals"][0]
-    assert x["ability"]=="night_watch"
-    profile={"status":"established","source":"native-progression:"+b["source_hash"]+":"+proposal["hash"],
-        "limits":x["limits"],"cost":{},"requires_body":["eyes"]}
-    kw=dict(uid=x["uid"],id="integration-test-night-watch",profile=profile,
-        evidence="fixture:reviewed practice and limitation",scope="synthetic",factory=lambda:factory([]))
+def verify(data,proposal):
+    base=data["world"]; brief=data["brief"]
+    result=stage_ability(base,brief,proposal,uid="fixture-sense",
+        profile={"status":"established","limits":"Nearby vibration only; no remote knowledge",
+                 "cost":{"stamina":1}},
+        basis="breakthrough",source_id=brief["packet"]["sources"][0]["id"],
+        reviewer="fixture:confirmed cause, costs and limits",scope="synthetic")
+    p=result["packet"]
+    assert p["status"]=="candidate_needs_director_review" and not p["publication_allowed"]
+    assert "vibration sense" not in base["packet"]["physical"]["profiles"]["Tarin"]["abilities"]
+    session=restore(p["world"],factory=lambda:factory([]),scope="synthetic")
     try:
-        apply_reviewed(world,request,proposal,**(kw|{"profile":profile|{"source":"invented"}}))
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("Ungrounded physical profile accepted")
-    result=apply_reviewed(world,request,proposal,**kw)["packet"]
-    assert result["status"]=="candidate_needs_director_review"
-    assert result["publication_allowed"] is False
-    old=world["packet"]
-    new=result["world"]["packet"]
-    assert old["minute"]==new["minute"]
-    assert old["physical"]["injuries"]==new["physical"]["injuries"]
-    assert old["physical"]["deaths"]==new["physical"]["deaths"]
-    assert old["physical"]["profiles"][old["player"]]==new["physical"]["profiles"][old["player"]]
-    assert "night_watch" not in old["physical"]["profiles"]["Tarin"]["abilities"]
-    session=restore(result["world"],factory=lambda:factory([]),scope="synthetic")
-    try:
-        assert session[2].physical.eligibility("Tarin","night_watch","world")["status"]=="eligible"
-        assert session[2].physical.eligibility(session[0].ledger.player_name,"night_watch","player")["status"]=="rejected"
+        physical=session[2].physical
+        assert physical.eligibility("Tarin","vibration sense","world")["reason"]=="insufficient_resources"
+        assert not physical.death("Tarin")
+        assert p["acquisition"] in physical.snapshot()["advancements"]
     finally:
         close(session)
     return result
 
-
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    sub=parser.add_subparsers(dest="command",required=True)
-    g=sub.add_parser("generate")
-    for f in ("world","request"): g.add_argument("--"+f,required=True)
-    a=sub.add_parser("verify")
-    for f in ("world","request","proposal"): a.add_argument("--"+f,required=True)
-    args=parser.parse_args()
-    with contextlib.redirect_stdout(sys.stderr):
-        if args.command=="generate":
-            world,request=generate()
-            write_new(args.world,world)
-            write_new(args.request,request)
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--out",required=True)
+    parser.add_argument("--input")
+    parser.add_argument("--proposal")
+    a=parser.parse_args()
+    with contextlib.redirect_stdout(io.StringIO()):
+        if a.input and a.proposal:
+            result=verify(json.loads(Path(a.input).read_text(encoding="utf-8")),
+                          json.loads(Path(a.proposal).read_text(encoding="utf-8")))
+        elif not a.input and not a.proposal:
+            result=generate()
         else:
-            verify(read(args.world),read(args.request),read(args.proposal))
-    print("Native progression diagnostic completed; no live publication.")
-
-
+            parser.error("Both input and proposal required")
+    Path(a.out).write_text(json.dumps(result,ensure_ascii=False,allow_nan=False),encoding="utf-8")
+    print("Private native progression diagnostic produced.")
 if __name__=="__main__":
     main()
