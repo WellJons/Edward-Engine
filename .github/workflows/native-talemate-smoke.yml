@@ -5,6 +5,10 @@ on:
     branches: [integration/concordia-talemate]
     paths:
       - integrations/talemate_provider.py
+      - integrations/adventure_talemate_knowledge.py
+      - integrations/adventure_transport.py
+      - scripts/native_notice_handoff.py
+      - tests/native_talemate_notice.py
       - tests/native_talemate_handoff.py
       - .github/workflows/native-talemate-smoke.yml
 permissions:
@@ -33,3 +37,14 @@ jobs:
       - name: Original knowledge, perspectives, memory and revision tests
         working-directory: vendor/talemate
         run: uv run --locked --no-sync pytest -n0 -q tests/test_nodes_perspective.py tests/test_memory_node_coverage.py tests/test_history_rebuild_revisions.py tests/test_model_testing_harness_settings.py
+      - name: Produce actual delivered report in independent Concordia environment
+        run: |
+          python -m pip install -e ./vendor/concordia PyYAML
+          PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_notice_handoff --out "${{ runner.temp }}/native-notice.json"
+      - name: Original Talemate perspectives on the delivered world report
+        working-directory: vendor/talemate
+        env:
+          EDWARD_NOTICE_HANDOFF: "${{ runner.temp }}/native-notice.json"
+        run: |
+          cp ../../tests/native_talemate_notice.py tests/test_edward_native_notice.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_notice.py

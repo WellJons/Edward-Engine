@@ -139,6 +139,10 @@ class NoticeBinding:
             sub = self._subscribers.get(recipient)
             return sub.get_current_value() if sub else ""
 
+    def recipient_entity(self, recipient):
+        """Trusted recipient identity used by the native observation bridge."""
+        return self._recipient_entities.get(recipient)
+
     def snapshot(self):
         """Trusted director-only native operator checkpoint."""
         with self.world.lock:
