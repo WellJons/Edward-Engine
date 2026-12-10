@@ -413,3 +413,40 @@ order is due arrival, commander, psychology, then local initiative.
 No general unattended multi-turn loop, private real-model evaluation,
 canonical migration, or local site deployment. No change to main,
 live database, canon, PC or UI.
+
+
+## 2026-12-11 — bounded reviewed multi-step world sequence
+
+Corrected civilian fixture 0b48f72c passed native Adventure 48626030780.
+Registered private agenda 2acb9885 passed native Adventure 48626185274,
+Engine 48626185247 and External 48626185337; Talemate still running at
+this record.
+
+a4b02d75 adds run_reviewed_sequence: a trusted private host callback
+reviews each exact candidate against the current accepted checkpoint.
+Up to eight selected opportunities, and a default 60 native-minute
+budget (ee490bd9). Explicitly bound decisions accept, reject, defer or
+review no durable development. The native autonomous approval function
+validates each visible entry and the next control boundary. The existing
+arrival and no-development paths provide private review receipts.
+No automatic psychological mutation: a development proposal requiring
+native Talemate pauses the sequence. Rejection, deferral and exceeded
+time budget leave the last accepted fork untouched by that step.
+78b1bf74 retains exact approval records and normalizes terminal control
+boundary. All accepted steps retain base, candidate, approval and next
+world hashes; player-controlled state, journal continuity and lack of
+human action are checked. The sequence stops before any reviewed player
+decision or terminal successor choice, or at the configured budget.
+It returns a private candidate chain; no paired Talemate narrative
+archive, publication or live write.
+
+50a3c251 and c0371f2f add native tests for a three-step sequence with
+two distinct personal opportunities followed by local initiative,
+stop/reject/stale review, pending psychology and confirmed terminal
+protagonist without invoking the reviewer. Native CI for these new
+tests is still pending. The callback is a trusted host interface,
+not a demonstrated independent real-model service; no claim that the
+engine autonomously identifies every meaningful decision boundary.
+Successor selection receipt exists; actual native controller/roster,
+personal memory and Talemate perspective migration still not implemented.
+No changes to main, live database, PC, UI or canon.
