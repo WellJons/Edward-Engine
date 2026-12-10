@@ -151,7 +151,14 @@ def resolve(director,name,move,action,location):
             and current==beat and _allowed(current,npc)
             and action.strip()==f"EXECUTE {current.id}"
             and current in director.eligible("warm",location_id=location,npc_name=name)):
-            return _commit(director,current,source=name,location=location,kind="offscreen_resolution")
+            result=_commit(director,current,source=name,location=location,kind="offscreen_resolution")
+            if result:
+                return result
+            result=json.dumps({"beat":current.id,"status":"blocked","minute":world.clock_minutes,
+                               "reason":"Required local resources unavailable"},sort_keys=True)
+            world.append_narrative_entry(kind="offscreen_blocked",actor=name,
+                location_id=location,text=result)
+            return result
         if action.strip() and action.strip() not in ("DEFER","DEFER NOW"):
             world.append_narrative_entry(kind="offscreen_intention",actor=name,
                 location_id=location,text=action.strip()[:1600])
