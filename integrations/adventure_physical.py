@@ -135,7 +135,7 @@ def deceased(world,actor):
 
 
 class PhysicalBinding:
-    def __init__(self,routes,resources,profiles,*,scope):
+    def __init__(self,routes,resources,profiles,*,scope,_controller_epochs=()):
         if (scope!="synthetic" or not isinstance(routes,RouteBinding)
             or not isinstance(resources,ResourceBinding) or resources.world is not routes.world
             or routes._closed or resources._closed or routes.physical is not None):
@@ -143,6 +143,7 @@ class PhysicalBinding:
         self.routes=routes
         self.resources=resources
         self.world=routes.world
+        self._controller_epochs=copy.deepcopy(list(_controller_epochs))
         self._profiles={}
         self._attempts={}
         self._injuries={}
@@ -170,7 +171,7 @@ class PhysicalBinding:
                     raise ValueError("Invalid source-backed capability")
             reflexes=p.get("reflexes",{})
             if (not isinstance(reflexes,dict) or len(reflexes)>32
-                or (actor==self.world.player_name and reflexes)):
+                or (actor==self.world.player_name and reflexes and not self._controller_epochs)):
                 raise ValueError("Only NPCs may have configured diagnostic reflexes")
             cue_kinds=set()
             for rid,rule in reflexes.items():
@@ -986,7 +987,7 @@ class PhysicalBinding:
                 raise ValueError("Unresolved response at a past boundary; restore required")
             self._validate_deaths()
             self._validate_advancements()
-            return {"schema":1,"scope":"synthetic","minute":self.world.clock_minutes,
+            packet={"schema":1,"scope":"synthetic","minute":self.world.clock_minutes,
                 "profiles":copy.deepcopy(self._profiles),
                 "attempts":[asdict(a) for _,a in sorted(self._attempts.items())],
                 "injuries":[asdict(i) for _,i in sorted(self._injuries.items())],
@@ -995,18 +996,26 @@ class PhysicalBinding:
                 "witnesses":[asdict(w) for _,w in sorted(self._witnesses.items())],
                 "deaths":[asdict(d) for _,d in sorted(self._deaths.items())],
                 "advancements":copy.deepcopy(list(self._advancements.values()))}
+            if self._controller_epochs:
+                packet["controller_epochs"]=copy.deepcopy(self._controller_epochs)
+            from integrations.adventure_control_history import KEY,validate_history
+            validate_history(packet,self.world.player_name,self.world.to_dict()["world_facts"].get(KEY))
+            return packet
 
     @classmethod
     def restore(cls,routes,resources,packet,*,scope):
         if (scope!="synthetic" or packet.get("scope")!=scope or packet.get("schema")!=1
             or packet.get("minute")!=routes.world.clock_minutes):
             raise ValueError("Invalid physical checkpoint")
-        bound=cls(routes,resources,packet["profiles"],scope=scope)
+        from integrations.adventure_control_history import KEY,validate_history
+        roles,_=validate_history(packet,routes.world.player_name,routes.world.to_dict()["world_facts"].get(KEY))
+        bound=cls(routes,resources,packet["profiles"],scope=scope,
+                  _controller_epochs=packet.get("controller_epochs",[]))
         try:
             now=bound.world.clock_minutes
             for raw in packet["attempts"]:
                 a=Attempt(**raw)
-                expected="player" if a.actor==bound.world.player_name else "world"
+                expected=roles.get(("attempts",a.id),"player" if a.actor==bound.world.player_name else "world")
                 if (not _identity(a.id) or a.id in bound._attempts or a.controller!=expected
                     or bound._profiles.get(a.actor,{}).get("abilities",{}).get(a.ability,{}).get("status")!="established"
                     or not _text(a.action,16000) or not _text(a.evidence)
@@ -1039,7 +1048,7 @@ class PhysicalBinding:
                 r=Reaction(**raw)
                 a=bound._attempts.get(r.incoming)
                 b=bound._attempts.get(r.id)
-                expected="player" if r.actor==bound.world.player_name else "world"
+                expected=roles.get(("reactions",r.id),"player" if r.actor==bound.world.player_name else "world")
                 if (not _identity(r.id) or r.id in response_ids or r.incoming in bound._reactions
                     or a is None or a.target!=r.actor or a.place!=r.place or a.minute!=r.minute
                     or r.controller!=expected or not _text(r.action,16000)
