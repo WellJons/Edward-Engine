@@ -98,6 +98,7 @@ class PhysicalBinding:
 
     def injuries(self,actor):
         with self.world.lock:
+            self._active()
             return tuple(i for _,i in sorted(self._injuries.items())
                          if i.actor==actor and i.recovered is None)
 
@@ -180,6 +181,9 @@ class PhysicalBinding:
                         "evidence":evidence})
                 except InsufficientStockError as err:
                     raise ValueError("Insufficient resources for attempt") from err
+                except Exception:
+                    self._broken=True
+                    raise
             a=Attempt(id,actor,ability,target,controller,action,evidence,place,self.world.clock_minutes)
             self._attempts[id]=a
             return a
@@ -255,7 +259,7 @@ class PhysicalBinding:
                 a=Attempt(**raw)
                 expected="player" if a.actor==bound.world.player_name else "world"
                 if (not _identity(a.id) or a.id in bound._attempts or a.controller!=expected
-                    or a.ability not in bound._profiles.get(a.actor,{}).get("abilities",{})
+                    or bound._profiles.get(a.actor,{}).get("abilities",{}).get(a.ability,{}).get("status")!="established"
                     or not _text(a.action,16000) or not _text(a.evidence)
                     or (a.target is not None and (not bound._exists(a.target) or a.target==a.actor))
                     or bound.world.get_location(a.place) is None or a.place.startswith("edward_transit_")

@@ -10,7 +10,6 @@ from integrations.adventure_transport import NoticeBinding,Channel
 from integrations.adventure_macro import MacroBinding
 from integrations.adventure_checkpoint import capture,restore
 from integrations.adventure_journeys import JourneyBinding
-from test_adventure_journeys import JourneyTests
 
 native=importlib.util.find_spec("concordia") is not None
 enabled=os.getenv("EDWARD_REQUIRE_SCHEDULED_JOURNEYS")=="1"
@@ -22,6 +21,7 @@ def ability(status="established",cost=None):
 @unittest.skipUnless(enabled and native,"Dedicated patched native CI")
 class PhysicalTests(unittest.TestCase):
     def factory(self):
+        from test_adventure_journeys import JourneyTests
         return JourneyTests().factory()
 
     def session(self):
@@ -143,3 +143,29 @@ class PhysicalTests(unittest.TestCase):
             self.assertEqual(w.get_npc("Oren").location_id,"storehouse")
         finally:
             self.close(session)
+
+    def test_native_model_cannot_overwrite_physical_status(self):
+        import time
+        from test_adventure_guarded_turns import GuardedTurns
+        sim,model,routes,actions=GuardedTurns().factory(
+            {"player_status":"Completely healed by unexplained magic.",
+             "add_inventory":["UNREVIEWED_REWARD"],"advance_minutes":5},"Wait.")
+        res=ResourceBinding(sim.ledger,scope="synthetic")
+        p=PhysicalBinding(routes,res,{sim.ledger.player_name:{
+            "holder":"body:player","abilities":{"walk":ability()}}},scope="synthetic")
+        try:
+            w=sim.ledger
+            before=w.clock_minutes
+            inventory=list(w.to_dict()["player_inventory"])
+            result=sim.scene_resolver._resolve_foreground_turn(w.player_name,"Wait.",time.perf_counter())
+            self.assertIn("review required",result)
+            self.assertIn("Physical state",routes.last_rejection["reason"])
+            self.assertEqual(w.clock_minutes,before)
+            self.assertEqual(w.to_dict()["player_inventory"],inventory)
+            self.assertNotIn("Completely healed",str(w.get_narrative_log()))
+            with self.assertRaises(RouteViolation):
+                routes.snapshot_routes()
+        finally:
+            routes.close()
+            res.close()
+            sim.stop()

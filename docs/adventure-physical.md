@@ -39,3 +39,11 @@ Ability attempt does not advance the world clock or write visible
 narration; free-text model may still claim effects, requires external
 review. Injury permissions are qualitative reviewed conditions, not
 a physical damage model. No claims of actual Qwen or canon testing.
+
+Additional native resolver test supplies an invented healing status and
+unreviewed reward through the original FastSceneResolver. The existing
+route review rejects the entire delta before native time/inventory
+mutation, and rejects saving the unresolved turn. A direct guarded
+apply_delta also refuses player_status in this profile. Trusted wound
+recovery is only through the separate reviewed recovery call. This does
+not detect arbitrary healing claims in free prose without a delta.

@@ -123,6 +123,8 @@ class RouteBinding:
             raise RouteViolation("Actor is in a scheduled journey")
         if delta.get("new_exits"):
             raise RouteViolation("Unreviewed map change")
+        if self.physical is not None and delta.get("player_status"):
+            raise RouteViolation("Physical state requires separately reviewed evidence")
         minutes = delta.get("advance_minutes", 2)
         if type(minutes) is not int or minutes < 1:
             raise RouteViolation("Invalid elapsed world time")
@@ -192,8 +194,6 @@ class RouteBinding:
         with self.world.lock:
             try:
                 route=self._inspect_delta(delta,actor)
-                if self.physical is not None and delta.get("player_status"):
-                    raise RouteViolation("Physical state requires separately reviewed evidence")
                 if actor==self.world.player_name and route is not None and route.destination!=approved_target:
                     raise RouteViolation("Movement not authorized by the player")
                 if (actor!=self.world.player_name and self._origin(actor)!=self.world.player_location_id
