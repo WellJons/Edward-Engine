@@ -5,7 +5,8 @@ budget. No independent world memory, author retrieval or model summaries.
 """
 from __future__ import annotations
 
-from core.turns import digest
+import math
+from collections import OrderedDict
 
 
 async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
@@ -84,25 +85,57 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
 
 
 def local_embedding(model):
-    """Use only the configured installed local Ollama embedding artifact."""
+    """Use only the configured installed local Ollama embedding artifact.
+
+    Cache vectors by exact input text within this disposable index build.
+    Distinct source documents and permissions are still native Chroma rows.
+    """
     from chromadb.api.types import EmbeddingFunction
     from integrations.concordia_local import local_endpoint,installed_profile
     import ollama
-    profile=installed_profile(model,model)
     endpoint=local_endpoint()
     client=ollama.Client(host=endpoint,timeout=60)
+    profile=installed_profile(model,model,client=client)
     name=profile["embedding_model"]
 
     class LocalEmbedding(EmbeddingFunction):
         def __init__(self):
-            pass
+            self.cache=OrderedDict()
+            self.dimension=None
         def __call__(self,input):
-            if installed_profile(model,model)!=profile:
+            if installed_profile(model,model,client=client)!=profile:
                 raise ValueError("Installed recall embedding artifact changed")
-            vectors=client.embed(model=name,input=list(input))["embeddings"]
-            if installed_profile(model,model)!=profile:
+            texts=list(input)
+            if any(not isinstance(t,str) or not t.strip() for t in texts):
+                raise ValueError("Expected nonempty embedding text")
+            vectors={}
+            pending=[]
+            for text in dict.fromkeys(texts):
+                if text in self.cache:
+                    vectors[text]=self.cache[text]
+                    self.cache.move_to_end(text)
+                else:
+                    pending.append(text)
+            for start in range(0,len(pending),32):
+                batch=pending[start:start+32]
+                response=client.embed(model=name,input=batch,truncate=False)["embeddings"]
+                if len(response)!=len(batch):
+                    raise ValueError("Incomplete recall embedding batch")
+                for text,vector in zip(batch,response):
+                    vector=tuple(float(v) for v in vector)
+                    if (not vector or len(vector)>16384 or not all(math.isfinite(v) for v in vector)
+                        or not any(v!=0 for v in vector)
+                        or (self.dimension is not None and len(vector)!=self.dimension)):
+                        raise ValueError("Invalid recall embedding vector")
+                    self.dimension=len(vector)
+                    vectors[text]=vector
+            if installed_profile(model,model,client=client)!=profile:
                 raise ValueError("Installed recall embedding artifact changed")
-            return vectors
+            for text in pending:
+                self.cache[text]=vectors[text]
+                if len(self.cache)>512:
+                    self.cache.popitem(last=False)
+            return [list(vectors[t]) for t in texts]
         @staticmethod
         def name():
             return "edward-local-ollama"
