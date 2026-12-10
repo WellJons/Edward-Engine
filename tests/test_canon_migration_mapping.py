@@ -3,7 +3,8 @@ import copy
 import unittest
 from core.turns import digest
 from integrations.postgres_migration_source import _section
-from integrations.canon_migration_mapping import prepare_mapping,review_actor_claims,mapping_summary
+from integrations.canon_migration_mapping import (prepare_mapping,review_actor_claims,mapping_summary,
+    material_candidates,review_actor_material)
 
 def fixture():
     w="runtime"
@@ -18,13 +19,15 @@ def fixture():
                 "perceived_statement":perception}
     data={"actors":[a("human","Traveler","player"),a("n1","Sailor","world"),a("n2","Clerk","world")],
           "canon_character_state":[c(i) for i in ("human","n1","n2")],
-          "canon_agent_grounding":[c(i)|{"source_hash":digest(i+"-card")} for i in ("n1","n2")],
+          "canon_agent_grounding":[c(i)|{"source_hash":digest(i+"-card"),"memory":{"promise":i+"_PERSONAL_PROMISE"},
+              "goal":i+"_OWN_GOAL"} for i in ("n1","n2")],
           "canon_claims":[claim("a","TRUE_SEEN"),claim("b","FULL_HIDDEN_CAUSE"),claim("c","UNDL_SECRET"),
               claim("d","UNKNOWN_SECRET"),claim("e","UNCONFIRMED_SECRET","rumor"),claim("f","OTHER_ACTOR_SECRET")],
           "canon_claim_access":[access("n1","a","reported"),access("n1","b","limited_perception","ONLY_A_FLASH"),
               access("n1","c","not_delivered"),access("n1","d","unknown"),access("n1","e","reported"),
               access("n2","f","direct")],
-          "canon_relationship_anchors":[{"world":w,"actor":"n1","other":"n2","relationship_note":"own source"}],
+          "canon_relationship_anchors":[{"world":w,"actor":"n1","other":"n2","batch":"b","source_id":"n1-card",
+              "source_memory":"N1_RELATIONSHIP_MEMORY","relationship_note":"own source"}],
           "canon_source_snapshots":[{"batch":"b","source_id":i,"content_hash":digest(i)}
                for i in ("human-card","n1-card","n2-card","scene")]}
     return data
@@ -76,3 +79,27 @@ class MappingTests(unittest.TestCase):
         a=next(x for x in m["packet"]["actors"] if x["actor"]=="n1")
         self.assertIn("claim_needs_source_review",a["issues"])
         self.assertNotIn("FULL_HIDDEN_CAUSE",str(a))
+
+
+    def test_personal_material_review_separates_characterization_and_relationships(self):
+        m=self.mapping()
+        material=material_candidates(self.capture,m,actor="n1")
+        records=material["packet"]["candidates"]
+        self.assertIn("n1_PERSONAL_PROMISE",str(records))
+        self.assertNotIn("n2_PERSONAL_PROMISE",str(records))
+        review=review_actor_material(self.capture,m,material,
+            reviewed_hashes=[digest(r) for r in records],reviewer="fixture review")["packet"]
+        self.assertEqual([r["text"] for r in review["memory"]],["n1_PERSONAL_PROMISE"])
+        self.assertEqual([r["text"] for r in review["characterization"]],["n1_OWN_GOAL"])
+        self.assertEqual(len(review["relationships"]),2)
+        self.assertTrue(all(r["other"]=="n2" for r in review["relationships"]))
+        self.assertFalse(review["publication_allowed"])
+        other=material_candidates(self.capture,m,actor="n2")
+        with self.assertRaises(ValueError):
+            review_actor_material(self.capture,m,material,
+                reviewed_hashes=[digest(other["packet"]["candidates"][0])],reviewer="fixture review")
+        changed=copy.deepcopy(material)
+        changed["packet"]["candidates"][0]["text"]="invented"
+        changed["hash"]=digest(changed["packet"])
+        with self.assertRaises(ValueError):
+            review_actor_material(self.capture,m,changed,reviewed_hashes=[],reviewer="fixture review")
