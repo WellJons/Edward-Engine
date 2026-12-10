@@ -105,7 +105,7 @@ async def propose(world,brief,*,scene,scope):
     p=_check_brief(world,brief)
     if (not isinstance(scene,Scene) or scene.history or scene.archived_history or scene.layered_history
         or scene.shared_context or scene.agent_settings_link or scene.world_state.suggestions
-        or scene.character_data or scene.characters or scene.knowledge_eligibility!="perception"):
+        or scene.character_data or list(scene.characters) or scene.knowledge_eligibility!="perception"):
         raise ValueError("Expected fresh isolated private Talemate scene")
     agent=get_agent("world_state")
     creator=get_agent("creator")
@@ -157,7 +157,6 @@ def stage_ability(world,brief,proposal,*,uid,profile,basis,source_id,reviewer,pr
     acquisition, rejects overwrites/death, persists the native receipt.
     No publication; other profile proposals remain private suggestions.
     """
-    import re
     from integrations.adventure_checkpoint import restore
     from integrations.adventure_turn_review import model_profile
     from scripts.native_session_rehearsal import snapshot,close,factory as fixture_factory
