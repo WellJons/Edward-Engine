@@ -1028,3 +1028,10 @@ or canon change. General constitutional succession, remote diplomatic
 delivery, physical evidence of treaty breach, public reputation,
 political/military simulation and source-based canonical migration
 remain open.
+
+Final native confirmation: 48582434705 and 48582587571 both
+completed successfully, including all 15 native review tests;
+48582547605 also succeeded. The latter runs cover the passive
+presence fix in earlier handover/displacement as well as the new
+political cases. General Engine 48582587678 succeeded. Latest
+Talemate 48582547631 is still executing; earlier 48581497584 passed.
