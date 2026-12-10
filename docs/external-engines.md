@@ -211,3 +211,65 @@ silently invented. Do not replace grounded canon with test fixtures.
 A first release is playable only when the three gates are actually
 verified; passing component tests alone does not establish a percentage
 of completion.
+
+
+## One-command native session qualification
+
+The cross-engine third-turn check initially failed with a checkpoint
+integrity mismatch. The pinned Talemate load/__init__.py
+prepare_scene_data and _prepare_history migrate the supplied input
+dictionary in place (including popping history type and ID fields).
+Both paired loaders now pass a deep copy to the original native loader.
+Tests assert the original sealed envelope remains identical and can be
+serialized/revalidated after restore. The checksum is not weakened.
+
+With the prepared profile, installed Concordia environment and Talemate
+development test dependencies, run:
+
+    python -m scripts.native_session
+
+For the optional diagnostic test dependencies, from vendor/talemate use:
+
+    uv sync --locked --extra dev --python 3.12
+
+The command calls the existing two-turn Adventure rehearsal, actual
+Talemate session/perspective/prompt tests and a fresh Concordia process
+that executes the third human turn. It uses separate Python executables,
+an explicit child environment allowlist, bounded process timeouts and
+temporary fixture files (never overwrites different existing files).
+All three native Talemate cases must really pass; skips are rejected.
+Only after the independent third-turn receipt matches the paired
+checkpoint are paired.json and report.json written under a new private
+external-runtime/native-session/run-* directory. The saved pair is
+revision 2; revision 3 proves resumption, not a third archived
+Talemate passage. CI 48512965410 passed this exact command. It is a
+synthetic diagnostic, not yet the interactive Chronicle runtime.
+
+## Native local model qualification (no model downloads or canon)
+
+Original Concordia OllamaLanguageModel and Ollama embeddings are already
+available; use the actual native Adventure NPCs and their existing
+emotional/memory components rather than implementing a model harness
+from scratch. With both local models installed, use:
+
+    python -m scripts.native_model_probe --model YOUR_LOCAL_MODEL --embedding-model YOUR_LOCAL_EMBEDDING
+
+The command uses the existing Adventure session factory and the original
+NPC act/observe interfaces. Two native NPCs acquire different random
+synthetic memory markers. The diagnostic audits actual text, choice and
+embedding inputs and returned text for cross-actor markers; requires
+private recall and a valid native choice for each actor; reports elapsed
+time and model/embedding call counts. No action is resolved, no world
+time is advanced, no data is committed. A parent worker timeout is used
+because the pinned upstream Ollama sample_text ignores its timeout
+argument. Provider-level isolation and semantic narrative quality still
+require separate evaluation. The fixture mode only tests the diagnostic.
+
+For Talemate's real model test, use its original bundled Model Testing
+Harness scene (Home > Scene Library > model-testing-harness.json) with
+the intended local clients assigned. It automatically tests instruction
+following, structured data, conversation, narration, FOCAL functions and
+problem solving. Knowledge effort is intentionally Off in this harness;
+the isolated native scene and recall tests are additional checks, not
+a replacement for it. No actual user hardware or real model has been
+tested by these changes.
