@@ -75,6 +75,7 @@ class Reaction:
     place:str
     minute:int
     reflex_id:str|None=None
+    involuntary_reason:str|None=None
 
 
 @dataclass(frozen=True)
@@ -220,6 +221,7 @@ class PhysicalBinding:
             self._active()
             if (not _identity(id) or actor not in self._profiles or not _text(ability)
                 or not self._ability_valid(profile) or profile["status"]!="established"
+                or not profile["limits"].strip()
                 or basis not in ("practice","breakthrough","transformation")
                 or not _text(evidence)):
                 raise ValueError("Invalid reviewed advancement")
@@ -258,7 +260,7 @@ class PhysicalBinding:
             d=self._deaths.get(actor)
             if (not _identity(id) or x["id"]!=id or actor not in self._profiles
                 or not _text(ability) or not self._ability_valid(x["after"])
-                or x["after"]["status"]!="established"
+                or x["after"]["status"]!="established" or not x["after"]["limits"].strip()
                 or self._profiles[actor]["abilities"].get(ability)!=x["after"]
                 or (before is not None and (not self._ability_valid(before)
                     or before["status"] not in ("conditional","unestablished")))
@@ -436,6 +438,8 @@ class PhysicalBinding:
                 if old is None and self._reflex_dispatch!=(incoming,id,actor,reflex_id):
                     raise ValueError("No native reflex dispatch for this response")
             if old is not None:
+                if old.involuntary_reason is not None:
+                    raise ValueError("Involuntary outcome is not a voluntary response")
                 if (old.id,old.actor,old.ability,old.controller,old.action,old.cue,old.evidence,old.reflex_id)!=(
                     id,actor,ability,controller,action,cue,evidence,reflex_id):
                     raise ValueError("Conflicting response replay")
@@ -456,6 +460,32 @@ class PhysicalBinding:
                              controller=controller,action=action,evidence=evidence)
             result=Reaction(incoming,id,actor,ability,controller,action,cue,evidence,
                             a.place,a.minute,reflex_id)
+            self._reactions[incoming]=result
+            return result
+
+    def record_involuntary_no_response(self,*,incoming,id,reason,evidence):
+        """Reviewed absence of a reaction opportunity, not a fictional choice.
+
+        Caller must establish the actual lack of perception or physical
+        opportunity. Does not determine contact, injury or death.
+        """
+        with self.world.lock:
+            self._active()
+            if (not _identity(id) or not _identity(incoming) or not _text(evidence)
+                or reason not in ("unperceived","physically_unable")):
+                raise ValueError("Reviewed absence of reaction opportunity required")
+            old=self._reactions.get(incoming)
+            if old is not None:
+                if (old.id,old.involuntary_reason,old.evidence)!=(id,reason,evidence):
+                    raise ValueError("Conflicting involuntary response replay")
+                return old
+            a=self._incoming(incoming,self.world.player_name)
+            if (self._permit is not None or self._response_permit is not None
+                or id in self._attempts or any(r.id==id for r in self._reactions.values())):
+                raise ValueError("Pending player decision or duplicate response")
+            result=Reaction(incoming,id,a.target,None,"player",
+                "No reaction opportunity.","No actionable cue or physical opportunity.",
+                evidence,a.place,a.minute,involuntary_reason=reason)
             self._reactions[incoming]=result
             return result
 
@@ -716,7 +746,7 @@ class PhysicalBinding:
                 return old
             if any(r.id==attempt for r in self._reactions.values()):
                 raise ValueError("Defensive response is not a reviewed counterattack")
-            if attempt in self._reactions:
+            if attempt in self._reactions or lost_parts:
                 outcome=self._outcomes.get(attempt)
                 if outcome is None or outcome.result not in ("contact","partial_contact"):
                     raise ValueError("Exchange has no confirmed harmful contact")
@@ -1019,6 +1049,10 @@ class PhysicalBinding:
                         (b.actor,b.target,b.ability,b.controller,b.action,b.evidence,b.place,b.minute)!=
                         (r.actor,a.actor,r.ability,r.controller,r.action,r.evidence,r.place,r.minute)))):
                     raise ValueError("Invalid saved physical response")
+                if r.involuntary_reason is not None and (r.controller!="player" or r.ability is not None
+                    or r.reflex_id is not None or r.involuntary_reason not in ("unperceived","physically_unable")
+                    or r.action!="No reaction opportunity." or r.cue!="No actionable cue or physical opportunity."):
+                    raise ValueError("Invalid saved involuntary no-response")
                 if r.reflex_id is not None:
                     rule=bound._profiles.get(r.actor,{}).get("reflexes",{}).get(r.reflex_id)
                     if (r.controller!="world" or rule is None or rule["ability"]!=r.ability
@@ -1059,7 +1093,7 @@ class PhysicalBinding:
             if len(bound._witnesses)>2048:
                 raise ValueError("Oversized physical witness checkpoint")
             for i in bound._injuries.values():
-                if i.attempt in response_ids or (i.attempt in bound._reactions and
+                if i.attempt in response_ids or ((i.attempt in bound._reactions or i.lost_parts) and
                     (i.attempt not in bound._outcomes or
                      bound._outcomes[i.attempt].result not in ("contact","partial_contact"))):
                     raise ValueError("Saved injury contradicts interaction outcome")

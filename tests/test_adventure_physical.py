@@ -764,3 +764,188 @@ class PhysicalTests(unittest.TestCase):
         finally:
             if other: self.close(other)
             self.close(session)
+
+
+    def test_native_training_transformation_and_permanent_anatomical_loss(self):
+        session=self.session()
+        other=None
+        sim,res,routes,notices,macro=session
+        p=routes.physical
+        w=sim.ledger
+        player=w.player_name
+        try:
+            self.assertEqual(p.eligibility(player,"flight","player")["status"],"needs_resolution")
+            flight=ability()|{"source":"fixture:reviewed-transformation",
+                              "limits":"Flight without wing or hand movement; no immunity"}
+            result=p.review_advancement(id="integration-test-flight-awakening",actor=player,
+                ability="flight",profile=flight,basis="transformation",evidence="fixture:transformation")
+            self.assertEqual(result["before"]["status"],"conditional")
+            self.assertEqual(p.eligibility(player,"flight","player")["status"],"eligible")
+            with self.assertRaises(ValueError):
+                p.review_advancement(id="integration-test-forbidden-overwrite",actor=player,
+                    ability="sword",profile=ability(),basis="transformation",evidence="fixture:not-law")
+            attack=p.attempt(id="integration-test-limb-loss-attack",actor="Tarin",ability="strike",
+                target=player,controller="world",action="Attempt contact.",evidence="fixture:attack")
+            loss=dict(id="integration-test-permanent-limb-loss",attempt=attack.id,
+                description="Reviewed permanent loss of left hand",blocks=[],prevents_movement=False,
+                evidence="fixture:permanent-consequence",min_recovery_minutes=None,lost_parts=["left_hand"])
+            with self.assertRaisesRegex(ValueError,"confirmed harmful contact"):
+                p.record_injury(**loss)
+            response=p.record_involuntary_no_response(incoming=attack.id,id="integration-test-no-reaction",
+                reason="unperceived",evidence="fixture:reviewed-no-opportunity")
+            self.assertEqual(response.involuntary_reason,"unperceived")
+            p.review_interaction(attack.id,result="contact",evidence="fixture:actual-contact")
+            wound=p.record_injury(**loss)
+            self.assertEqual(wound.lost_parts,("left_hand",))
+            self.assertEqual(p.record_injury(**loss),wound)
+            practice=p.attempt(id="integration-test-npc-practice",actor="Tarin",ability="strike",
+                target=None,controller="world",action="Practice the existing technique.",evidence="fixture:practice")
+            p.authorize_player(id="integration-test-player-practice",ability="flight",target=None,action="Practice flight.")
+            player_practice=p.attempt(id="integration-test-player-practice",actor=player,ability="flight",
+                target=None,controller="player",action="Practice flight.",evidence="fixture:practice")
+            w.advance_clock(60)
+            with self.assertRaisesRegex(ValueError,"Permanent loss"):
+                p.recover(wound.id,evidence="fixture:ordinary-recovery")
+            with self.assertRaisesRegex(ValueError,"Distinct earlier practice"):
+                p.review_advancement(id="integration-test-foreign-practice",actor="Tarin",ability="new_skill",
+                    profile=ability(),basis="practice",practice=player_practice.id,evidence="fixture:invalid")
+            npc_skill=p.review_advancement(id="integration-test-npc-new-skill",actor="Tarin",ability="new_skill",
+                profile=ability()|{"source":"fixture:reviewed-npc-learning"},basis="practice",
+                practice=practice.id,evidence="fixture:reviewed-training")
+            self.assertEqual(p.eligibility("Tarin","new_skill","world")["status"],"eligible")
+            p.review_advancement(id="integration-test-left-hand-technique",actor=player,
+                ability="left_hand_technique",profile=ability()|{"requires_body":["left_hand"]},
+                basis="practice",practice=player_practice.id,evidence="fixture:reviewed-training")
+            self.assertEqual(p.eligibility(player,"left_hand_technique","player")["reason"],"missing_required_body_part")
+            p.review_advancement(id="integration-test-alternative-technique",actor=player,
+                ability="right_hand_technique",profile=ability()|{"requires_body":["right_hand"]},
+                basis="breakthrough",evidence="fixture:reviewed-adaptation")
+            self.assertEqual(p.eligibility(player,"right_hand_technique","player")["status"],"eligible")
+            macro.sync()
+            saved=capture(sim,resources=res,routes=routes,notices=notices,macro=macro,scope="synthetic")
+            other=restore(json.loads(json.dumps(saved)),factory=self.factory,scope="synthetic")
+            fresh,rs,rr,rn,rm=other
+            q=rr.physical
+            self.assertEqual(q.injuries(player),(wound,))
+            self.assertEqual(q.eligibility(player,"left_hand_technique","player")["reason"],"missing_required_body_part")
+            self.assertEqual(q.eligibility(player,"right_hand_technique","player")["status"],"eligible")
+            self.assertEqual(q.eligibility("Tarin","new_skill","world")["status"],"eligible")
+            self.assertEqual(q.review_advancement(id=npc_skill["id"],actor="Tarin",ability="new_skill",
+                profile=npc_skill["after"],basis="practice",practice=practice.id,
+                evidence=npc_skill["evidence"]),npc_skill)
+            self.assertEqual(q.response(attack.id),response)
+        finally:
+            if other: self.close(other)
+            self.close(session)
+
+    @unittest.skipUnless(os.getenv("EDWARD_REQUIRE_TERMINAL_NPC")=="1","Dedicated terminal native profile")
+    def test_native_player_can_die_without_voluntary_choice_and_world_survives(self):
+        session=self.session()
+        other=None
+        sim,res,routes,notices,macro=session
+        p=routes.physical
+        w=sim.ledger
+        actor=w.player_name
+        notices.close()
+        notices=NoticeBinding(w,[Channel("integration-test-s","integration-test-r",60)],
+            scope="synthetic",simulation=sim,recipient_entities={"integration-test-r":actor})
+        session=(sim,res,routes,notices,macro)
+        try:
+            notices.send(sender="integration-test-s",recipient="integration-test-r",
+                claim="UNDELIVERED_AFTER_PLAYER_DEATH",evidence="fixture:sent-before-death")
+            sim.observation_queue.add(actor,"UNSEEN_PENDING_PLAYER_NOTICE",())
+            p.review_advancement(id="integration-test-divine-like-transformation",actor=actor,
+                ability="flight",profile=ability()|{"limits":"Power does not guarantee survival"},
+                basis="transformation",evidence="fixture:reviewed")
+            a=p.attempt(id="integration-test-fatal-player-contact",actor="Tarin",ability="strike",
+                target=actor,controller="world",action="Attempt contact.",evidence="fixture:attempt")
+            p.record_involuntary_no_response(incoming=a.id,id="integration-test-fatal-no-response",
+                reason="physically_unable",evidence="fixture:reviewed-incapacity")
+            p.review_interaction(a.id,result="contact",evidence="fixture:contact")
+            i=p.record_injury(id="integration-test-fatal-player-wound",attempt=a.id,description="Reviewed fatal injury",
+                blocks=["walk"],prevents_movement=True,evidence="fixture:injury",min_recovery_minutes=None)
+            kw=dict(id="integration-test-player-death",incoming=a.id,injury=i.id,
+                evidence="fixture:terminal-review",scope="synthetic")
+            d=p.record_death(sim,**kw)
+            self.assertEqual(p.record_death(sim,**kw),d)
+            self.assertFalse(w.story.ended)
+            self.assertEqual(p.eligibility(actor,"flight","player")["reason"],"actor_deceased")
+            self.assertTrue(p.movement_blocked(actor))
+            self.assertEqual(sim.topic_obs.access(actor),())
+            self.assertFalse(sim.observation_queue.get_all().get(actor))
+            with self.assertRaisesRegex(ValueError,"Deceased player"):
+                w.record_player_action("Invent a posthumous action.")
+            with self.assertRaisesRegex(ValueError,"Deceased player"):
+                w.apply_delta({"advance_minutes":1},acting_entity=actor,narrative_event="Invalid.")
+            with self.assertRaisesRegex(ValueError,"successor control"):
+                sim.play(max_steps=1,verbose=False)
+            with self.assertRaises(ValueError):
+                p.recover(i.id,evidence="fixture:invalid")
+            before=w.clock_minutes
+            w.set_world_fact("fixture:survives","yes")
+            w.advance_clock(60)
+            macro.sync()
+            self.assertGreater(w.clock_minutes,before)
+            self.assertFalse(w.story.ended)
+            self.assertNotIn("UNDELIVERED_AFTER_PLAYER_DEATH",notices.received("integration-test-r"))
+            self.assertEqual(p.eligibility("Tarin","strike","world")["status"],"eligible")
+            saved=capture(sim,resources=res,routes=routes,notices=notices,macro=macro,scope="synthetic")
+            other=restore(json.loads(json.dumps(saved)),factory=self.factory,scope="synthetic")
+            fresh,rs,rr,rn,rm=other
+            self.assertEqual(rr.physical.death(actor),d)
+            self.assertFalse(fresh.ledger.story.ended)
+            self.assertEqual(fresh.ledger.to_dict()["world_facts"]["fixture:survives"],"yes")
+            self.assertEqual(fresh.topic_obs.access(actor),())
+            fresh.roster.rebalance_tiers()
+            self.assertEqual(fresh.topic_obs.access(actor),())
+            with self.assertRaisesRegex(ValueError,"successor control"):
+                fresh.play(max_steps=1,verbose=False)
+            self.assertEqual(rr.physical.eligibility("Tarin","strike","world")["status"],"eligible")
+            self.assertIsNone(rr.physical.death("Tarin"))
+            self.assertTrue(rs.ledger.is_conserved())
+        finally:
+            if other: self.close(other)
+            self.close(session)
+
+    @unittest.skipUnless(os.getenv("EDWARD_REQUIRE_TERMINAL_NPC")=="1","Dedicated terminal native profile")
+    def test_native_noncombat_condition_and_fatal_illness_for_either_controller(self):
+        session=self.session()
+        other=None
+        sim,res,routes,notices,macro=session
+        p=routes.physical
+        w=sim.ledger
+        actor=w.player_name
+        try:
+            conditions=[]
+            for name in (actor,"Tarin"):
+                c=p.record_condition(id="integration-test-illness-"+("player" if name==actor else "npc"),
+                    actor=name,kind="illness",origin="fixture:established-infection",
+                    description="Reviewed serious illness",blocks=["walk"] if name==actor else ["strike"],
+                    prevents_movement=True,evidence="fixture:diagnosed",min_recovery_minutes=60)
+                self.assertIsNone(c.attempt)
+                self.assertTrue(p.movement_blocked(name))
+                conditions.append(c)
+            w.advance_clock(20)
+            macro.sync()
+            saved=capture(sim,resources=res,routes=routes,notices=notices,macro=macro,scope="synthetic")
+            other=restore(json.loads(json.dumps(saved)),factory=self.factory,scope="synthetic")
+            fresh,rs,rr,rn,rm=other
+            q=rr.physical
+            for condition in conditions:
+                self.assertEqual(q.injuries(condition.actor),(condition,))
+                with self.assertRaises(ValueError):
+                    q.recover(condition.id,evidence="fixture:premature")
+                d=q.record_condition_death(fresh,id=condition.id+"-terminal",condition=condition.id,
+                    evidence="fixture:reviewed-fatal-progression",scope="synthetic")
+                self.assertIsNone(d.incoming)
+                self.assertEqual(d.actor,condition.actor)
+                self.assertEqual(q.record_condition_death(fresh,id=d.id,condition=condition.id,
+                    evidence=d.evidence,scope="synthetic"),d)
+            self.assertFalse(fresh.ledger.story.ended)
+            self.assertIsNotNone(fresh.ledger.get_npc("Mera"))
+            self.assertNotIn("Tarin",fresh.ledger.all_npcs())
+            self.assertIn("Tarin",fresh.ledger.all_npcs(include_deceased=True))
+            capture(fresh,resources=rs,routes=rr,notices=rn,macro=rm,scope="synthetic")
+        finally:
+            if other: self.close(other)
+            self.close(session)
