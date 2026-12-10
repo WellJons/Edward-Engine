@@ -1057,3 +1057,90 @@ class MilitaryTests(unittest.TestCase):
                 if resumed: close_rehearsal(resumed)
         finally:
             close_rehearsal(session)
+
+
+    def test_native_reviewed_queue_holds_raw_observations_until_recipient_review(self):
+        import json
+        from examples.adventure import runner
+        from examples.adventure.roster_manager import extract_entity_memories
+        from integrations.canon_migration_plan import prepare_plan
+        from integrations.canon_migration_perception import candidates,review_encounter,bind_encounter
+        from integrations.adventure_migration_session import (review_resume,open_rehearsal,close_rehearsal,
+            snapshot_local,restore_local)
+        from integrations.adventure_turn_review import advance_world_step
+        from test_canon_migration_plan import fixture_inputs
+        args,placements=fixture_inputs(include_perception=True)
+        c,i,_,_,_=args
+        plan=prepare_plan(*args,placements=placements,reviewer="fixture")
+        src=candidates(c,i)
+        row=next(a for a in src["packet"]["candidates"] if a["actor"]=="n1")
+        reviewed=review_encounter(c,i,src,decisions=[{"actor":"n1","candidate_hash":digest(row),
+            "public_label":"Older stranger","name_known":False,"access":"same_room",
+            "comprehension":"translation_required","translation_sources":[],
+            "evidence":"Fixture: unresolved language"}],reviewer="fixture")
+        encounter={"source":src,"binding":bind_encounter(c,i,plan,src,reviewed,scope="synthetic")}
+        resume=review_resume(plan,observation="The stranger is nearby.",inventory=[],
+            status="Fixture: tired.",evidence="Fixture stopped boundary",reviewer="fixture",scope="synthetic")
+        class Model(runner.RichLocalMockModel):
+            def sample_text(self,prompt,**kwargs):
+                if "Putative Action by" in prompt:
+                    return json.dumps({"narrative_event":"The stranger raises a hand.",
+                        "delta":{"advance_minutes":5}})
+                if "Sub-Mind Council Update" in prompt:
+                    return json.dumps({"inner_voices":[],"voice_options":[]})
+                return "I raise my hand."
+        def reader(_):
+            raise AssertionError("Unexpected human input")
+        session=open_rehearsal(*args,plan,resume,input_reader=reader,model=Model(),
+            scope="synthetic",encounter=encounter)
+        resumed=None
+        try:
+            sim,_,_=session
+            q=sim.observation_queue
+            inbox=sim._edward_reviewed_observations
+            name=sim.ledger.player_name
+            q.add(name,"Моряк says RAW_PRIVATE_478.",())
+            q.add("Моряк","UNHEARD_SECRET_478",())
+            self.assertEqual(q.get_all().get(name),["The stranger is nearby."])
+            self.assertFalse(q.get_all().get("Моряк"))
+            def decisions(box):
+                return [{"id":r["id"],"source_hash":digest(r),"recipient":r["recipient"],
+                    "decision":"deliver" if r["recipient"]==name else "omit",
+                    "text":"The older stranger speaks unfamiliar words." if r["recipient"]==name else None,
+                    "evidence":"Fixture independent per-recipient review"} for r in box.snapshot()["pending"]]
+            rows=decisions(inbox)
+            with self.assertRaises(ValueError):
+                inbox.review(decisions=[rows[0]|{"text":"Моряк speaks."},rows[1]],reviewer="fixture")
+            receipt=inbox.review(decisions=rows,reviewer="fixture")
+            self.assertEqual(inbox.deliver(receipt),2)
+            self.assertEqual(q.get_all()[name],["The stranger is nearby.","The older stranger speaks unfamiliar words."])
+            with self.assertRaises(ValueError):
+                inbox.deliver(receipt)
+            # Original topic subscription and resolver use the same held
+            # queue. Nothing from the new raw messages is approved yet.
+            q.add("Моряк","APPROVED_CUE_478",())
+            row=inbox.snapshot()["pending"][0]
+            accepted=inbox.review(decisions=[{"id":row["id"],"source_hash":digest(row),
+                "recipient":"Моряк","decision":"deliver","text":"APPROVED_CUE_478",
+                "evidence":"Fixture witnessed cue"}],reviewer="fixture")
+            inbox.deliver(accepted)
+            advance_world_step(sim,actor="Моряк",scope="synthetic")
+            memory=str(extract_entity_memories(sim.roster.get_live_entity("Моряк")))
+            self.assertIn("APPROVED_CUE_478",memory)
+            self.assertNotIn("UNHEARD_SECRET_478",memory)
+            self.assertNotIn("RAW_PRIVATE_478",str(q.get_all()))
+            q.add(name,"SECOND_PRIVATE_478",())
+            saved=snapshot_local(session,scope="synthetic")
+            self.assertEqual(saved["packet"]["observation_quarantine"],inbox.snapshot())
+            with self.assertRaises(ValueError):
+                restore_local(saved,*args,plan,resume,input_reader=reader,model=Model(),scope="synthetic")
+            resumed=restore_local(saved,*args,plan,resume,input_reader=reader,model=Model(),
+                scope="synthetic",encounter=encounter)
+            restored=resumed[0]._edward_reviewed_observations
+            self.assertEqual(restored.snapshot(),inbox.snapshot())
+            self.assertNotIn("SECOND_PRIVATE_478",str(resumed[0].observation_queue.get_all()))
+            self.assertIn("SECOND_PRIVATE_478",str(restored.snapshot()))
+            self.assertEqual(resumed[0].player_steps_completed,0)
+        finally:
+            if resumed: close_rehearsal(resumed)
+            close_rehearsal(session)
