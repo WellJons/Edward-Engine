@@ -14,6 +14,7 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
     from talemate.agents.memory import ChromaDBMemoryAgent
     from talemate.knowledge.memory import audience_documents
     from talemate.context import ActiveScene
+    from talemate.util import count_tokens
     from integrations.adventure_talemate_scene import checked_turn
     p=checked_turn(turn)
     viewer=p["viewer"]
@@ -42,6 +43,7 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
                     iterate=2,limit=8,max_tokens=max_tokens)
                 result=[]
                 seen=set()
+                messages={str(m.id):m for m in scene.history}
                 for doc in docs:
                     source=allowed.get(doc.id)
                     if (source is None or source["group"][0]!="message"
@@ -51,8 +53,15 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
                     if doc.id in seen:
                         continue
                     seen.add(doc.id)
-                    result.append({"text":str(doc),"source_id":str(source["group"][1]),
-                        "source_hash":digest(source["text"])})
+                    msg=messages[str(source["group"][1])]
+                    marker=(msg.meta or {}).get("edward_source")
+                    if marker is None:
+                        continue  # elapsed-time markers are not semantic episodes
+                    item={"text":str(doc),"entry_id":marker["entry_id"],
+                          "source_hash":marker["source_hash"]}
+                    if count_tokens([x["text"] for x in result]+[item["text"]])>max_tokens:
+                        continue
+                    result.append(item)
                 return result
         finally:
             memory.refuse_new_memory_work()
