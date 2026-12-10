@@ -151,5 +151,8 @@ actual disarm and retrieval, with no automatic transfer from narrative.
 CI 8fae95e1: native opposed choice, cue privacy, declined exhausted
 defense, ambiguous/missing law, blocked injury, actual contact and
 separately reviewed injury, exact human response and combined restore
-passed in the dedicated Adventure suite. Equipment tests are separate
-coverage on c4b16d62; no real LLM, canon or production changes.
+passed in the dedicated Adventure suite (8 physical tests). On c4b16d62,
+all three push workflows passed, including 9 physical tests in native
+Adventure: reviewed disarm transfer, blocked capability without further
+stamina consumption, retrieval and conservation. No real LLM, canon or
+production changes.
