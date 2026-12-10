@@ -1035,3 +1035,27 @@ completed successfully, including all 15 native review tests;
 presence fix in earlier handover/displacement as well as the new
 political cases. General Engine 48582587678 succeeded. Latest
 Talemate 48582547631 is still executing; earlier 48581497584 passed.
+
+
+## Follow-up: private political receipts and shared CI coverage
+
+Talemate run 48582547631 completed successfully, as did the general
+engine and native Adventure workflows for 0eaa9572. This confirms
+the previous 15-case review suite and existing cross-engine smoke,
+not a new live-model or canonical session.
+
+9f15fc9 adds a native regression that takes an actual human turn,
+then executes private local offer/payment choices via the original
+Warm resolver, stages a private checkpoint, rejects attempts to
+include either offscreen receipt in the player-facing approval,
+and checks the public narrator projection plus restored private
+state. It is an additional synthetic test, not yet qualified.
+b989686 broadens native Talemate workflow path coverage to include
+physical/resources/macro bindings, native review tests, upstream
+pins and other dependencies that may affect the joint session.
+No new simulation mechanism or canonical state introduced.
+
+Next open items remain remote political delivery through the
+existing transport, real-model qualification, and private
+source-based canonical migration. Do not equate fixture tests
+with a finished story runtime.
