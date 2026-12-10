@@ -128,3 +128,80 @@ def migrate(world,projection,*,selection,handoff,inventory,status,reviewer,scope
         elif not restore_started:
             sim.stop()
         raise
+
+
+def seal_transition(world,migrated,projection,*,selection,handoff,inventory,status,reviewer,
+                    scope,prior_archive=None):
+    """Private link from the former control segment to the new boundary.
+
+    Store this alongside both checkpoints and, if present, the old paired
+    Talemate archive. Keep the former archive out of successor narration.
+    The receipt retains old inventory and full selected NPC identity and
+    emotional state, which otherwise disappear from the active NPC roster.
+    """
+    from integrations.adventure_talemate_checkpoint import native_journal,validate_session,match_journal_extension
+    from integrations.adventure_control_history import KEY,validate_history
+    if scope!="synthetic" or projection!=stage_ledger_projection(world,selection=selection,handoff=handoff,
+        inventory=inventory,status=status,reviewer=reviewer,scope=scope):
+        raise ValueError("Exact reviewed synthetic ledger projection required")
+    old,old_log=native_journal(world)
+    new,new_log=native_journal(migrated)
+    p=projection["packet"]
+    ledger=_native_ledger(new)
+    if (new["player"]!=p["actor"] or new["minute"]!=old["minute"]
+        or old_log!=new_log or new["physical"]!=p["physical"]
+        or any(ledger[k]!=p["ledger"][k] for k in ("clock_minutes","tick","locations",
+            "world_facts","story","player_location_id","player_inventory","player_status"))
+        or any(old[k]!=new[k] for k in ("resources","routes","notices","macro","journeys","couriers"))):
+        raise ValueError("Native successor boundary differs from exact reviewed projection")
+    validate_history(new["physical"],new["player"],ledger["world_facts"].get(KEY))
+    archive=None
+    if prior_archive is not None:
+        previous=validate_session(prior_archive)
+        prior,prior_log=native_journal(previous["world"])
+        if prior["player"]!=old["player"] or prior["minute"]>old["minute"]:
+            raise ValueError("Former archive belongs to another control segment")
+        added=[] if prior_log==old_log else match_journal_extension(prior_log,old_log)
+        if any(e["kind"]=="player_action" for e in added):
+            raise ValueError("Unarchived former human action before successor transition")
+        archive=prior_archive["sha256"]
+    receipt={"scope":scope,"former_world":world["sha256"],"successor_world":migrated["sha256"],
+        "previous":old["player"],"actor":new["player"],"minute":new["minute"],
+        "last_former_entry":old_log[-1]["id"] if old_log else 0,
+        "projection":projection["hash"],"handoff":handoff["hash"],"prior_archive":archive,
+        "private_retirement":p["receipt"],"private_emotional_state":handoff["packet"]["emotional_state"],
+        "status":"private_transition_sealed","publication_allowed":False}
+    return {"packet":receipt,"hash":digest(receipt)}
+
+def validate_segment_turn(boundary,world,turn,*,scope):
+    """Validate a new successor-only turn without replaying former actions.
+
+    This is a private archive segment source check. It does not construct
+    or publish a cumulative Talemate scene or authorize a later control
+    change. The caller must retain and authenticate the transition receipt.
+    """
+    from integrations.adventure_talemate_checkpoint import native_journal,match_journal_extension
+    from integrations.adventure_talemate_scene import checked_turn,_entry
+    if (scope!="synthetic" or set(boundary)!={"packet","hash"}
+        or digest(boundary["packet"])!=boundary["hash"]
+        or boundary["packet"]["status"]!="private_transition_sealed"):
+        raise ValueError("Exact successor transition receipt required")
+    b=boundary["packet"]
+    p,log=native_journal(world)
+    t=checked_turn(turn)
+    epochs=(p.get("physical") or {}).get("controller_epochs",[])
+    if (p["player"]!=b["actor"] or t["viewer"]!=b["actor"] or p["minute"]!=t["minute"]
+        or t["minute"]<b["minute"] or t["action"]["id"]<=b["last_former_entry"]
+        or not epochs or epochs[-1]["base"]!=b["former_world"] or epochs[-1]["handoff"]!=b["handoff"]
+        or epochs[-1]["successor"]!=b["actor"]):
+        raise ValueError("Turn does not belong to successor control segment")
+    indexed={e["id"]:e for e in log}
+    actions=[_entry(e) for e in log if e["kind"]=="player_action"]
+    if not actions or actions[-1]!=t["action"] or any(
+        e["id"]>b["last_former_entry"] and e["actor"]!=b["actor"] for e in actions):
+        raise ValueError("Invalid successor human action sequence")
+    for e in [t["action"],*t["consequences"]]:
+        if e["id"] not in indexed or _entry(indexed[e["id"]])!=e:
+            raise ValueError("Successor turn differs from native source")
+    return {"scope":scope,"transition":boundary["hash"],"turn":turn["hash"],
+        "world":world["sha256"],"viewer":b["actor"],"publication_allowed":False}
