@@ -23,8 +23,13 @@ diff --git a/examples/adventure/adventure_specific_components.py b/examples/adve
 diff --git a/examples/adventure/story_director.py b/examples/adventure/story_director.py
 --- a/examples/adventure/story_director.py
 +++ b/examples/adventure/story_director.py
-@@ -327,1 +327,7 @@
+@@ -327,1 +327,12 @@
 -    if key == 'clock_between':
++    if key in ('stock_at_least', 'stock_below'):
++      binding = getattr(ledger, '_edward_route_binding', None)
++      return (binding.stock_condition(key, val, loc_id)
++              if binding is not None else False)
++
 +    if key in ('clock_minute_gte', 'clock_minute_lt'):
 +      if getattr(ledger, '_edward_route_binding', None) is None:
 +        return False
@@ -32,18 +37,18 @@ diff --git a/examples/adventure/story_director.py b/examples/adventure/story_dir
 +          ledger.clock_minutes >= val if key == 'clock_minute_gte'
 +          else ledger.clock_minutes < val)
 +    if key == 'clock_between':
-@@ -622,2 +628,3 @@
+@@ -622,2 +633,3 @@
 -      climax_ready = not is_move_turn and self.is_climax_ready(loc_id)
 -      if climax_ready or (
 +      guarded = getattr(ledger, '_edward_route_binding', None) is not None
 +      climax_ready = not guarded and not is_move_turn and self.is_climax_ready(loc_id)
 +      if not guarded and (climax_ready or (
-@@ -629,2 +636,2 @@
+@@ -629,2 +641,2 @@
 -      ):
 -        ending_beats = self.pick('ending', location_id=loc_id, k=1)
 +      )):
 +        ending_beats = self.pick('ending', location_id=loc_id, k=1)
-@@ -704,3 +711,5 @@
+@@ -704,3 +716,5 @@
 -              f'- Pacing: Act {story.act}, Tension {story.tension:.1f}/10, '
 -              f'Countdown "{story.doom.name}" at stage {stage.index} '
 -              f'("{stage.name}", {rem_h}h{rem_m:02d}m remain).'
@@ -52,12 +57,12 @@ diff --git a/examples/adventure/story_director.py b/examples/adventure/story_dir
 +              f'- Pacing: Act {story.act}, Tension {story.tension:.1f}/10, '
 +              f'Countdown "{story.doom.name}" at stage {stage.index} '
 +              f'("{stage.name}", {rem_h}h{rem_m:02d}m remain).'
-@@ -709,2 +718,2 @@
+@@ -709,2 +723,2 @@
 -      if stage.world_effect:
 -        lines.append(f'- Stage atmosphere: {stage.world_effect}')
 +      if not guarded and stage.world_effect:
 +        lines.append(f'- Stage atmosphere: {stage.world_effect}')
-@@ -3764,4 +3773,5 @@
+@@ -3764,4 +3778,5 @@
 -      if (
 -          not story.ended
 -          and not story.ending_archetype
@@ -67,20 +72,20 @@ diff --git a/examples/adventure/story_director.py b/examples/adventure/story_dir
 +          and not story.ended
 +          and not story.ending_archetype
 +          and acting_entity == ledger.player_name
-@@ -5154,1 +5164,4 @@
+@@ -5154,1 +5169,4 @@
 -      ledger = self._ledger
 +      ledger = self._ledger
 +      binding = getattr(ledger, '_edward_route_binding', None)
 +      if binding is not None:
 +        return binding.choose_warm(self, npc)
-@@ -5362,1 +5375,5 @@
+@@ -5362,1 +5380,5 @@
 -      ledger = self._ledger
 +      ledger = self._ledger
 +      binding = getattr(ledger, '_edward_route_binding', None)
 +      if binding is not None:
 +        binding.resolve_warm(self, npc.name, move, clean_action, dest_id)
 +        return ''
-@@ -5869,2 +5886,5 @@
+@@ -5869,2 +5891,5 @@
 -  def on_clock(self) -> list[str]:
 -    """Checks for doom stage transitions and fires matching `doom` storylets."""
 +  def on_clock(self) -> list[str]:
