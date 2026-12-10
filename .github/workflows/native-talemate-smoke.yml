@@ -5,39 +5,21 @@ on:
     branches: [integration/concordia-talemate]
     paths:
       - 'patches/concordia-*.patch'
-      - integrations/adventure_routes.py
-      - integrations/adventure_offscreen.py
-      - integrations/adventure_political.py
-      - integrations/adventure_checkpoint.py
+      - 'integrations/adventure_*.py'
+      - 'integrations/concordia_*.py'
       - integrations/talemate_provider.py
-      - integrations/adventure_talemate_scene.py
-      - integrations/adventure_talemate_checkpoint.py
-      - tests/native_talemate_checkpoint.py
-      - scripts/native_scene_handoff.py
-      - scripts/native_joint_restore.py
-      - scripts/native_session_rehearsal.py
-      - scripts/native_session_restore.py
-      - scripts/native_session.py
-      - integrations/adventure_turn_review.py
-      - scripts/native_turn.py
-      - scripts/native_narrator.py
-      - integrations/adventure_narrative_context.py
-      - integrations/adventure_narrative_recall.py
-      - integrations/concordia_local.py
-      - tests/native_talemate_session.py
+      - core/turns.py
+      - 'scripts/native_*.py'
       - scripts/external_engines.py
-      - integrations/adventure_journeys.py
-      - integrations/adventure_travel_policy.py
-      - integrations/adventure_couriers.py
-      - tests/test_adventure_couriers.py
-      - scripts/native_courier_handoff.py
-      - tests/native_talemate_courier.py
-      - tests/native_talemate_scene.py
-      - integrations/adventure_talemate_knowledge.py
-      - integrations/adventure_transport.py
-      - scripts/native_notice_handoff.py
-      - tests/native_talemate_notice.py
-      - tests/native_talemate_handoff.py
+      - 'tests/native_talemate_*.py'
+      - 'tests/test_adventure_*.py'
+      - tests/test_native_turn_review.py
+      - tests/test_native_session_launcher.py
+      - external-engines.lock.json
+      - .gitmodules
+      - vendor/concordia
+      - vendor/talemate
+      - 'fixtures/adventure/**'
       - .github/workflows/native-talemate-smoke.yml
 permissions:
   contents: read
