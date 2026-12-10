@@ -111,6 +111,19 @@ jobs:
           cp ../../tests/native_talemate_courier.py tests/test_edward_native_courier.py
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_courier.py
 
+      - name: Generate exact native character practice evidence
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_progression_handoff generate --world "${{ runner.temp }}/progression-world.json" --request "${{ runner.temp }}/progression-request.json"
+      - name: Original Talemate progression suggestions only
+        working-directory: vendor/talemate
+        env:
+          EDWARD_PROGRESSION_REQUEST: "${{ runner.temp }}/progression-request.json"
+          EDWARD_PROGRESSION_PROPOSAL: "${{ runner.temp }}/progression-proposal.json"
+        run: |
+          cp ../../tests/native_talemate_progression.py tests/test_edward_native_progression.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_progression.py
+      - name: Review native progression and restore independently in Adventure
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_progression_handoff verify --world "${{ runner.temp }}/progression-world.json" --request "${{ runner.temp }}/progression-request.json" --proposal "${{ runner.temp }}/progression-proposal.json"
+
       - name: Run unified native session qualification command
         run: |
           python -m scripts.native_session --concordia-python "$(command -v python)"
