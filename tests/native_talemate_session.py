@@ -35,9 +35,12 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     scene.project_name="diagnostic_native_session"
     scene.character_data={n:Character(name=n,is_player=(n==viewer))
                           for n in (viewer,"Tarin","Mera")}
-    archive_reviewed_source(scene,first,scope="synthetic")
+    first_candidate=stage(data["first_world"],base=None,action=first["packet"]["action"]["text"],scope="synthetic")
+    first_approval=approve(first_candidate,base=None,
+        reviewed_hashes={e["id"]:digest(e) for e in first["packet"]["consequences"]},
+        world_hash=data["first_world"]["sha256"],evidence="fixture:first reviewed turn",scope="synthetic")
+    first_pair=archive_candidate(scene,first_candidate,first_approval,base=None,scope="synthetic")
     old=pair_checkpoint(data["first_world"],first,scene,scope="synthetic")
-    first_pair=pair_session_checkpoint(data["first_world"],[first],scene,scope="synthetic")
     resumed=persistence_scene_factory()
     old_before=copy.deepcopy(old)
     await restore_native_scene(old,scene=resumed,scope="synthetic")
