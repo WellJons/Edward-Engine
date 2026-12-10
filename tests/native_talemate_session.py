@@ -107,7 +107,7 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("index",[0,1])
-async def test_native_narration_for_each_approved_turn(active_context,mock_scene,index):
+async def test_native_narration_for_each_approved_turn(active_context,mock_scene,index,monkeypatch):
     turn=source()["turns"][index]
     active_context.client.send_prompt.return_value="The ferry fittings are visible."
     result=await draft_turn(turn,narrator=active_context,isolated_scene=mock_scene,scope="synthetic")
@@ -129,3 +129,24 @@ async def test_native_narration_for_each_approved_turn(active_context,mock_scene
         assert "REMOTE_PRIVATE_SESSION_478" not in prompt
         assert "UNREVIEWED_MOVEMENT_478" not in prompt
         assert "Observe the brass hinge." not in prompt
+    from talemate.client.ollama import OllamaClient
+    from scripts.native_narrator import render_local
+    from talemate.config import state
+    seen=[]
+    async def response(self,prompt,*args,**kwargs):
+        assert self.model=="diagnostic:latest"
+        assert self.api_url=="http://127.0.0.1:11434"
+        seen.append(str(prompt))
+        return "The ferry fittings are visible."
+    monkeypatch.setenv("OLLAMA_HOST","http://127.0.0.1:11434")
+    monkeypatch.setattr(OllamaClient,"send_prompt",response)
+    before=state.CONFIG
+    rendered=await render_local(turn,model="diagnostic",max_context=4096)
+    assert state.CONFIG is before
+    assert rendered["status"]=="needs_review"
+    assert rendered["history_committed"] is False
+    assert rendered["player_action"]==turn["packet"]["action"]["text"]
+    assert seen
+    for prompt in seen:
+        assert "REMOTE_PRIVATE_SESSION_478" not in prompt
+        assert "UNREVIEWED_MOVEMENT_478" not in prompt
