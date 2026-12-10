@@ -146,7 +146,7 @@ class NativeRouteTests(unittest.TestCase):
                 world.apply_delta({"move_to":"north","advance_minutes":300},
                     acting_entity="Traveler",narrative_event="Unreviewed travel")
             with self.assertRaises(RouteViolation):
-                world.authorize_player_move("Walk north.","north")
+                bound.authorize_player_move("Walk north.","north")
             with self.assertRaises(RouteViolation):
                 world.move_entity("Traveler","hill")
             self.assertEqual(world.to_dict(),before)
