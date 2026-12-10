@@ -70,7 +70,7 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
                     marker=(msg.meta or {}).get("edward_source")
                     if marker is None:
                         continue  # elapsed-time markers are not semantic episodes
-                    item={"text":str(doc),"entry_id":marker["entry_id"],
+                    item={"text":str(doc),"message_id":msg.id,"entry_id":marker["entry_id"],
                           "source_hash":marker["source_hash"]}
                     if count_tokens([x["text"] for x in result]+[item["text"]])>max_tokens:
                         continue
