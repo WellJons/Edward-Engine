@@ -237,3 +237,48 @@ class MacroTests(unittest.TestCase):
         finally:
             if restored: restored.close()
             macro.close()
+
+
+    def test_reviewed_diagnostic_polities_use_native_economy_and_restore(self):
+        from test_canon_migration_economy import inputs
+        from integrations.canon_migration_economy import review_macro_profile
+        from integrations.adventure_macro import compare_saved_macro
+        c,g,e,d=inputs()
+        profile=review_macro_profile(c,g,e,decisions=d,reviewer="fixture")
+        specs=profile["packet"]["polity_specs"]
+        w=self.world()
+        macro=MacroBinding(w,minutes_per_cycle=60,scope="synthetic",polity_specs=specs,
+            treaties_enabled=True)
+        restored=None
+        fresh=None
+        try:
+            civ=macro._context.planet.civ
+            self.assertEqual(set(civ.polities),{"crown","league"})
+            self.assertEqual(civ.stock("crown","grain"),20.0)
+            self.assertEqual(civ.stock("league","grain"),21.0)
+            self.assertEqual(civ.polities["crown"].population,5.0)
+            self.assertEqual(civ.polities["league"].population,6.0)
+            self.assertNotIn("Amber folk",{a.name for a in macro._sim.entities})
+            w.advance_clock(60)
+            self.assertEqual(macro.sync(),1)
+            self.assertTrue(civ.ledger.is_conserved())
+            before=macro.snapshot()
+            fresh=self.world()
+            fresh.load_dict(w.to_dict())
+            restored=MacroBinding.restore(fresh,before,scope="synthetic")
+            self.assertEqual(set(restored._context.planet.civ.polities),{"crown","league"})
+            self.assertIsNone(compare_saved_macro(before,restored.snapshot()))
+            w.advance_clock(60)
+            fresh.advance_clock(60)
+            self.assertEqual(macro.sync(),1)
+            self.assertEqual(restored.sync(),1)
+            self.assertEqual(macro.director_state(),restored.director_state())
+            self.assertTrue(restored._context.planet.civ.ledger.is_conserved())
+            with self.assertRaises(ValueError):
+                MacroBinding(w,minutes_per_cycle=60,scope="synthetic",
+                    polity_specs=[specs[0]|{"allocation":{"not_a_recipe":1.0}}])
+        finally:
+            if restored: restored.close()
+            if fresh: fresh.bus.close()
+            macro.close()
+            w.bus.close()
