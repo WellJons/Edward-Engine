@@ -218,16 +218,27 @@ class MacroBinding:
             or (world.clock_minutes-epoch)//unit!=cycle):
             raise ValueError("Inconsistent macro checkpoint time")
         from examples.deep_time import simulation
+        native=json.loads(packet["native_checkpoint_json"])
+        saved=[m["components"]["context_components"]["__next_acting__"]["world"]
+            for m in native["game_masters"].values()
+            if "world" in m["components"]["context_components"].get("__next_acting__",{})]
+        flag=packet.get("treaties_enabled",False)
+        if (len(saved)!=1 or type(flag) is not bool
+            or saved[0]["scenario_name"]!=packet["scenario"] or saved[0]["seed"]!=packet["seed"]
+            or (saved[0]["planet"].get("treaties") is not None)!=flag):
+            raise ValueError("Saved native macro treaty profile mismatch")
         bound=cls(world,minutes_per_cycle=unit,scope=scope,seed=packet["seed"],
                   max_cycles=packet["max_cycles"],
-                  treaties_enabled=packet.get("treaties_enabled",False))
+                  treaties_enabled=flag)
         try:
             bound.epoch=epoch
-            simulation.load_checkpoint(bound._sim,json.loads(packet["native_checkpoint_json"]))
+            simulation.load_checkpoint(bound._sim,native)
             if bound.cycle!=cycle or bound.due_cycle()!=cycle:
                 raise ValueError("Native macro checkpoint cycle mismatch")
             if (bound._context.planet.treaties is not None)!=bound.treaties_enabled:
                 raise ValueError("Native macro treaty profile mismatch")
+            if flag and bound._context.planet.treaties.get_state()!=saved[0]["planet"]["treaties"]:
+                raise ValueError("Native treaty state did not restore exactly")
             return bound
         except Exception:
             bound.close()

@@ -143,6 +143,8 @@ class MacroTests(unittest.TestCase):
             saved=json.loads(json.dumps({"world":w.to_dict(),"macro":macro.snapshot(),
                 "notice":notice.snapshot()},allow_nan=False))
             fresh=self.world(); fresh.load_dict(saved["world"])
+            with self.assertRaisesRegex(ValueError,"treaty profile mismatch"):
+                MacroBinding.restore(fresh,saved["macro"]|{"treaties_enabled":False},scope="synthetic")
             restored=MacroBinding.restore(fresh,saved["macro"],scope="synthetic")
             self.assertTrue(restored.treaties_enabled)
             self.assertEqual(restored._context.planet.treaties.get_state(),t.get_state())
@@ -192,6 +194,8 @@ class MacroTests(unittest.TestCase):
             # Backward compatibility: old save has no new optional flag.
             packet=macro.snapshot()
             packet.pop("treaties_enabled")
+            with self.assertRaisesRegex(ValueError,"treaty profile mismatch"):
+                MacroBinding.restore(w,packet|{"treaties_enabled":True},scope="synthetic")
             restored=MacroBinding.restore(w,packet,scope="synthetic")
             self.assertFalse(restored.treaties_enabled)
             self.assertIsNone(restored._context.planet.treaties)
