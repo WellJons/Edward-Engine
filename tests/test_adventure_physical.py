@@ -37,7 +37,9 @@ class PhysicalTests(unittest.TestCase):
                 "fire":ability(cost={"mana":4,"stamina":2}),"flight":ability("conditional"),
                 "sword":ability("forbidden"),"walk":ability()}},
             "Tarin":{"holder":"body:tarin","abilities":{"strike":ability(),
-                "shield_parry":ability(cost={"stamina":1})|{"requires_stock":{"equipment:shield":1}}}},
+                "shield_parry":ability(cost={"stamina":1})|{"requires_stock":{"equipment:shield":1}}},
+                "reflexes":{"integration-test-trained-parry":{"cue_kind":"visible_close_swing",
+                    "ability":"shield_parry","source":"fixture:established-training"}}},
             "Oren":{"holder":"body:oren","abilities":{"walk":ability()}}
         },scope="synthetic")
         notices=NoticeBinding(w,[Channel("integration-test-s","integration-test-r",60)],scope="synthetic")
@@ -537,4 +539,58 @@ class PhysicalTests(unittest.TestCase):
             self.assertEqual(res.ledger.stock("body:tarin","equipment:shield"),1)
             self.assertTrue(res.ledger.is_conserved())
         finally:
+            self.close(session)
+
+
+    def test_native_trained_reflex_needs_perception_and_eligible_equipment(self):
+        session=self.session()
+        sim,res,routes,notices,macro=session
+        p=routes.physical
+        w=sim.ledger
+        other=None
+        try:
+            res.ledger.deposit("body:tarin","stamina",2)
+            p.authorize_player(id="integration-test-reflex-incoming",ability="fire",
+                               target="Tarin",action="Attempt fire.")
+            a=p.attempt(id="integration-test-reflex-incoming",actor=w.player_name,
+                ability="fire",target="Tarin",controller="player",action="Attempt fire.",
+                evidence="fixture:incoming")
+            kw=dict(incoming=a.id,id="integration-test-reflex-response",actor="Tarin",
+                    cue_kind="visible_close_swing",cue="An immediate visible motion.",
+                    perceived=True,evidence="fixture:perceived-motion")
+            # No equipment: no automatic reaction, no fabricated refusal.
+            self.assertIsNone(p.react_to_perceived_cue(**kw))
+            self.assertIsNone(p.response(a.id))
+            self.assertEqual(res.ledger.stock("body:tarin","stamina"),2)
+            res.ledger.deposit("body:tarin","equipment:shield",1)
+            self.assertIsNone(p.react_to_perceived_cue(**(kw|{"perceived":False})))
+            self.assertIsNone(p.react_to_perceived_cue(**(kw|{"cue_kind":"untrained_signal"})))
+            self.assertIsNone(p.response(a.id))
+            self.assertEqual(res.ledger.stock("body:tarin","stamina"),2)
+            with self.assertRaises(ValueError):
+                p.react_to_perceived_cue(**(kw|{"actor":w.player_name}))
+            r=p.react_to_perceived_cue(**kw)
+            self.assertEqual(r.reflex_id,"integration-test-trained-parry")
+            self.assertEqual(r.ability,"shield_parry")
+            self.assertEqual(res.ledger.stock("body:tarin","stamina"),1)
+            self.assertEqual(p.react_to_perceived_cue(**kw),r)
+            self.assertEqual(res.ledger.stock("body:tarin","stamina"),1)
+            self.assertIsNone(p.outcome(a.id))
+            self.assertEqual(p.injuries("Tarin"),())
+            with self.assertRaisesRegex(ValueError,"Conflicting"):
+                p.react_to_perceived_cue(**(kw|{"perceived":False}))
+            with self.assertRaisesRegex(ValueError,"Conflicting"):
+                p.react_to_perceived_cue(**(kw|{"id":"integration-test-reflex-duplicate"}))
+            p.review_interaction(a.id,result="blocked",evidence="fixture:reviewed-contact")
+            saved=capture(sim,resources=res,routes=routes,notices=notices,macro=macro,
+                          scope="synthetic")
+            other=restore(json.loads(json.dumps(saved)),factory=self.factory,scope="synthetic")
+            fresh,rs,rr,rn,rm=other
+            self.assertEqual(rr.physical.response(a.id),r)
+            self.assertEqual(rr.physical.react_to_perceived_cue(**kw),r)
+            self.assertEqual(rs.ledger.stock("body:tarin","stamina"),1)
+            self.assertEqual(rs.ledger.stock("body:tarin","equipment:shield"),1)
+            self.assertTrue(rs.ledger.is_conserved())
+        finally:
+            if other: self.close(other)
             self.close(session)
