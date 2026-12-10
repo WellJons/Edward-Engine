@@ -8,9 +8,15 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = json.loads((ROOT / "external-engines.lock.json").read_text(encoding="utf-8"))["engines"]
+ADVENTURE_PATCHES = tuple(ROOT / "patches" / (name + ".patch") for name in (
+    "concordia-directed-observations", "concordia-guarded-turns",
+    "concordia-location-observations", "concordia-scheduled-journeys",
+    "concordia-terminal-npc",
+))
 
 
 def run(*args, cwd=ROOT, capture=False):
@@ -20,21 +26,95 @@ def run(*args, cwd=ROOT, capture=False):
     ).stdout
 
 
-def check():
-    for name, cfg in LOCK.items():
-        path = ROOT / cfg["path"]
-        if not (path / ".git").exists():
-            raise SystemExit(f"{name}: submodule not initialized")
-        head = run("git", "rev-parse", "HEAD", cwd=path, capture=True).strip()
-        tracked = run("git", "ls-tree", "HEAD", cfg["path"], capture=True).split()
-        if len(tracked) < 3 or tracked[:3] != ["160000", "commit", cfg["commit"]]:
-            raise SystemExit(f"{name}: manifest does not match Git submodule")
-        if head != cfg["commit"]:
-            raise SystemExit(f"{name}: unexpected commit {head}")
-        if run("git", "status", "--porcelain", "--untracked-files=no", cwd=path, capture=True).strip():
-            raise SystemExit(f"{name}: tracked upstream files modified")
-        print(f"{name} {cfg['version']}: {head} verified")
+def _git(path, *args, env=None, capture=False, check=True):
+    return subprocess.run(["git", *map(str,args)], cwd=path, env=env,
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.PIPE if capture else None, check=check, text=True)
 
+
+def _identity(name, cfg):
+    path = ROOT / cfg["path"]
+    if not (path / ".git").exists():
+        raise SystemExit(f"{name}: submodule not initialized")
+    head = run("git", "rev-parse", "HEAD", cwd=path, capture=True).strip()
+    tracked = run("git", "ls-tree", "HEAD", cfg["path"], capture=True).split()
+    if len(tracked) < 3 or tracked[:3] != ["160000", "commit", cfg["commit"]]:
+        raise SystemExit(f"{name}: manifest does not match Git submodule")
+    if head != cfg["commit"]:
+        raise SystemExit(f"{name}: unexpected commit {head}")
+    if _git(path, "diff", "--cached", "--quiet", "HEAD", check=False).returncode:
+        raise SystemExit(f"{name}: staged changes are not allowed")
+    return path
+
+
+def _pristine(path):
+    return _git(path, "diff", "--quiet", "HEAD", check=False).returncode == 0
+
+
+def _profile_matches(path, patches=ADVENTURE_PATCHES):
+    """Build the exact expected tracked tree in a disposable Git index.
+
+    No checkout, reset or mutation of the real index/worktree. Reject even
+    a single extra tracked edit. Git normalizes checkout line endings.
+    """
+    with tempfile.TemporaryDirectory(prefix="edward-profile-") as directory:
+        env = os.environ.copy()
+        env["GIT_INDEX_FILE"] = str(Path(directory) / "index")
+        _git(path, "read-tree", "HEAD", env=env)
+        for patch in patches:
+            _git(path, "apply", "--cached", "--unidiff-zero", patch, env=env)
+        return _git(path, "diff", "--quiet", env=env, check=False).returncode == 0
+
+
+def _prepare(path, patches=ADVENTURE_PATCHES):
+    if _profile_matches(path, patches):
+        return False
+    if not _pristine(path):
+        raise SystemExit("Concordia has unexpected edits; refusing to overwrite them")
+    applied = []
+    try:
+        for patch in patches:
+            _git(path, "apply", "--check", "--unidiff-zero", patch)
+            _git(path, "apply", "--unidiff-zero", patch)
+            applied.append(patch)
+        if not _profile_matches(path, patches):
+            raise RuntimeError("Prepared profile does not match expected tree")
+    except BaseException:
+        # Reverse only patches applied by this invocation; never reset
+        # or discard arbitrary user files. Abort if reversal is unsafe.
+        for patch in reversed(applied):
+            _git(path, "apply", "--check", "--reverse", "--unidiff-zero", patch)
+            _git(path, "apply", "--reverse", "--unidiff-zero", patch)
+        raise
+    return True
+
+
+def check(*, require_adventure=False):
+    for name, cfg in LOCK.items():
+        path = _identity(name, cfg)
+        pristine = _pristine(path)
+        if name == "concordia" and (require_adventure or not pristine):
+            if not _profile_matches(path):
+                raise SystemExit("Concordia: tracked files differ from verified Adventure profile")
+            profile = "Adventure profile"
+        elif not pristine:
+            raise SystemExit(f"{name}: tracked upstream files modified")
+        else:
+            profile = "pristine"
+        print(f"{name} {cfg['version']}: {cfg['commit']} verified ({profile})")
+
+
+def prepare_adventure():
+    path = _identity("concordia", LOCK["concordia"])
+    if not _pristine(_identity("talemate", LOCK["talemate"])):
+        raise SystemExit("Talemate has unexpected tracked edits")
+    changed = _prepare(path)
+    check(require_adventure=True)
+    print("Adventure profile applied" if changed else "Adventure profile already exact")
+
+
+def check_adventure():
+    check(require_adventure=True)
 
 def fetch():
     run("git", "submodule", "update", "--init", "--recursive")
@@ -86,10 +166,12 @@ def launch_talemate():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["fetch", "check", "install-concordia",
-                                            "install-talemate", "launch-talemate"])
+                                            "install-talemate", "launch-talemate",
+                                            "prepare-adventure", "check-adventure"])
     command = parser.parse_args().command
     {"fetch": fetch, "check": check, "install-concordia": install_concordia,
-     "install-talemate": install_talemate, "launch-talemate": launch_talemate}[command]()
+     "install-talemate": install_talemate, "launch-talemate": launch_talemate,
+     "prepare-adventure": prepare_adventure, "check-adventure": check_adventure}[command]()
 
 
 if __name__ == "__main__":
