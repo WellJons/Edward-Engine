@@ -59,10 +59,14 @@ def temporary_fixture(source,dest):
 def verify_junit(path):
     root=ET.parse(path).getroot()
     cases=list(root.iter("testcase"))
-    if (len(cases)!=3 or any(
+    expected={"test_two_native_turns_and_cumulative_restore",
+        "test_native_narration_for_each_approved_turn[0]",
+        "test_native_narration_for_each_approved_turn[1]",
+        "test_native_narrator_retains_preceding_same_scene_without_future_leak"}
+    if (len(cases)!=len(expected) or {c.get("name") for c in cases}!=expected or any(
         case.find(kind) is not None
         for case in cases for kind in ("failure","error","skipped"))):
-        raise ValueError("Expected three actual passing native Talemate session tests")
+        raise ValueError("Expected four named passing native Talemate session tests")
 
 
 def run_stage(label,python,args,*,cwd,env,timeout):
@@ -126,7 +130,7 @@ def rehearse(*,concordia,talemate,timeout=300,rollover=False):
         report={"scope":"synthetic","status":"passed","model":"fixture",
                 "paired_revision":last["revision"],"resumed_revision":resumed["revision"],
                 "paired_minute":last["minute"],"resumed_minute":resumed["minute"],
-                "talemate_tests":3,"journal_rollover":rollover,"seconds":durations,"paired_sha256":pair["sha256"]}
+                "talemate_tests":4,"journal_rollover":rollover,"seconds":durations,"paired_sha256":pair["sha256"]}
         output=Path(tempfile.mkdtemp(prefix="run-",dir=runtime))
         try:
             (output/"paired.json").write_text(json.dumps(pair,ensure_ascii=False,allow_nan=False),encoding="utf-8")

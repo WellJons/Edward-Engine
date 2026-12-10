@@ -36,13 +36,19 @@ class NativeSessionLauncherTests(unittest.TestCase):
         self.assertEqual(env["PYTHONPATH"],"expected")
         self.assertEqual(env["EDWARD_NATIVE_SESSION"],"synthetic")
 
-    def test_junit_requires_three_passing_cases_not_skips(self):
+    def test_junit_requires_four_named_passing_cases_not_skips(self):
+        names=["test_two_native_turns_and_cumulative_restore",
+            "test_native_narration_for_each_approved_turn[0]",
+            "test_native_narration_for_each_approved_turn[1]",
+            "test_native_narrator_retains_preceding_same_scene_without_future_leak"]
+        cases=[f'<testcase name="{name}"/>' for name in names]
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/"report.xml"
-            path.write_text("<testsuite><testcase/><testcase/><testcase/></testsuite>")
+            path.write_text("<testsuite>"+"".join(cases)+"</testsuite>")
             verify_junit(path)
-            for raw in ("<testcase/>","<testcase><skipped/></testcase><testcase/><testcase/>",
-                        "<testcase><failure/></testcase><testcase/><testcase/>"):
-                path.write_text("<testsuite>"+raw+"</testsuite>")
+            for raw in (cases[:-1], cases[:-1]+[cases[0]],
+                        cases[:-1]+[cases[-1].replace("/>","><skipped/></testcase>")],
+                        cases[:-1]+[cases[-1].replace("/>","><failure/></testcase>")]):
+                path.write_text("<testsuite>"+"".join(raw)+"</testsuite>")
                 with self.assertRaises(ValueError):
                     verify_junit(path)
