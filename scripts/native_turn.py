@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
 import json
 from pathlib import Path
 import sys
@@ -32,7 +33,7 @@ def propose(action,*,base=None,model=None,embedder=None,destination=None):
         old=validate_session(base)
         if old["world"]["packet"].get("diagnostic_model_mode","fixture")!="fixture":
             raise ValueError("Cannot restore real-model memory using fixture embeddings")
-        session=restore(old["world"],factory=lambda:factory(actions),scope="synthetic")
+        session=restore(copy.deepcopy(old["world"]),factory=lambda:factory(actions),scope="synthetic")
     else:
         session=initial(actions,model=model,embedder=embedder)
     try:
