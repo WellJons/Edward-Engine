@@ -181,6 +181,10 @@ def snapshot_local(session,*,scope):
             payload["macro_attachment"]=sim._edward_migration_macro_origin
         inbox=getattr(sim,"_edward_reviewed_observations",None)
         if inbox is not None:
+            from concordia.components.game_master.make_observation import DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY
+            approved=native["game_masters"][sim.game_master.name]["components"]["context_components"][DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY]["queue"]
+            if _json(approved)!=_json(inbox.validate_approved_queue()):
+                raise ValueError("Approved native observation queue changed during snapshot")
             payload["encounter"]=sim._edward_encounter_origin
             payload["observation_quarantine"]=inbox.snapshot()
         import json
@@ -261,7 +265,12 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
             sim._edward_migration_macro=macro
             sim._edward_migration_macro_origin=macro_attachment["hash"]
         if encounter is not None:
-            sim._edward_reviewed_observations.restore(p["observation_quarantine"])
+            from concordia.components.game_master.make_observation import DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY
+            inbox=sim._edward_reviewed_observations
+            approved=native["game_masters"][sim.game_master.name]["components"]["context_components"][DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY]["queue"]
+            if _json(approved)!=_json(inbox.validate_approved_queue()):
+                raise ValueError("Approved native observation queue differs after restore")
+            inbox.restore(p["observation_quarantine"])
         return sim,resources,routes_binding
     except Exception:
         inbox=getattr(sim,"_edward_reviewed_observations",None)
