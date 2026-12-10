@@ -34,7 +34,7 @@ def _allowed(beat,npc):
     return _fact_transitions(beat,npc.location_id) and all(
         next(iter(c)) in ("location_is","npc_present","npc_absent","npc_tier",
             "fact_is","fired_count_lt","clock_minute_gte","clock_minute_lt",
-            "stock_at_least","stock_below") for c in beat.preconditions)
+            "stock_at_least","stock_below","shipment_delivered") for c in beat.preconditions)
 
 
 def _fact_transitions(beat,location):
@@ -53,9 +53,14 @@ def _fact_transitions(beat,location):
     for effect in beat.effects:
         if not isinstance(effect,Mapping) or len(effect)!=1:
             return False
-        if "edward_transfer" in effect:
+        if "edward_transfer" in effect or "edward_ship" in effect:
             transfers+=1
-            if transfers>1 or not _transfer_shape(effect["edward_transfer"],location):
+            if transfers>1:
+                return False
+            if "edward_transfer" in effect:
+                if not _transfer_shape(effect["edward_transfer"],location):
+                    return False
+            elif not _ship_shape(effect["edward_ship"]):
                 return False
             continue
         if set(effect)!={"set_fact"}:
@@ -81,6 +86,96 @@ def _transfer_shape(value,location):
         and value[0]!=value[1] and isinstance(value[2],str) and bool(_ID.fullmatch(value[2]))
         and type(value[3]) is int and 0<value[3]<=10**9)
 
+
+def _ship_shape(value):
+    return (isinstance(value,(tuple,list)) and len(value)==2
+            and isinstance(value[0],str) and bool(_ID.fullmatch(value[0]))
+            and type(value[1]) is int and 0<value[1]<=10**9)
+
+
+def _shipment_link(world,resources,name,location):
+    """Existing native link must correspond to an authored directed route."""
+    import math
+    link=next((x for x in resources.ledger.links() if x.name==name),None)
+    if link is None or not _holder(link.source,location):
+        return None
+    target=link.target.split(":")
+    if len(target)!=3 or target[0]!="site" or not _holder(link.target,target[1]):
+        return None
+    routes=getattr(world,"_edward_route_binding",None)
+    route=routes.routes.get((location,target[1])) if routes is not None else None
+    if (route is None or type(link.latency) is not int or link.latency<=0
+        or not math.isfinite(link.capacity) or link.capacity<=0
+        or not isinstance(link.resource,str) or not _ID.fullmatch(link.resource)
+        or link.source not in resources.ledger.holders()
+        or link.target not in resources.ledger.holders()):
+        return None
+    return link,route
+
+
+def shipment_delivered(world,value,location):
+    """Receipt for the particular native shipment, not just stock at destination."""
+    if (not isinstance(value,(list,tuple)) or len(value)!=3
+        or not isinstance(value[0],str) or not _ID.fullmatch(value[0])
+        or not _ship_shape(value[1:])):
+        return False
+    beat_id,name,amount=value
+    with world.lock:
+        resources=getattr(world,"_edward_resource_binding",None)
+        if resources is None or resources._closed:
+            return False
+        beat=world.story.storylets.get(beat_id)
+        if (beat is None or world.story.fired.get(beat_id,0)!=1
+            or not any(e.get("edward_ship")==[name,amount] for e in beat.effects)):
+            return False
+        resources._sync()
+        link=next((x for x in resources.ledger.links() if x.name==name),None)
+        if link is None or not _holder(link.target,location):
+            return False
+        reason="storylet-shipment:"+beat_id
+        flows=[f for f in resources.ledger.flows() if f.reason==reason]
+        if len(flows)!=2:
+            return False  # bounded audit may have expired; never infer arrival
+        ship,delivery=flows
+        return (ship.kind=="ship" and delivery.kind=="deliver"
+            and ship.source==link.source and ship.target==link.name
+            and delivery.source==link.name and delivery.target==link.target
+            and ship.resource==delivery.resource==link.resource
+            and ship.amount==delivery.amount==amount
+            and delivery.tick==ship.tick+link.latency
+            and delivery.tick<=resources.ledger.tick)
+
+
+def _dispatch(director,beat,location,value):
+    world=director._ledger
+    resources=getattr(world,"_edward_resource_binding",None)
+    if resources is None or resources._closed:
+        return None
+    resources._sync()
+    stock=resources.ledger
+    name,amount=value
+    pair=_shipment_link(world,resources,name,location)
+    if pair is None:
+        return None
+    link,route=pair
+    # Native tick latency is measured from the beginning of the current
+    # tick. A late dispatch must not arrive sooner than the physical route.
+    due=resources.epoch+(stock.tick+link.latency)*resources.minutes_per_tick
+    if (not route.open or due-world.clock_minutes<route.minutes
+        or stock.stock(link.source,link.resource)<amount
+        or stock.remaining_capacity(name)<amount):
+        return None
+    reason="storylet-shipment:"+beat.id
+    if any(f.reason==reason for f in stock.flows()):
+        raise RuntimeError("Shipment identity already used; discard candidate")
+    moved=resources.apply_resolved({"kind":"ship","link":name,"amount":amount,"evidence":reason})
+    if moved!=amount:
+        raise RuntimeError("Unexpected partial native shipment; discard candidate")
+    return {"link":name,"source":link.source,"target":link.target,
+            "resource":link.resource,"amount":moved,"due_minute":due,
+            "source_after":stock.stock(link.source,link.resource),
+            "target_at_dispatch":stock.stock(link.target,link.resource),
+            "receipt":reason}
 
 def stock_condition(world,key,value,location):
     if (key not in ('stock_at_least','stock_below') or not isinstance(value,(list,tuple))
@@ -173,6 +268,12 @@ def _commit(director,beat,*,source,location,kind):
     facts=[e for e in beat.effects if "set_fact" in e]
     transfers=[e["edward_transfer"] for e in beat.effects if "edward_transfer" in e]
     receipt=None
+    shipment=None
+    ships=[e["edward_ship"] for e in beat.effects if "edward_ship" in e]
+    if ships:
+        shipment=_dispatch(director,beat,location,ships[0])
+        if shipment is None:
+            return ""
     if transfers:
         source_holder,target,resource,amount=transfers[0]
         resources=getattr(world,"_edward_resource_binding",None)
@@ -208,6 +309,8 @@ def _commit(director,beat,*,source,location,kind):
         for effect in facts for key,_ in [effect["set_fact"]]]}
     if receipt is not None:
         data["transfer"]=receipt
+    if shipment is not None:
+        data["shipment"]=shipment
     result=json.dumps(data,ensure_ascii=False,sort_keys=True)
     world.append_narrative_entry(kind=kind,actor=source,location_id=location,text=result)
     return result
@@ -237,7 +340,7 @@ def _timed_location(world,beat):
     # predicates. A timer does not confer knowledge or player consent.
     if any(next(iter(c)) not in ("location_is","clock_minute_gte",
             "clock_minute_lt","fact_is","npc_present","npc_absent","npc_tier",
-            "fired_count_lt","stock_at_least","stock_below") for c in beat.preconditions):
+            "fired_count_lt","stock_at_least","stock_below","shipment_delivered") for c in beat.preconditions):
         return None
     return locs[0],starts[0]
 
