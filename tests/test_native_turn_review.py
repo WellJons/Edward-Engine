@@ -497,3 +497,61 @@ class NativeTurnReviewTests(unittest.TestCase):
         finally:
             if fork: close(fork)
             close(session)
+
+
+    def test_native_warm_npc_can_choose_lower_weight_alternative(self):
+        import time
+        from concordia.components.game_master.switch_act import DEFAULT_RESOLUTION_COMPONENT_KEY
+        from concordia.typing.entity import free_action_spec
+        from examples.adventure.runner import RichLocalMockModel
+        from examples.adventure.story_state import Storylet
+        from examples.adventure.world_ledger import NpcTier
+        from scripts.native_session_rehearsal import initial,close
+        class ChoiceModel(RichLocalMockModel):
+            def sample_text(self,prompt,**kwargs):
+                if "EXECUTE diagnostic_keep_reserve" in prompt:
+                    return "EXECUTE diagnostic_keep_reserve"
+                return super().sample_text(prompt,**kwargs)
+        session=initial([],model=ChoiceModel())
+        try:
+            sim,resources,routes,notices,macro=session
+            world=sim.ledger
+            routes.set_open("watch_house","storehouse",False)
+            sim.roster.rehydrate_from_cold("Oren",target_tier=NpcTier.WARM)
+            npc=world.get_npc("Oren")
+            loc=npc.location_id
+            key="edward.offscreen.trade_policy"
+            world.set_world_fact(key,"undecided")
+            for id,weight,outcome in [("sell_reserve",9,"sold"),("keep_reserve",1,"kept")]:
+                beat=Storylet(id="diagnostic_"+id,trigger="warm",once=True,
+                    weight=weight,tags=["edward-offscreen"],beat=id.replace("_"," "),
+                    preconditions=[{"npc_present":"Oren"},{"location_is":loc},
+                                   {"fact_is":[key,"undecided"]}],
+                    effects=[{"set_fact":[key,outcome]}])
+                world.story.storylets[beat.id]=beat
+            director=world.director
+            move=director.choose_warm_move(npc)
+            self.assertEqual(move.storylet.id,"diagnostic_sell_reserve")
+            self.assertEqual(len(move.offered),2)
+            self.assertIn("EXECUTE diagnostic_keep_reserve",move.call_to_action)
+            resolver=sim.game_master.get_component(DEFAULT_RESOLUTION_COMPONENT_KEY)
+            # Changing a lower-weight offer after it was presented must
+            # invalidate the digest, even if the native ID is unchanged.
+            changed=world.story.storylets["diagnostic_keep_reserve"]
+            changed.effects=[{"set_fact":[key,"seized"]}]
+            resolver._resolve_warm_turn("Oren","EXECUTE diagnostic_keep_reserve",
+                                       move,loc,time.perf_counter())
+            self.assertEqual(world.to_dict()["world_facts"][key],"undecided")
+            changed.effects=[{"set_fact":[key,"kept"]}]
+            move=director.choose_warm_move(world.get_npc("Oren"))
+            actor=sim.roster.get_live_entity("Oren")
+            decision=actor.act(free_action_spec(call_to_action=move.call_to_action,
+                                                tag="diagnostic"))
+            resolver._resolve_warm_turn("Oren",decision,move,loc,time.perf_counter())
+            self.assertEqual(world.to_dict()["world_facts"][key],"kept")
+            self.assertEqual(world.story.fired.get("diagnostic_keep_reserve",0),1)
+            self.assertEqual(world.story.fired.get("diagnostic_sell_reserve",0),0)
+            self.assertNotIn("diagnostic_keep_reserve",
+                str(sim.observation_queue.get_all().get(world.player_name,[])))
+        finally:
+            close(session)
