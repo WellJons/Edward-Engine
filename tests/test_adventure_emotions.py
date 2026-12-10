@@ -20,16 +20,21 @@ class ScopeTests(unittest.TestCase):
 
 @unittest.skipUnless(native,"Native Concordia dependency in dedicated CI")
 class EmotionalNpcTests(unittest.TestCase):
-    def factory(self,actions=None):
+    def factory(self,actions=None,*,embedder=None):
         from examples.adventure import runner,story_state
         from concordia.components.agent.human_act_component import HumanActComponent
         class Model(runner.RichLocalMockModel):
             def __init__(self):
                 super().__init__()
                 self.emotion_prompts=[]
+                self.action_prompts=[]
             def sample_text(self,prompt,**kwargs):
                 if "what salient emotions" in prompt:
                     self.emotion_prompts.append(prompt)
+                    if "TARIN_PROMISE_OLD" in prompt:
+                        return "I am feeling protective because of my old promise."
+                    if "MERA_BETRAYAL_OLD" in prompt:
+                        return "I am feeling distrustful because of the past betrayal."
                     if "Given Tarin's" in prompt:
                         return "I am feeling worried about the unpaid workers."
                     if "Given Mera's" in prompt:
@@ -43,6 +48,7 @@ class EmotionalNpcTests(unittest.TestCase):
                 if "Update your working memory" in prompt:
                     return "I remember my own obligations; I am uncertain about the next crossing."
                 if "EDWARD_EMOTIONAL_TEST" in prompt:
+                    self.action_prompts.append(prompt)
                     return "I listen and inspect the gate."
                 return super().sample_text(prompt,**kwargs)
         model=Model()
@@ -54,7 +60,7 @@ class EmotionalNpcTests(unittest.TestCase):
                 raise AssertionError("Unexpected human input")
             return actions.pop(0)
         sim=make_emotional_adventure(model=model,
-            player_act_component=HumanActComponent(input_reader=read),bible=bible,scope="synthetic")
+            player_act_component=HumanActComponent(input_reader=read),bible=bible,scope="synthetic",embedder=embedder)
         return sim,model
 
     def test_native_emotional_state_survives_cold_and_full_checkpoint(self):
@@ -125,4 +131,67 @@ class EmotionalNpcTests(unittest.TestCase):
             self.assertFalse(any(k in sim.player_entity.get_all_context_components()
                                  for k in EMOTIONAL_KEYS))
         finally:
+            sim.stop()
+
+
+    def test_old_personal_experience_reaches_emotion_and_action_after_restore(self):
+        """Actual native vector retrieval with a controlled semantic fixture.
+
+        The shared cue has different associations in each individual bank.
+        The embedding fixture checks plumbing, not real-model semantics.
+        """
+        import numpy as np
+        from concordia.components.agent.memory import DEFAULT_MEMORY_COMPONENT_KEY
+        from concordia.typing.entity import free_action_spec
+        from examples.adventure import roster_manager,world_ledger
+
+        def embedding(text):
+            low=text.lower()
+            if any(word in low for word in ("silver clasp","winter oath","broken brooch")):
+                return np.array([1.0,0.0,0.0])
+            return np.array([0.0,1.0,0.0])
+
+        sim,model=self.factory(embedder=embedding)
+        other=None
+        actors=("Tarin","Mera")
+        old={"Tarin":"TARIN_PROMISE_OLD","Mera":"MERA_BETRAYAL_OLD"}
+        emotion={"Tarin":"protective","Mera":"distrustful"}
+        try:
+            a=sim.roster.get_live_entity("Tarin")
+            b=sim.roster.get_live_entity("Mera")
+            a.observe("TARIN_PROMISE_OLD: At the winter oath I promised to protect the child with a silver clasp.")
+            b.observe("MERA_BETRAYAL_OLD: A silver clasp reminds me of the trader who betrayed my trust at the winter oath.")
+            for agent in (a,b):
+                memory=agent.get_component(DEFAULT_MEMORY_COMPONENT_KEY)
+                memory.extend([f"Ordinary unrelated work and weather note {i}" for i in range(160)])
+                memory.update()
+                self.assertNotIn(old[agent.name],str(memory.retrieve_recent(limit=24)))
+            # The old source must persist even while the actor is cold,
+            # through the original roster's own save and load path.
+            for name in actors:
+                sim.roster.hibernate_to_cold(name)
+            checkpoint=json.loads(json.dumps(sim.make_checkpoint_data(),allow_nan=False))
+            other,restored_model=self.factory(embedder=embedding)
+            other.load_from_checkpoint(checkpoint)
+            for name in actors:
+                agent=other.roster.rehydrate_from_cold(name,target_tier=world_ledger.NpcTier.HOT)
+                self.assertIsNotNone(agent)
+                self.assertIn(old[name],str(roster_manager.extract_entity_memories(agent)))
+                self.assertNotIn(old[next(n for n in actors if n!=name)],str(roster_manager.extract_entity_memories(agent)))
+                agent.observe("I see a broken brooch on the child's coat.")
+                memory=agent.get_component(DEFAULT_MEMORY_COMPONENT_KEY)
+                self.assertNotIn(old[name],str(memory.retrieve_recent(limit=24)))
+                spec=free_action_spec(call_to_action="EDWARD_EMOTIONAL_TEST: What does {name} do?",
+                                      tag="diagnostic")
+                restored_model.emotion_prompts.clear()
+                restored_model.action_prompts.clear()
+                agent.act(spec)
+                self.assertTrue(restored_model.emotion_prompts)
+                self.assertTrue(restored_model.action_prompts)
+                for prompt in restored_model.emotion_prompts+restored_model.action_prompts:
+                    self.assertIn(old[name],prompt)
+                    self.assertNotIn(old[next(n for n in actors if n!=name)],prompt)
+                self.assertIn(emotion[name],agent.get_component("EmotionalExperience").get_state()["_current_experience"])
+        finally:
+            if other: other.stop()
             sim.stop()
