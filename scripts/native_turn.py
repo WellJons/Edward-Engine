@@ -14,7 +14,7 @@ import sys
 
 from integrations.adventure_turn_review import stage,approve,validate_candidate
 from integrations.adventure_talemate_checkpoint import validate_session
-from integrations.adventure_checkpoint import restore
+from integrations.adventure_checkpoint import restore,_digest
 from scripts.native_session_rehearsal import initial,factory,close,snapshot
 
 
@@ -30,6 +30,8 @@ def propose(action,*,base=None,model=None,embedder=None,destination=None):
     actions=[action]
     if base:
         old=validate_session(base)
+        if old["world"]["packet"].get("diagnostic_model_mode","fixture")!="fixture":
+            raise ValueError("Cannot restore real-model memory using fixture embeddings")
         session=restore(old["world"],factory=lambda:factory(actions),scope="synthetic")
     else:
         session=initial(actions,model=model,embedder=embedder)
@@ -46,6 +48,8 @@ def propose(action,*,base=None,model=None,embedder=None,destination=None):
         if routes.last_rejection:
             raise ValueError("Native proposal rejected; retain previous approved save")
         world=snapshot(session)
+        world["packet"]["diagnostic_model_mode"]="fixture" if model is None else "local_ollama"
+        world["sha256"]=_digest(world["packet"])
         return stage(world,base=base,action=action,scope="synthetic")
     finally:
         close(session)
