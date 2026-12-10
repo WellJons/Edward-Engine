@@ -139,6 +139,67 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
                         evidence="fixture:wrong history",scope="synthetic")
     with pytest.raises(ValueError,match="history"):
         approved_readout(pair,receipt)
+    from chromadb.api.types import EmbeddingFunction
+    class CueEmbedding(EmbeddingFunction):
+        def __init__(self): pass
+        def __call__(self,input):
+            return [[1.,0.] if "brass hinge" in t.lower() else [0.,1.] for t in input]
+        @staticmethod
+        def name(): return "edward-cue-test"
+        def get_config(self): return {}
+    # Reuse actual prior reviewed source and the actual native Chroma index.
+    # This first check binds recall provenance to the real paired save.
+    recalled=await render_local(second,model="diagnostic",max_context=4096,
+                                context=context,embedding_function=CueEmbedding())
+    assert recalled["recalled_sources"]
+    receipt=review_draft(second,recalled,reviewed_hash=digest(recalled),
+                         evidence="fixture:reviewed recall",scope="synthetic")
+    assert approved_readout(pair,receipt)["revision"]==2
+    altered=copy.deepcopy(recalled)
+    altered["recalled_sources"][0]["source_hash"]="0"*64
+    receipt=review_draft(second,altered,reviewed_hash=digest(altered),
+                        evidence="fixture:wrong recall",scope="synthetic")
+    with pytest.raises(ValueError,match="Recall source"):
+        approved_readout(pair,receipt)
+    # Construct a distinct noncanonical reviewed envelope sequence to force
+    # the oldest event beyond the recent prompt budget. No world is played.
+    prior=[copy.deepcopy(first)]
+    last=first["packet"]["consequences"][-1]["id"]
+    for i in range(2,26):
+        turn=copy.deepcopy(first)
+        p=turn["packet"]
+        p["revision"]=i
+        p["minute"]+=i*5
+        p["action"]["id"]=last+1
+        p["action"]["text"]=f"Check routine weather report {i}."
+        p["consequences"]=p["consequences"][:1]
+        e=p["consequences"][0]
+        e["id"]=last+2
+        e["text"]=("Routine weather and supply accounts. "*120)+str(i)
+        last=e["id"]
+        turn["hash"]=digest(p)
+        prior.append(turn)
+    current=copy.deepcopy(second)
+    p=current["packet"]
+    p["revision"]=26
+    p["minute"]=prior[-1]["packet"]["minute"]+5
+    p["action"]["id"]=last+1
+    p["action"]["text"]="Look again at the brass hinge."
+    p["consequences"]=p["consequences"][:1]
+    p["consequences"][0]["id"]=last+2
+    p["consequences"][0]["text"]="The brass hinge catches the light."
+    current["hash"]=digest(p)
+    context2={"packet":{"scope":"synthetic","turn":current,"prior":prior}}
+    context2["hash"]=digest(context2["packet"])
+    seen.clear()
+    await render_local(current,model="diagnostic",max_context=4096,context=context2)
+    assert seen and all("The gate has a brass hinge." not in prompt for prompt in seen)
+    seen.clear()
+    draft2=await render_local(current,model="diagnostic",max_context=4096,
+                              context=context2,embedding_function=CueEmbedding())
+    assert any(s["entry_id"]==first["packet"]["consequences"][0]["id"] for s in draft2["recalled_sources"])
+    assert seen and all("The gate has a brass hinge." in prompt for prompt in seen)
+    assert all("PRIVATE_ARCHIVE_FILLER" not in prompt and "REMOTE_PRIVATE_SESSION_478" not in prompt for prompt in seen)
     if os.getenv("EDWARD_SESSION_OUTPUT"):
         Path(os.environ["EDWARD_SESSION_OUTPUT"]).write_text(json.dumps(pair,allow_nan=False),encoding="utf-8")
 
