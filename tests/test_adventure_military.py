@@ -530,6 +530,8 @@ class MilitaryTests(unittest.TestCase):
             roster_manager.add_memory_direct(sim.player_entity,"FORMER_PLAYER_SECRET_442")
             roster_manager.add_memory_direct(sim.roster.get_live_entity("Tarin"),"TARIN_OWN_PROMISE_783")
             roster_manager.add_memory_direct(sim.roster.get_live_entity("Mera"),"MERA_PRIVATE_516")
+            sim.observation_queue.add("Tarin","TARIN_UNDELIVERED_771",())
+            sim.observation_queue.add("Mera","MERA_UNDELIVERED_772",())
             from examples.adventure.world_ledger import NpcTier
             oren=sim.roster.rehydrate_from_cold("Oren",target_tier=NpcTier.WARM)
             roster_manager.add_memory_direct(oren,"OREN_OWN_DEBT_924")
@@ -557,6 +559,8 @@ class MilitaryTests(unittest.TestCase):
                 self.assertNotIn("MERA_PRIVATE_516",str(p))
                 self.assertNotIn("body:player",str(p))
                 self.assertEqual(p["own_physical_profile"] is not None,name=="Tarin")
+                self.assertEqual("TARIN_UNDELIVERED_771" in p["pending_observations"],name=="Tarin")
+                self.assertNotIn("MERA_UNDELIVERED_772",str(p))
                 actions=["Look at my surroundings."]
                 human,bus=build_detached_human(base,handoff,selection=selection,
                     input_reader=lambda _:actions.pop(0),scope="synthetic")
@@ -565,6 +569,7 @@ class MilitaryTests(unittest.TestCase):
                 self.assertIn(marker,roster_manager.extract_entity_memories(human))
                 self.assertNotIn("FORMER_PLAYER_SECRET_442",str(roster_manager.extract_entity_memories(human)))
                 self.assertNotIn("MERA_PRIVATE_516",str(roster_manager.extract_entity_memories(human)))
+                self.assertNotIn("TARIN_UNDELIVERED_771",str(roster_manager.extract_entity_memories(human)))
                 human.act(free_action_spec(call_to_action="What does {name} do?",tag="diagnostic"))
                 self.assertEqual(actions,[])
                 perspective=review_perspective(base,handoff,selection=selection,
