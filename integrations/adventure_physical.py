@@ -768,10 +768,11 @@ class PhysicalBinding:
             return i
 
     def record_condition(self,*,id,actor,kind,origin,description,blocks,prevents_movement,evidence,min_recovery_minutes):
-        """Reviewed illness or environmental harm without inventing an attacker."""
+        """Reviewed illness, environmental harm or imported prior condition without a fake attack."""
         with self.world.lock:
             self._active()
-            if (not _identity(id) or not self._exists(actor) or kind not in ("illness","environmental")
+            if (not _identity(id) or not self._exists(actor) or kind not in ("illness","environmental","prior_condition")
+                or (kind=="prior_condition" and (not isinstance(origin,str) or not origin.startswith("legacy:")))
                 or not _text(origin) or not _text(description,4000) or not _text(evidence)
                 or not isinstance(blocks,(list,tuple)) or any(not _text(b) for b in blocks)
                 or len(set(blocks))!=len(blocks) or type(prevents_movement) is not bool
@@ -811,7 +812,7 @@ class PhysicalBinding:
             if deceased(self.world,i.actor):
                 raise ValueError("Deceased NPC cannot recover")
             if i.earliest_recovery is None:
-                raise ValueError("Permanent loss requires separately reviewed restoration, not ordinary recovery")
+                raise ValueError("No established recovery time; separately reviewed restoration required")
             if self.world.clock_minutes<i.earliest_recovery:
                 raise ValueError("Recovery too early")
             i=replace(i,recovered=self.world.clock_minutes,recovery_evidence=evidence)
@@ -1030,8 +1031,9 @@ class PhysicalBinding:
                 if (not _identity(i.id) or i.id in bound._injuries or not bound._exists(i.actor)
                     or type(i.minute) is not int or not 0<=i.minute<=now
                     or (i.kind=="injury" and (a is None or i.actor!=a.target or i.minute!=a.minute or i.origin is not None))
-                    or (i.kind in ("illness","environmental") and (i.attempt is not None or not _text(i.origin)))
-                    or i.kind not in ("injury","illness","environmental")
+                    or (i.kind in ("illness","environmental","prior_condition") and (i.attempt is not None or not _text(i.origin)))
+                    or (i.kind=="prior_condition" and not i.origin.startswith("legacy:"))
+                    or i.kind not in ("injury","illness","environmental","prior_condition")
                     or not _text(i.description,4000) or not _text(i.evidence)
                     or any(not _text(b) for b in i.blocks) or len(set(i.blocks))!=len(i.blocks)
                     or not _body_parts(i.lost_parts) or (i.lost_parts and (i.kind!="injury" or i.earliest_recovery is not None))
