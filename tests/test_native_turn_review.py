@@ -288,3 +288,88 @@ class NativeTurnReviewTests(unittest.TestCase):
         finally:
             if fork: close(fork)
             close(session)
+
+
+    def test_native_timed_commitment_spends_actual_stock_or_stalls(self):
+        import json
+        from examples.adventure.story_state import Storylet
+        from scripts.native_session_rehearsal import initial,close,snapshot,factory
+        from integrations.adventure_checkpoint import restore
+        session=initial([])
+        fork=None
+        try:
+            world,resources=session[0].ledger,session[1]
+            stock=resources.ledger
+            loc="watch_house"
+            source="site:watch_house:granary"
+            target="site:watch_house:reserve"
+            remote="site:river_station:reserve"
+            stock.deposit(source,"grain",5)
+            stock.deposit(target,"grain",1)
+            stock.deposit(remote,"grain",1)
+            with self.assertRaises(ValueError):
+                from integrations.adventure_resources import ResourceBinding
+                ResourceBinding(world,scope="synthetic")
+            start=world.clock_minutes
+            keys={name:"edward.offscreen."+name for name in
+                  ("delivery","shortage","impossible","remote","unknown")}
+            for key in keys.values():
+                world.set_world_fact(key,"open")
+            def add(name,due,value,extra=(),transfer=None):
+                key=keys[name]
+                effects=[{"set_fact":[key,value]}]
+                if transfer:
+                    effects.append({"edward_transfer":transfer})
+                beat=Storylet(id="resource_"+name,trigger="doom",once=True,
+                    tags=["edward-timed"],beat="Private local commitment.",
+                    preconditions=[{"location_is":loc},{"clock_minute_gte":due},
+                                   {"fact_is":[key,"open"]},*extra],effects=effects)
+                world.story.storylets[beat.id]=beat
+            add("delivery",start+10,"fulfilled",
+                extra=[{"stock_at_least":[source,"grain",4]}],
+                transfer=[source,target,"grain",4])
+            add("shortage",start+15,"active",
+                extra=[{"stock_below":[source,"grain",3]}])
+            add("impossible",start+16,"fulfilled",
+                transfer=[source,target,"grain",2])
+            add("remote",start+10,"fulfilled",
+                transfer=[source,remote,"grain",1])
+            add("unknown",start+10,"active",
+                extra=[{"stock_below":["site:watch_house:unknown","grain",1]}])
+            world.advance_clock(9)
+            saved=snapshot(session)
+            fork=restore(json.loads(json.dumps(saved)),factory=lambda:factory([]),scope="synthetic")
+            w,ledger=fork[0].ledger,fork[1].ledger
+            w.advance_clock(1)
+            self.assertEqual(ledger.stock(source,"grain"),1)
+            self.assertEqual(ledger.stock(target,"grain"),5)
+            self.assertEqual(ledger.stock(remote,"grain"),1)
+            self.assertTrue(ledger.is_conserved())
+            w.advance_clock(6)
+            facts=w.to_dict()["world_facts"]
+            self.assertEqual(facts[keys["delivery"]],"fulfilled")
+            self.assertEqual(facts[keys["shortage"]],"active")
+            for name in ("impossible","remote","unknown"):
+                self.assertEqual(facts[keys[name]],"open")
+                self.assertEqual(w.story.fired.get("resource_"+name,0),0)
+            self.assertEqual(ledger.stock(source,"grain"),1)
+            events=[json.loads(e["text"]) for e in w.get_narrative_log()
+                    if e["kind"]=="timed_resolution"]
+            self.assertEqual([e["beat"] for e in events],["resource_delivery","resource_shortage"])
+            self.assertEqual(events[0]["transfer"]["amount"],4)
+            self.assertEqual(events[0]["transfer"]["source_after"],1)
+            self.assertEqual(stock.stock(source,"grain"),5)
+            self.assertNotIn("resource_shortage",str(fork[0].observation_queue.get_all()))
+            saved2=snapshot(fork)
+            close(fork)
+            fork=None
+            fork=restore(json.loads(json.dumps(saved2)),factory=lambda:factory([]),scope="synthetic")
+            w,ledger=fork[0].ledger,fork[1].ledger
+            w.advance_clock(1)
+            self.assertEqual(ledger.stock(source,"grain"),1)
+            self.assertEqual(ledger.stock(target,"grain"),5)
+            self.assertTrue(ledger.is_conserved())
+            self.assertEqual(sum(e["kind"]=="timed_resolution" for e in w.get_narrative_log()),2)
+        finally:
+            if fork: close(fork)
+            close(session)
