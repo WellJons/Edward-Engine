@@ -185,6 +185,9 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
             if saved.get(policy)!=sim.ledger.to_dict().get(policy):
                 raise ValueError("Incompatible native "+policy)
         sim.load_from_checkpoint(native)
+        # Native NPC council state also writes to the shared ledger during
+        # restore. The WorldLedger owns the saved personal decision state.
+        _restore_saved_councils(sim.ledger,saved["npcs"])
         verify_native_roster(sim,native)
         w=sim.ledger
         actual=w.to_dict()
@@ -227,3 +230,21 @@ def _first_difference(expected,actual,path):
             if a!=b:
                 return _first_difference(a,b,path+"["+str(n)+"]")
     return path
+
+
+def _restore_saved_councils(world,saved_npcs):
+    """Reconcile the duplicated native council state from the ledger.
+
+    Preserve the saved winner, voice definitions and options, not a fresh
+    vote. Other NPC fields are still compared verbatim by restore_local.
+    """
+    from examples.adventure.world_ledger import NpcRecord
+    from integrations.adventure_checkpoint import _json
+    for name,row in saved_npcs.items():
+        rec=NpcRecord.from_dict(row)
+        keys=("sub_minds","active_voice_options","last_winning_voice")
+        restored=rec.to_dict()
+        if any(_json(restored[k])!=_json(row[k]) for k in keys):
+            raise ValueError("Native council serialization differs from saved ledger")
+        world.update_npc_sub_minds(name,sub_minds=rec.sub_minds,
+            active_voice_options=rec.active_voice_options,last_winning_voice=rec.last_winning_voice)
