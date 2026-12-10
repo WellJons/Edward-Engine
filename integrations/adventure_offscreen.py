@@ -250,7 +250,7 @@ def _political_plan(world,beat,source,location):
     if "edward_control_displacement" in effect:
         faction,asset,incumbent,claimant,incoming,injury=effect["edward_control_displacement"]
         if (source!=claimant or not _authority_actor(world,[faction,asset,claimant],location,claimant)
-            or not control_is(world,[faction,asset,incumbent],location,incumbent)):
+            or not political_rules.present_control(world,faction,asset,incumbent,location)):
             return False
         physical=world._edward_route_binding.physical
         receipt=physical.displacement_evidence(incoming=incoming,injury=injury,
@@ -266,7 +266,7 @@ def _political_plan(world,beat,source,location):
         return False
     if "edward_control_handover" in effect:
         faction,asset,incumbent,claimant,claim_beat,mode=effect["edward_control_handover"]
-        if (incumbent!=source or not _authority_actor(world,[faction,asset,claimant],location,claimant)
+        if (incumbent!=source or not political_rules.present_asset_actor(world,faction,asset,claimant,location)
             or not _claim_receipt(world,claim_beat,faction,asset,claimant,location)):
             return False
         title=world.to_dict()["world_facts"].get(_mandate_key(faction,asset))
