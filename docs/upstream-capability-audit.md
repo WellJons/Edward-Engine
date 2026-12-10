@@ -277,3 +277,46 @@ morale evolution, formation travel, civilian population linkage or
 canonical readiness. The host still needs to establish the command
 assignment and independently review the outcome. No changes to main,
 canonical world, live database, PC or UI.
+
+
+## 2026-12-11 — individual psychological development and received-report memory
+
+The preceding formation readiness and command initiative commit 0ab16677
+passed all four required workflows (48621768766, 48621768768,
+48621768772, 48621768774). 8b785bc6 checks the content of the exact
+historical report against its reviewed receipt and queues it using the
+existing personal turning-point mechanism, explicitly as a received
+claim, not an eyewitness event. Native Adventure 48623807487 passed.
+4767e866 adds private memory checks after restore. The reserved military
+and psychology facts cannot be written through ordinary resolved delta
+or ordinary offscreen fact effects (f6c13381, 297017af, 91eb26d5).
+
+583cf962 / 680b40bc retain up to four latest reviewed personal
+interpretations by topic alongside existing identity and salient memories
+in native associative recall. 97053647 adds a private reviewed route for
+a specific Talemate add/update attribute with belief:, relationship:
+or commitment: prefix. It writes one NPC's own interpretation into the
+original Concordia memory, not objective truth or a new temperament,
+and records exact source/proposal and independent review. Old revisions
+cannot override a newer source for the same topic; no player psychology
+or physical state is assigned. Cold actors must be active at application.
+
+5d682d48 reads the existing native actor's own identity, relationship
+notes and up to four latest retained verified psychological receipts into
+the isolated Talemate character. It also permits established NPCs
+without physical profiles and explicitly reviewed eyewitness sources;
+mere co-location is insufficient. Physical acquisition still requires
+the subject's own resolution and physical profile. Old development
+receipts may be evicted from the native journal; the original personal
+memory remains, but proposal context from the retained journal is
+bounded. The reviewer must check earned meaning, continuity and actual
+audience; hashes do not validate semantic truth or model behavior.
+
+The native tests and separate cross-engine handoff now check private
+belief persistence through cold save/restore, no player assignment,
+prior belief context, individual identity and explicit witness boundary
+(803cdd91, 5458b3c2, 7f95ef90, 492a90c8, d8ac605f).
+The full latest CI is pending; fixture proposals are deterministic.
+Automatic selection of moments for psychological review, real-model
+qualification, actual formation movement, civilian effects and successor
+migration are still open. No live world, main, PC, database or UI changes.
