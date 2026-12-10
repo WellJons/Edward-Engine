@@ -22,6 +22,9 @@ jobs:
       - name: Upstream world, director, autonomous playtests and human input tests
         working-directory: vendor/concordia
         run: python -m pytest -n0 -q examples/adventure/story_state_test.py examples/adventure/story_director_test.py concordia/components/agent/human_act_component_test.py concordia/contrib/components/game_master/stock_flow_ledger_test.py concordia/contrib/components/game_master/numeric_time_test.py
+      - name: Original declarative reflex and checkpoint tests
+        working-directory: vendor/concordia
+        run: python -m pytest -n0 -q concordia/contrib/pubsub/reflexes_test.py
       - name: Run our noncanonical Adventure world using upstream CLI
         run: python scripts/adventure.py playtest --steps 8
       - name: Native Adventure clock and resource integration
