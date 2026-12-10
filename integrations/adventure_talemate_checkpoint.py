@@ -13,11 +13,12 @@ from integrations.adventure_talemate_scene import checked_turn,_entry
 from core.turns import digest
 
 
-def _match_world(world_checkpoint,turn):
+def _match_world(world_checkpoint,turn,*,historical=False):
     """Pinned native ledger location; validate exact source event identity."""
     w=validate_world(world_checkpoint)
     p=checked_turn(turn)
-    if w["minute"]!=p["minute"] or w["player"]!=p["viewer"]:
+    if (w["minute"]<p["minute"] or (not historical and w["minute"]!=p["minute"])
+        or w["player"]!=p["viewer"]):
         raise ValueError("World and reviewed turn boundary mismatch")
     gm=w["native_adventure"]["game_masters"]
     # Pinned Adventure component key; no Concordia import on Talemate side.
@@ -47,8 +48,6 @@ def archive_reviewed_source(scene, turn, *, scope):
     p=checked_turn(turn)
     from talemate.tale_mate import Scene
     from talemate.knowledge.mode import character_knowledge_enabled
-    from talemate.knowledge.perspectives import set_source_perspectives
-    from talemate.scene_message import NarratorMessage
     if (not isinstance(scene,Scene) or not character_knowledge_enabled(scene)
         or p["viewer"] not in scene.character_data
         or scene.history or scene.archived_history or scene.layered_history
@@ -58,6 +57,13 @@ def archive_reviewed_source(scene, turn, *, scope):
     # story must record native TimePassageMessages for later elapsed time.
     scene.start_ts=scene.ts=p["minute"]*60
     scene._agent_settings_opted_out=True
+    _append_entries(scene,turn,p)
+    return len(scene.history)
+
+
+def _append_entries(scene,turn,p):
+    from talemate.knowledge.perspectives import set_source_perspectives
+    from talemate.scene_message import NarratorMessage
     for e in [p["action"],*p["consequences"]]:
         msg=NarratorMessage(message=e["text"],source="edward-adventure",
             meta={"edward_source":{"run_id":p["run_id"],"entry_id":e["id"],
@@ -68,7 +74,6 @@ def archive_reviewed_source(scene, turn, *, scope):
         scene.insert_message_at(len(scene.history),msg)
         set_source_perspectives(scene,"message",msg.id,
             [{"audience":[p["viewer"]],"status":"ready","text":e["text"]}])
-    return len(scene.history)
 
 
 def _check_scene_data(data,p,turn_hash):
@@ -144,4 +149,155 @@ async def restore_native_scene(pair,*,scene,scope):
     await load_scene_from_data(scene,data["native_scene"],name="diagnostic-combined.json")
     p=checked_turn(data["turn"])
     _check_scene_data(json.loads(scene.json),p,data["turn"]["hash"])
+    return scene
+
+
+def _session_turns(turns):
+    """Bounded diagnostic session, not a second narrative engine."""
+    if not isinstance(turns,list) or not 1<=len(turns)<=8:
+        raise ValueError("Expected bounded reviewed turn sequence")
+    packets=[checked_turn(t) for t in turns]
+    first=packets[0]
+    if first["revision"]!=1:
+        raise ValueError("Session must begin at first approved turn")
+    for previous,p in zip(packets,packets[1:]):
+        if (p["viewer"]!=first["viewer"] or p["run_id"]!=first["run_id"]
+            or p["revision"]!=previous["revision"]+1
+            or p["minute"]<previous["minute"]
+            or p["action"]["id"]<=previous["consequences"][-1]["id"]):
+            raise ValueError("Discontinuous reviewed turn sequence")
+    return packets
+
+
+def _time_message(previous,p):
+    return f"{p['minute']-previous['minute']} minutes elapsed."
+
+
+def _check_session_scene(data,turns):
+    packets=_session_turns(turns)
+    first,last=packets[0],packets[-1]
+    if (data.get("knowledge_eligibility")!="perception"
+        or data.get("shared_context") or data.get("agent_settings_file")
+        or data.get("nodes_filename") or data.get("creative_nodes_filename")
+        or not data.get("agent_settings_opted_out")
+        or data.get("archived_history") or data.get("layered_history")
+        or data.get("start_ts")!=first["minute"]*60
+        or data.get("ts")!=last["minute"]*60):
+        raise ValueError("Incompatible cumulative native scene")
+    history=data["history"]
+    cursor=0
+    def take():
+        nonlocal cursor
+        if cursor>=len(history):
+            raise ValueError("Missing native session history")
+        m=history[cursor]
+        cursor+=1
+        return m
+    def view(m,text,p):
+        views=m.get("knowledge",{}).get("views",[])
+        if (m.get("message")!=text or m.get("present")!=[p["viewer"]]
+            or len(views)!=1 or views[0]["audience"]!=[p["viewer"]]
+            or views[0]["status"]!="ready" or views[0]["text"]!=text
+            or views[0].get("stale",False)):
+            raise ValueError("Native session view differs from reviewed source")
+    for i,(turn,p) in enumerate(zip(turns,packets)):
+        if i and p["minute"]>packets[i-1]["minute"]:
+            m=take()
+            if (m.get("typ")!="time" or m.get("ts")!=(p["minute"]-packets[i-1]["minute"])*60
+                or (m.get("meta") or {}).get("edward_time")!={
+                    "from":turns[i-1]["hash"],"to":turn["hash"]}):
+                raise ValueError("Changed native time passage")
+            view(m,_time_message(packets[i-1],p),p)
+        for e in [p["action"],*p["consequences"]]:
+            m=take()
+            if (m.get("typ")!="narrator" or (m.get("meta") or {}).get("edward_source")!={
+                "run_id":p["run_id"],"entry_id":e["id"],"kind":e["kind"],
+                "source_hash":digest(e),"turn_hash":turn["hash"]}):
+                raise ValueError("Changed native session source")
+            view(m,e["text"],p)
+    if cursor!=len(history):
+        raise ValueError("Unexpected native session history")
+    return data
+
+
+def append_reviewed_source(scene,previous_turns,turn,*,world_checkpoint,scope):
+    """Continue an isolated, restored native scene; keep prior message IDs.
+
+    Source visibility still requires actual trusted review. A failed
+    append must be discarded; callers restore the last approved boundary.
+    No unreviewed narrator draft is inserted here.
+    """
+    if scope!="synthetic":
+        raise ValueError("Canonical session not approved")
+    from talemate.tale_mate import Scene
+    from talemate.scene_message import TimePassageMessage
+    from talemate.knowledge.perspectives import set_source_perspectives
+    if not isinstance(scene,Scene):
+        raise TypeError("Expected original Talemate Scene")
+    _check_session_scene(json.loads(scene.json),previous_turns)
+    turns=[*previous_turns,turn]
+    packets=_session_turns(turns)
+    for i,t in enumerate(turns):
+        _match_world(world_checkpoint,t,historical=i<len(turns)-1)
+    previous,p=packets[-2:]
+    if p["minute"]>previous["minute"]:
+        text=_time_message(previous,p)
+        msg=TimePassageMessage(message=text,ts=(p["minute"]-previous["minute"])*60,
+            source="edward-adventure",meta={"edward_time":{
+                "from":previous_turns[-1]["hash"],"to":turn["hash"]}},
+            present=[p["viewer"]])
+        scene.insert_message_at(len(scene.history),msg)
+        set_source_perspectives(scene,"message",msg.id,
+            [{"audience":[p["viewer"]],"status":"ready","text":text}])
+    _append_entries(scene,turn,p)
+    _check_session_scene(json.loads(scene.json),turns)
+    return len(scene.history)
+
+
+def pair_session_checkpoint(world_checkpoint,turns,scene,*,scope):
+    """Latest native world + cumulative native Talemate scene, one boundary."""
+    if scope!="synthetic":
+        raise ValueError("Canonical session not approved")
+    from talemate.tale_mate import Scene
+    from talemate.knowledge.perspectives import validate_saved_knowledge
+    if not isinstance(scene,Scene):
+        raise TypeError("Expected original Talemate Scene")
+    _session_turns(turns)
+    for i,t in enumerate(turns):
+        _match_world(world_checkpoint,t,historical=i<len(turns)-1)
+    data=_check_session_scene(json.loads(scene.json),turns)
+    validate_saved_knowledge(data)
+    payload=json.loads(json.dumps({"schema":2,"scope":scope,"world":world_checkpoint,
+        "turns":turns,"native_scene":data},ensure_ascii=False,allow_nan=False))
+    return {"packet":payload,"sha256":_digest(payload)}
+
+
+def validate_session(pair):
+    if (not isinstance(pair,dict) or set(pair)!={"packet","sha256"}
+        or _digest(pair["packet"])!=pair["sha256"]):
+        raise ValueError("Session checkpoint integrity mismatch")
+    data=pair["packet"]
+    if set(data)!={"schema","scope","world","turns","native_scene"} or data["schema"]!=2 or data["scope"]!="synthetic":
+        raise ValueError("Unsupported native session checkpoint")
+    turns=data["turns"]
+    _session_turns(turns)
+    for i,t in enumerate(turns):
+        _match_world(data["world"],t,historical=i<len(turns)-1)
+    _check_session_scene(data["native_scene"],turns)
+    return data
+
+
+async def restore_native_session(pair,*,scene,scope):
+    """Original Talemate loader; restore the corresponding world separately."""
+    if scope!="synthetic":
+        raise ValueError("Canonical session not approved")
+    from talemate.tale_mate import Scene
+    from talemate.load import load_scene_from_data
+    from talemate.knowledge.perspectives import validate_saved_knowledge
+    data=validate_session(pair)
+    if not isinstance(scene,Scene) or scene.history or scene.shared_context:
+        raise ValueError("Expected fresh isolated native scene")
+    validate_saved_knowledge(data["native_scene"])
+    await load_scene_from_data(scene,data["native_scene"],name="diagnostic-session.json")
+    _check_session_scene(json.loads(scene.json),data["turns"])
     return scene
