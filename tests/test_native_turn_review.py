@@ -1650,3 +1650,56 @@ class NativeTurnReviewTests(unittest.TestCase):
         finally:
             if other: close(other)
             close(session)
+
+
+    def test_local_initiative_prioritizes_actual_witness_without_player_question(self):
+        from examples.adventure.runner import RichLocalMockModel
+        from integrations.adventure_turn_review import (advance_world_step,next_local_initiative,
+            stage_autonomous,approve_autonomous)
+        from integrations.adventure_emotions import queue_reviewed_turning_point,SALIENT_TAG
+        from integrations.adventure_talemate_scene import _entry
+        from core.turns import digest
+        from scripts.native_session_rehearsal import initial,close,snapshot
+        class WorldModel(RichLocalMockModel):
+            def __init__(self):
+                super().__init__()
+                self.choices=[]
+            def sample_text(self,prompt,**kwargs):
+                if "Take one meaningful next action or speak first" in prompt:
+                    self.choices.append(prompt)
+                    return "Mera calls to the guards to secure the landing."
+                return super().sample_text(prompt,**kwargs)
+        model=WorldModel()
+        s=initial([],model=model)
+        try:
+            sim,res,routes,notices,macro=s
+            w=sim.ledger
+            event=w.append_narrative_entry(kind="scene_resolution",actor=w.player_name,
+                text="A reviewed impossible light crosses the ridge.",location_id=w.player_location_id)
+            kw=dict(event_id=event["id"],source_hash=digest(_entry(event)),kind="extraordinary",
+                scope="synthetic",evidence="fixture:reviewed direct perception")
+            with self.assertRaises(ValueError):
+                queue_reviewed_turning_point(sim,viewer="Oren",**kw)
+            queue_reviewed_turning_point(sim,viewer="Mera",**kw)
+            self.assertEqual(next_local_initiative(sim,scope="synthetic"),"Mera")
+            base=snapshot(s)
+            steps=sim.player_steps_completed
+            result=advance_world_step(sim,local_initiative=True,scope="synthetic")
+            self.assertEqual(result["actor"],"Mera")
+            self.assertEqual(sim.player_steps_completed,steps)
+            self.assertTrue(model.choices)
+            self.assertIn("Do not wait for a question",model.choices[0])
+            self.assertIn("not a character dossier",model.choices[0])
+            self.assertIn("A reviewed impossible light crosses the ridge.",model.choices[0])
+            self.assertNotIn("fixture:reviewed direct perception",model.choices[0])
+            self.assertFalse(any(x.startswith(SALIENT_TAG) for x in sim.observation_queue.get_all().get("Mera",[])))
+            candidate=stage_autonomous(snapshot(s),base=base,scope="synthetic")
+            selected={e["entry"]["id"]:e["hash"] for e in candidate["packet"]["entries"]}
+            self.assertTrue(selected)
+            approved=approve_autonomous(candidate,base=base,world_hash=candidate["packet"]["world"]["sha256"],
+                reviewed_hashes=selected,boundary="player_decision",evidence="fixture:local initiative",
+                scope="synthetic")
+            self.assertIn("Mera",str(approved["packet"]["visible"]))
+            self.assertNotIn("salience_review",str(approved))
+        finally:
+            close(s)

@@ -31,6 +31,11 @@ class EmotionalNpcTests(unittest.TestCase):
             def sample_text(self,prompt,**kwargs):
                 if "what salient emotions" in prompt:
                     self.emotion_prompts.append(prompt)
+                    if "SKY_RIFT_WITNESSED_871" in prompt:
+                        if "Given Tarin's" in prompt:
+                            return "I am feeling afraid for the workers; I must reconsider our defenses."
+                        if "Given Mera's" in prompt:
+                            return "I am feeling astonished and distrustful; I need to understand the threat."
                     if "TARIN_PROMISE_OLD" in prompt:
                         return "I am feeling protective because of my old promise."
                     if "MERA_BETRAYAL_OLD" in prompt:
@@ -192,6 +197,75 @@ class EmotionalNpcTests(unittest.TestCase):
                     self.assertIn(old[name],prompt)
                     self.assertNotIn(old[next(n for n in actors if n!=name)],prompt)
                 self.assertIn(emotion[name],agent.get_component("EmotionalExperience").get_state()["_current_experience"])
+        finally:
+            if other: other.stop()
+            sim.stop()
+
+
+    def test_extraordinary_witness_memory_survives_unrelated_cues_and_restore(self):
+        import numpy as np
+        from concordia.typing import entity
+        from concordia.components.game_master import make_observation
+        from concordia.components.agent.memory import DEFAULT_MEMORY_COMPONENT_KEY
+        from examples.adventure import roster_manager,world_ledger
+        from integrations.adventure_emotions import queue_reviewed_turning_point,SALIENT_TAG
+        from integrations.adventure_talemate_scene import _entry
+        from core.turns import digest
+        def embedding(text):
+            return np.array([1.,0.]) if "SKY_RIFT_WITNESSED_871" in text else np.array([0.,1.])
+        sim,model=self.factory(embedder=embedding)
+        other=None
+        try:
+            w=sim.ledger
+            loc=w.player_location_id
+            # Synthetic reviewed observation, not a resolved canonical battle.
+            source=w.append_narrative_entry(kind="scene_resolution",actor=w.player_name,
+                text="SKY_RIFT_WITNESSED_871: A single light broke the fortified ridge.",
+                location_id=loc)
+            kw=dict(event_id=source["id"],source_hash=digest(_entry(source)),kind="extraordinary",
+                scope="synthetic",evidence="fixture:directly saw the same impossible event")
+            with self.assertRaises(ValueError):
+                queue_reviewed_turning_point(sim,viewer="all",**kw)
+            with self.assertRaises(ValueError):
+                queue_reviewed_turning_point(sim,viewer="Tarin",**(kw|{"source_hash":"wrong"}))
+            # Only the two confirmed local witnesses receive this observation.
+            for name in ("Tarin","Mera"):
+                receipt=queue_reviewed_turning_point(sim,viewer=name,**kw)
+                self.assertEqual(receipt,queue_reviewed_turning_point(sim,viewer=name,**kw))
+                self.assertEqual(sum(x.startswith(SALIENT_TAG) for x in
+                    sim.observation_queue.get_all()[name]),1)
+            self.assertNotIn("SKY_RIFT_WITNESSED_871",str(sim.observation_queue.get_all().get("Oren",[])))
+            self.assertNotIn("SKY_RIFT_WITNESSED_871",str(sim.observation_queue.get_all().get(w.player_name,[])))
+            comp=sim.game_master.get_component(make_observation.DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY)
+            for name in ("Tarin","Mera"):
+                npc=sim.roster.get_live_entity(name)
+                spec=entity.ActionSpec(call_to_action=make_observation.DEFAULT_CALL_TO_MAKE_OBSERVATION.format(name=name),
+                    output_type=entity.OutputType.MAKE_OBSERVATION,tag="diagnostic")
+                npc.observe(comp.pre_act(spec))
+                memory=npc.get_component(DEFAULT_MEMORY_COMPONENT_KEY)
+                memory.extend([f"Unrelated everyday account {i}" for i in range(160)])
+                memory.update()
+                self.assertNotIn("SKY_RIFT_WITNESSED_871",str(memory.retrieve_recent(limit=24)))
+                sim.roster.hibernate_to_cold(name)
+            state=json.loads(json.dumps(sim.make_checkpoint_data(),allow_nan=False))
+            other,restored=self.factory(embedder=embedding)
+            other.load_from_checkpoint(state)
+            for name,emotion in (("Tarin","afraid"),("Mera","astonished")):
+                npc=other.roster.rehydrate_from_cold(name,target_tier=world_ledger.NpcTier.HOT)
+                npc.observe("A routine account of today's grain inventory.")
+                restored.emotion_prompts.clear()
+                restored.action_prompts.clear()
+                npc.act(entity.free_action_spec(call_to_action="EDWARD_EMOTIONAL_TEST: What does {name} do?",
+                    tag="diagnostic"))
+                self.assertTrue(restored.emotion_prompts and restored.action_prompts)
+                for prompt in restored.emotion_prompts+restored.action_prompts:
+                    self.assertIn("SKY_RIFT_WITNESSED_871",prompt)
+                    self.assertIn("Own temperament and voice",prompt)
+                    self.assertNotIn("fixture:directly saw",prompt)
+                self.assertIn(emotion,npc.get_component("EmotionalExperience").get_state()["_current_experience"])
+                self.assertEqual(queue_reviewed_turning_point(other,viewer=name,**kw)["source_id"],source["id"])
+                self.assertFalse(any(x.startswith(SALIENT_TAG) for x in other.observation_queue.get_all().get(name,[])))
+            self.assertNotIn("SKY_RIFT_WITNESSED_871",str(roster_manager.extract_entity_memories(other.player_entity)))
         finally:
             if other: other.stop()
             sim.stop()
