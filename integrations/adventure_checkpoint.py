@@ -58,6 +58,8 @@ def capture(sim, *, resources, routes, notices, macro, scope):
                  "notices":notices.snapshot(),"macro":macro_state,
                  "journeys":routes.journeys.snapshot() if routes.journeys else None}
         from integrations.adventure_journeys import transit_actors
+        if routes.journeys and routes.journeys.policy and routes.journeys.policy.resources is not resources:
+            raise ValueError("Journey policy and saved stock ledger differ")
         if routes.journeys is None and transit_actors(world):
             raise ValueError("Missing native scheduled journeys")
         # Own a JSON-safe immutable-by-copy snapshot, no shared mutable references.
@@ -156,7 +158,7 @@ def restore(checkpoint, *, factory, scope):
         attached.append(routes)
         from integrations.adventure_journeys import JourneyBinding,transit_actors
         if packet.get("journeys") is not None:
-            JourneyBinding.restore(routes,packet["journeys"],scope=scope)
+            JourneyBinding.restore(routes,packet["journeys"],scope=scope,resources=res)
         elif transit_actors(world):
             raise ValueError("Missing native scheduled journeys")
         notices=NoticeBinding.restore(world,packet["notices"],scope=scope,simulation=sim)

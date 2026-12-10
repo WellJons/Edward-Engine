@@ -32,6 +32,7 @@ class Journey:
     started:int
     due:int|None
     status:str
+    remaining:int|None=None
 
 
 class JourneyBinding:
@@ -41,15 +42,19 @@ class JourneyBinding:
     are executed by the original simulated-time scheduler. The native world
     clock is authoritative: on a coarse jump arrival is observed at the
     final clock boundary, never backdated. Closing a road blocks its active
-    travelers; reopening starts a conservative full-duration leg again.
+    travelers; reopening schedules only the remaining elapsed travel time.
     """
 
-    def __init__(self,routes,*,scope):
+    def __init__(self,routes,*,scope,policy=None):
         if scope!="synthetic" or not isinstance(routes,RouteBinding):
             raise RouteViolation("Synthetic route binding required")
         from concordia.contrib.pubsub.sim_time import SimTimeScheduler
         self.routes=routes
         self.world=routes.world
+        from integrations.adventure_travel_policy import TravelPolicy
+        if policy is not None and (not isinstance(policy,TravelPolicy) or policy.routes is not routes):
+            raise RouteViolation("Mismatched travel policy")
+        self.policy=policy
         with self.world.lock:
             if routes.journeys is not None or routes._closed:
                 raise RouteViolation("Journey binding unavailable")
@@ -98,6 +103,10 @@ class JourneyBinding:
                 return False
             node_id=transit_id(actor)
             node=self.world.get_location(node_id)
+            if node is not None and (node.location_id!=node_id or node.exits or self.world.npcs_at_location(node_id)):
+                raise RouteViolation("Reserved transit node collision")
+            if self.policy is not None and not self.policy.pay_departure(actor,route):
+                return False
             if node is None:
                 node=self.world.expand_location(node_id,
                     description="An isolated route segment, not a settlement.")
@@ -129,7 +138,9 @@ class JourneyBinding:
             or self.routes._origin(actor)!=transit_id(actor)):
             raise RouteViolation("Inconsistent scheduled arrival")
         if not route.open:
-            self._trips[actor]=replace(trip,status="blocked",due=None)
+            # Arrival callback should normally have been canceled by
+            # route_changed. If not, stop at the boundary, never arrive.
+            self._trips[actor]=replace(trip,status="blocked",due=None,remaining=1)
             return
         # The edge must still be physically present. No new map connection
         # is fabricated at completion.
@@ -148,11 +159,11 @@ class JourneyBinding:
                     continue
                 if not is_open and trip.status=="traveling":
                     self._handles.pop(actor).dispose()
-                    self._trips[actor]=replace(trip,status="blocked",due=None)
+                    remaining=max(1,trip.due-self.world.clock_minutes)
+                    self._trips[actor]=replace(trip,status="blocked",due=None,remaining=remaining)
                 elif is_open and trip.status=="blocked":
-                    route=self.routes.routes[(origin,destination)]
-                    resumed=replace(trip,status="traveling",
-                        due=self.world.clock_minutes+route.minutes)
+                    resumed=replace(trip,status="traveling",remaining=None,
+                        due=self.world.clock_minutes+trip.remaining)
                     self._trips[actor]=resumed
                     self._schedule(resumed)
 
@@ -169,6 +180,7 @@ class JourneyBinding:
                 raise RouteViolation("Native journey callbacks mismatch")
             return {"schema":1,"scope":"synthetic","minute":self.world.clock_minutes,
                     "scheduler":self._scheduler.get_state(),
+                    "policy":self.policy.snapshot() if self.policy else None,
                     "trips":[asdict(t) for _,t in sorted(self._trips.items())]}
 
     def _validate_trips(self,trips):
@@ -187,17 +199,22 @@ class JourneyBinding:
                 or not 0<=t.started<=now
                 or t.status not in ("traveling","blocked")
                 or (t.status=="traveling" and (not route.open or type(t.due) is not int
-                    or not now<t.due<=now+route.minutes or t.due<t.started+route.minutes))
-                or (t.status=="blocked" and (route.open or t.due is not None))):
+                    or not now<t.due<=now+route.minutes or t.due<t.started+route.minutes
+                    or t.remaining is not None))
+                or (t.status=="blocked" and (route.open or t.due is not None
+                    or type(t.remaining) is not int or not 1<=t.remaining<=route.minutes))):
                 raise RouteViolation("Invalid saved traveler")
 
     @classmethod
-    def restore(cls,routes,packet,*,scope):
+    def restore(cls,routes,packet,*,scope,resources=None):
         if (scope!="synthetic" or packet.get("schema")!=1 or packet.get("scope")!=scope
             or packet.get("minute")!=routes.world.clock_minutes
             or packet["scheduler"]["tick"]!=routes.world.clock_minutes):
             raise RouteViolation("Mismatched journey checkpoint")
-        bound=cls(routes,scope=scope)
+        from integrations.adventure_travel_policy import TravelPolicy
+        policy=(TravelPolicy.restore(routes,resources,packet["policy"],scope=scope)
+                if packet.get("policy") is not None else None)
+        bound=cls(routes,scope=scope,policy=policy)
         try:
             with bound.world.lock:
                 trips=[Journey(**t) for t in packet["trips"]]

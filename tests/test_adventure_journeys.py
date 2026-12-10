@@ -66,11 +66,11 @@ class JourneyTests(unittest.TestCase):
             self.assertIsNone(j.pending()["Oren"].due)
             routes.set_open("watch_house","storehouse",True)
             now=world.clock_minutes
-            self.assertEqual(j.pending()["Oren"].due,now+30)
-            world.advance_clock(29)
+            self.assertEqual(j.pending()["Oren"].due,now+20)
+            world.advance_clock(19)
             self.assertIn("Oren",j.pending())
             world.advance_clock(1)
-            self.assertEqual(world.clock_minutes,now+30)
+            self.assertEqual(world.clock_minutes,now+20)
             self.assertEqual(world.get_npc("Oren").location_id,"storehouse")
             self.assertEqual(j.pending(),{})
             self.assertIn("Oren arrived.",world.get_location("storehouse").recent_events)
@@ -135,4 +135,78 @@ class JourneyTests(unittest.TestCase):
             self.assertEqual(set(sim.ledger.all_locations()),before)
         finally:
             routes.close()
+            sim.stop()
+
+    def test_native_mobility_and_atomic_provisions_on_departure_restore(self):
+        from integrations.adventure_resources import ResourceBinding
+        from integrations.adventure_transport import NoticeBinding,Channel
+        from integrations.adventure_macro import MacroBinding
+        from integrations.adventure_checkpoint import capture,restore
+        from integrations.adventure_travel_policy import TravelPolicy
+        sim=self.factory()
+        world=sim.ledger
+        routes=RouteBinding(world,[Route("watch_house","storehouse",30)],scope="synthetic")
+        stock=inbox=macro=None
+        restored=None
+        try:
+            stock=ResourceBinding(world,scope="synthetic")
+            holder="npc:oren"
+            stock.ledger.deposit(holder,"food",5)
+            stock.ledger.deposit(holder,"water",1)
+            rule={"origin":"watch_house","destination":"storehouse","mode":"mount",
+                  "provisions":{"food":2,"water":3}}
+            # Known route is not permission to ride without an established
+            # mobility mode, even with a full inventory.
+            policy=TravelPolicy(routes,stock,[rule],
+                {"Oren":{"holder":holder,"modes":["foot"]}},scope="synthetic")
+            j=JourneyBinding(routes,scope="synthetic",policy=policy)
+            world.advance_clock(1)
+            self.assertEqual(j.pending(),{})
+            self.assertEqual(stock.ledger.stock(holder,"food"),5)
+            j.close()
+            # Mount capability is provided by trusted diagnostic data.
+            policy=TravelPolicy(routes,stock,[rule],
+                {"Oren":{"holder":holder,"modes":["mount"]}},scope="synthetic")
+            j=JourneyBinding(routes,scope="synthetic",policy=policy)
+            before=set(world.all_locations())
+            world.advance_clock(1)
+            self.assertEqual(j.pending(),{})
+            self.assertEqual(stock.ledger.stock(holder,"food"),5)
+            self.assertEqual(stock.ledger.stock(holder,"water"),1)
+            self.assertEqual(set(world.all_locations()),before)
+            stock.ledger.deposit(holder,"water",3)
+            world.advance_clock(1)
+            self.assertEqual(stock.ledger.stock(holder,"food"),3)
+            self.assertEqual(stock.ledger.stock(holder,"water"),1)
+            self.assertTrue(stock.ledger.is_conserved())
+            self.assertIn("Oren",j.pending())
+            world.advance_clock(10)
+            routes.set_open("watch_house","storehouse",False)
+            self.assertEqual(j.pending()["Oren"].remaining,20)
+            inbox=NoticeBinding(world,[Channel("integration-test-s","integration-test-r",60)],scope="synthetic")
+            macro=MacroBinding(world,scope="synthetic",minutes_per_cycle=60)
+            saved=capture(sim,resources=stock,routes=routes,notices=inbox,macro=macro,scope="synthetic")
+            restored=restore(json.loads(json.dumps(saved)),factory=self.factory,scope="synthetic")
+            fresh,rs,rr,rn,rm=restored
+            self.assertEqual(rr.journeys.pending()["Oren"].remaining,20)
+            self.assertEqual(rs.ledger.stock(holder,"food"),3)
+            fresh.ledger.advance_clock(60)
+            self.assertEqual(fresh.ledger.get_npc("Oren").location_id,transit_id("Oren"))
+            rr.set_open("watch_house","storehouse",True)
+            fresh.ledger.advance_clock(19)
+            self.assertIn("Oren",rr.journeys.pending())
+            fresh.ledger.advance_clock(1)
+            self.assertEqual(fresh.ledger.get_npc("Oren").location_id,"storehouse")
+            self.assertEqual(rs.ledger.stock(holder,"food"),3)
+            self.assertEqual(rs.ledger.stock(holder,"water"),1)
+            self.assertTrue(rs.ledger.is_conserved())
+            self.assertEqual(rr.journeys.policy.snapshot(),policy.snapshot())
+            self.assertEqual(j.pending()["Oren"].status,"blocked")
+        finally:
+            if restored:
+                fresh,rs,rr,rn,rm=restored
+                for binding in (rm,rn,rr,rs): binding.close()
+                fresh.stop()
+            for binding in (macro,inbox,stock,routes):
+                if binding: binding.close()
             sim.stop()
