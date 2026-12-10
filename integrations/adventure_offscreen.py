@@ -157,8 +157,11 @@ def _political_plan(world,beat,source,location):
     faction,target,before,after,reason=effect["edward_diplomatic_stance"]
     fac=world.story.factions.get(faction)
     other=world.story.factions.get(target)
-    if fac is None or other is None or fac.standing.get(target)!=before:
-        return False  # an unspecified relationship is not a neutral one
+    if (fac is None or other is None or fac.standing.get(target)!=before
+        or faction not in other.standing):
+        # Native relation lookup falls back to the reverse direction if
+        # one side is missing. Require both independently established.
+        return False
     return {"kind":"diplomatic_stance","faction":faction,"target":target,
             "before":before,"after":after,"reason":reason}
 
@@ -304,7 +307,8 @@ def choose(director,npc):
         if current is None:
             return WarmMove(kind="pursue",call_to_action="No local action available. Reply DEFER NOW.")
         pool=[b for b in director.eligible("warm",location_id=current.location_id,npc_name=current.name)
-              if _allowed(b,current)]
+              if _allowed(b,current)
+              and _political_plan(world,b,current.name,current.location_id) is not False]
         if pool:
             import dataclasses
             from core.turns import digest
