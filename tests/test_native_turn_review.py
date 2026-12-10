@@ -115,7 +115,16 @@ class NativeTurnReviewTests(unittest.TestCase):
         from examples.adventure.story_state import Storylet
         from examples.adventure.world_ledger import NpcTier
         from scripts.native_session_rehearsal import initial,close
-        session=initial([])
+        from examples.adventure.runner import RichLocalMockModel
+        from concordia.typing.entity import free_action_spec
+        class ChoiceModel(RichLocalMockModel):
+            decision="DEFER NOW"
+            def sample_text(self,prompt,**kwargs):
+                if "Reply exactly EXECUTE diagnostic_supply_pledge" in prompt:
+                    return self.decision
+                return super().sample_text(prompt,**kwargs)
+        model=ChoiceModel()
+        session=initial([],model=model)
         try:
             sim,resources,routes,notices,macro=session
             world=sim.ledger
@@ -147,7 +156,11 @@ class NativeTurnReviewTests(unittest.TestCase):
             props_before=copy.deepcopy(world.get_location(world.player_location_id).affordances)
             rel_before=copy.deepcopy(world.get_npc("Mera").relationships)
             rumors_before=world.get_rumors()
-            self.assertEqual(run(move,"DEFER"),"")
+            actor=sim.roster.get_live_entity("Oren")
+            decision=actor.act(free_action_spec(call_to_action=move.call_to_action,
+                                                tag="diagnostic"))
+            self.assertIn("DEFER NOW",decision)
+            self.assertEqual(run(move,decision),"")
             self.assertEqual(value(),"open")
             self.assertEqual(world.story.fired.get(beat.id,0),0)
             # A free-text claim does not count as a completed event.
@@ -162,7 +175,12 @@ class NativeTurnReviewTests(unittest.TestCase):
             world.set_world_fact(fact,"open")
             move=director.choose_warm_move(world.get_npc("Oren"))
             start=world.clock_minutes
-            self.assertEqual(run(move,"EXECUTE "+beat.id),"")
+            model.decision="EXECUTE "+beat.id
+            actor=sim.roster.get_live_entity("Oren")
+            decision=actor.act(free_action_spec(call_to_action=move.call_to_action,
+                                                tag="diagnostic"))
+            self.assertIn(model.decision,decision)
+            self.assertEqual(run(move,decision),"")
             self.assertEqual(world.clock_minutes,start+1)
             self.assertEqual(value(),marker)
             self.assertEqual(world.story.fired.get(beat.id,0),1)
