@@ -44,7 +44,7 @@ class MacroBinding:
         overrides={"civilization":{"treaties":True}} if treaties_enabled else {}
         if polity_specs is not None:
             from copy import deepcopy
-            from examples.deep_time import data
+            from examples.deep_time.world import data
             from integrations.canon_migration_economy import validate_specs
             self.polity_specs=deepcopy(validate_specs(polity_specs))
             native_recipes=data.load("civ.yaml")["recipes"]
@@ -231,7 +231,7 @@ class MacroBinding:
                     "minutes_per_cycle":self.minutes_per_cycle,"seed":self.seed,
                     "max_cycles":self.max_cycles,"cycle":self.cycle,
                     "treaties_enabled":self.treaties_enabled,
-                    **({"polity_specs":self.polity_specs} if self.polity_specs is not None else {}),
+                    **({"polity_specs":json.loads(json.dumps(self.polity_specs))} if self.polity_specs is not None else {}),
                     "native_checkpoint_json":json.dumps(self._sim.make_checkpoint_data(), default=str, allow_nan=True)}
 
     @classmethod
