@@ -87,9 +87,9 @@ diff --git a/examples/adventure/story_director.py b/examples/adventure/story_dir
 -      hour = (self._ledger.clock_minutes % (24 * 60)) // 60
 +    moved: list[tuple[str, str, str]] = []
 +    with self._ledger.lock:
-+      if getattr(self._ledger, '_edward_route_binding', None) is not None:
++      binding = getattr(self._ledger, '_edward_route_binding', None)
++      if binding is not None and binding.journeys is None:
 +        # A routine is an intention, not a completed physical journey.
-+        # Defer the stock instantaneous movement until a timed route resolves.
 +        return moved
 +      hour = (self._ledger.clock_minutes % (24 * 60)) // 60
 diff --git a/examples/adventure/world_ledger.py b/examples/adventure/world_ledger.py

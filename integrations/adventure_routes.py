@@ -46,6 +46,7 @@ class RouteBinding:
         self._player_permit = None
         self._last_rejection = None
         self._closed = False
+        self.journeys = None
         with world.lock:
             for route in routes:
                 if (not isinstance(route, Route) or route.origin == route.destination
@@ -82,6 +83,8 @@ class RouteBinding:
                 raise RouteViolation("Route binding unavailable")
             old = self._routes[(origin, destination)]
             self._routes[(origin, destination)] = Route(origin,destination,old.minutes,is_open)
+            if self.journeys is not None and old.open != is_open:
+                self.journeys.route_changed(origin,destination,is_open)
 
     def _origin(self, actor):
         if actor == self.world.player_name:
@@ -115,6 +118,8 @@ class RouteBinding:
         if self._closed:
             raise RouteViolation("Route binding is closed")
         origin = self._origin(actor)
+        if origin.startswith("edward_transit_"):
+            raise RouteViolation("Actor is in a scheduled journey")
         if delta.get("new_exits"):
             raise RouteViolation("Unreviewed map change")
         minutes = delta.get("advance_minutes", 2)
@@ -237,6 +242,8 @@ class RouteBinding:
                 return
             if self._active is not None:
                 raise RouteViolation("Cannot remove an active movement guard")
+            if self.journeys is not None:
+                self.journeys.close()
             self.world.apply_delta = self._original_delta
             self.world.move_entity = self._original_move
             self.world._edward_route_binding = None

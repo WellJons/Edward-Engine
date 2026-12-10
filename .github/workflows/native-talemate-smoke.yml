@@ -48,7 +48,7 @@ jobs:
       - name: Apply exact pinned Adventure knowledge and movement profile
         working-directory: vendor/concordia
         run: |
-          for patch in concordia-directed-observations concordia-guarded-turns concordia-location-observations; do
+          for patch in concordia-directed-observations concordia-guarded-turns concordia-location-observations concordia-scheduled-journeys; do
             git apply --check --unidiff-zero "../../patches/$patch.patch"
             git apply --unidiff-zero "../../patches/$patch.patch"
           done

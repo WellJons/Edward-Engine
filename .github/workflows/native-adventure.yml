@@ -106,6 +106,18 @@ jobs:
           PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
           PYTHONHASHSEED: "0"
         run: python -m unittest discover -s tests -p test_adventure_guarded_turns.py -v
+      - name: Apply exact pinned scheduled journeys patch
+        working-directory: vendor/concordia
+        run: |
+          git apply --check --unidiff-zero ../../patches/concordia-scheduled-journeys.patch
+          git apply --unidiff-zero ../../patches/concordia-scheduled-journeys.patch
+      - name: Native scheduled NPC journeys and combined restore
+        env:
+          EDWARD_REQUIRE_NATIVE_CONCORDIA: "1"
+          EDWARD_REQUIRE_SCHEDULED_JOURNEYS: "1"
+          PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
+          PYTHONHASHSEED: "0"
+        run: python -m unittest discover -s tests -p test_adventure_journeys.py -v
       - name: Preserve diagnostic reports
         if: always()
         uses: actions/upload-artifact@v4

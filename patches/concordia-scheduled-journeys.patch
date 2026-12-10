@@ -1,0 +1,47 @@
+diff --git a/examples/adventure/story_director.py b/examples/adventure/story_director.py
+--- a/examples/adventure/story_director.py
++++ b/examples/adventure/story_director.py
+@@ -5756,3 +5756,8 @@
+-        if not target_name:
+-          continue
+-        target_id = self._ledger.ensure_stub_location(target_name)
++        if not target_name:
++          continue
++        if binding is not None:
++          # Reuse the native routine's target selection. A scheduled departure
++          # is not an instantaneous completed transition.
++          binding.journeys.consider_routine(npc.name, target_name)
++          continue
++        target_id = self._ledger.ensure_stub_location(target_name)
+diff --git a/examples/adventure/roster_manager.py b/examples/adventure/roster_manager.py
+--- a/examples/adventure/roster_manager.py
++++ b/examples/adventure/roster_manager.py
+@@ -656,3 +656,11 @@
+-      all_records = list(self._ledger.all_npcs().values())
+-
+-      co_located = [r for r in all_records if r.location_id == player_loc]
++      all_records = list(self._ledger.all_npcs().values())
++
++      # Scheduled travelers remain Cold until the native ledger records
++      # arrival. They cannot be selected as local or remote active agents.
++      travelers = {r.name for r in all_records
++                   if r.location_id.startswith('edward_transit_')}
++      for name in sorted(travelers):
++        if self.get_live_entity(name) is not None:
++          self.hibernate_to_cold(name)
++      all_records = [r for r in all_records if r.name not in travelers]
++      co_located = [r for r in all_records if r.location_id == player_loc]
+diff --git a/examples/adventure/world_ledger.py b/examples/adventure/world_ledger.py
+--- a/examples/adventure/world_ledger.py
++++ b/examples/adventure/world_ledger.py
+@@ -2879,1 +2879,2 @@
+-          'movement_policy': 'guarded-turns-v1',
++          'movement_policy': 'guarded-turns-v1',
++          'journey_policy': 'scheduled-cold-v1',
+@@ -2905,2 +2906,4 @@
+-    if state.get('movement_policy') != 'guarded-turns-v1':
+-      raise ValueError('Incompatible guarded movement checkpoint')
++    if state.get('movement_policy') != 'guarded-turns-v1':
++      raise ValueError('Incompatible guarded movement checkpoint')
++    if state.get('journey_policy') != 'scheduled-cold-v1':
++      raise ValueError('Incompatible scheduled journey checkpoint')

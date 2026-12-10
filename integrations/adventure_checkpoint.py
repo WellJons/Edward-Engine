@@ -55,7 +55,11 @@ def capture(sim, *, resources, routes, notices, macro, scope):
         payload={"schema":1,"scope":scope,"minute":world.clock_minutes,
                  "player":world.player_name,"native_adventure":native,
                  "resources":res,"routes":routes.snapshot_routes(),
-                 "notices":notices.snapshot(),"macro":macro_state}
+                 "notices":notices.snapshot(),"macro":macro_state,
+                 "journeys":routes.journeys.snapshot() if routes.journeys else None}
+        from integrations.adventure_journeys import transit_actors
+        if routes.journeys is None and transit_actors(world):
+            raise ValueError("Missing native scheduled journeys")
         # Own a JSON-safe immutable-by-copy snapshot, no shared mutable references.
         payload=json.loads(_json(payload))
         return {"packet":payload,"sha256":_digest(payload)}
@@ -120,6 +124,8 @@ def restore(checkpoint, *, factory, scope):
             raise ValueError("Incompatible native knowledge policy; explicit migration required")
         if saved_world.get("movement_policy") != sim.ledger.to_dict().get("movement_policy"):
             raise ValueError("Incompatible native movement policy; explicit migration required")
+        if saved_world.get("journey_policy") != sim.ledger.to_dict().get("journey_policy"):
+            raise ValueError("Incompatible native journey policy; explicit migration required")
         sim.load_from_checkpoint(native)
         # Native EntityAgent.set_state logs and skips unknown component keys
         # and catches component errors. Verify the actual restored roster
@@ -148,6 +154,11 @@ def restore(checkpoint, *, factory, scope):
         attached.append(res)
         routes=RouteBinding(world,[Route(**r) for r in packet["routes"]],scope=scope)
         attached.append(routes)
+        from integrations.adventure_journeys import JourneyBinding,transit_actors
+        if packet.get("journeys") is not None:
+            JourneyBinding.restore(routes,packet["journeys"],scope=scope)
+        elif transit_actors(world):
+            raise ValueError("Missing native scheduled journeys")
         notices=NoticeBinding.restore(world,packet["notices"],scope=scope,simulation=sim)
         attached.append(notices)
         macro=MacroBinding.restore(world,packet["macro"],scope=scope)
