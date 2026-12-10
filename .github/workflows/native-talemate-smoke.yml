@@ -30,3 +30,6 @@ jobs:
         run: |
           cp ../../tests/native_talemate_handoff.py tests/test_edward_native_handoff.py
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_handoff.py
+      - name: Original knowledge, perspectives, memory and revision tests
+        working-directory: vendor/talemate
+        run: uv run --locked --no-sync pytest -n0 -q tests/test_nodes_perspective.py tests/test_memory_node_coverage.py tests/test_history_rebuild_revisions.py tests/test_model_testing_harness_settings.py

@@ -1,0 +1,52 @@
+name: Upstream capability audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [integration/concordia-talemate]
+    paths:
+      - .github/workflows/upstream-capability-audit.yml
+permissions:
+  contents: read
+jobs:
+  native-civilization-and-transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/external_engines.py check
+      - run: python -m pip install -e ./vendor/concordia pytest-xdist PyYAML
+      - name: Upstream delayed observations and simulated time
+        working-directory: vendor/concordia
+        run: python -m pytest -n0 -q concordia/contrib/pubsub/sim_time_test.py concordia/contrib/pubsub/operators_test.py
+      - name: Original Deep Time civilization scenario
+        working-directory: vendor/concordia
+        run: python -m examples.deep_time.run --scenario=fire_and_iron --mode=mock --ticks=6 --out_dir=../../external-runtime/deep-time-audit
+      - name: Preserve original macro diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-time-audit
+          path: external-runtime/deep-time-audit/
+          if-no-files-found: ignore
+  native-island-emotional-agents:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/external_engines.py check
+      - run: python -m pip install -e './vendor/concordia[google]' pytest-xdist PyYAML scipy
+      - name: Original Island persona and day-night simulations (mock model)
+        working-directory: vendor/concordia
+        run: python -m pytest -n0 -q -rs examples/concordia_island/concordia_island_e2e_test.py -k 'test_run_esa_pipeline or test_async_smoke_day_night_day_with_dates or test_consecutive_gms_island_x_and_marketplace'
