@@ -98,7 +98,10 @@ def stage_history(world,*,selection,handoff,scope):
     roles,_=validate_history(physical,old,facts.get(KEY))
     # No unresolved encounter may straddle a controller switch.
     outcomes={r["incoming"] for r in physical.get("outcomes",[])}
-    if any(r["incoming"] not in outcomes for r in physical["reactions"]):
+    responses={r["id"] for r in physical["reactions"]}
+    if (any(r["incoming"] not in outcomes for r in physical["reactions"])
+        or any(a["target"] is not None and a["id"] not in responses and a["id"] not in outcomes
+               for a in physical["attempts"])):
         raise ValueError("Resolve physical exchanges before handoff")
     death=next(d for d in physical["deaths"] if d["actor"]==old)
     epochs=physical.get("controller_epochs",[])
