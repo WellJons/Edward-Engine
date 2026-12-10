@@ -812,7 +812,9 @@ class PhysicalBinding:
             if deceased(self.world,i.actor):
                 raise ValueError("Deceased NPC cannot recover")
             if i.earliest_recovery is None:
-                raise ValueError("No established recovery time; separately reviewed restoration required")
+                if i.kind=="prior_condition":
+                    raise ValueError("No established recovery time; separately reviewed restoration required")
+                raise ValueError("Permanent loss requires separately reviewed restoration, not ordinary recovery")
             if self.world.clock_minutes<i.earliest_recovery:
                 raise ValueError("Recovery too early")
             i=replace(i,recovered=self.world.clock_minutes,recovery_evidence=evidence)
