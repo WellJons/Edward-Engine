@@ -598,3 +598,66 @@ class PhysicalTests(unittest.TestCase):
         finally:
             if other: self.close(other)
             self.close(session)
+
+
+    def test_native_physical_witness_observation_is_directed_and_restored_once(self):
+        from concordia.components.game_master import make_observation
+        from concordia.typing import entity
+        from examples.adventure import roster_manager
+        session=self.session()
+        sim,res,routes,notices,macro=session
+        p=routes.physical
+        w=sim.ledger
+        other=None
+        try:
+            a=p.attempt(id="integration-test-observed-attempt",actor="Tarin",
+                ability="strike",target=w.player_name,controller="world",
+                action="Attempt strike.",evidence="fixture:private-attempt")
+            kw=dict(incoming=a.id,viewer="Mera",evidence="fixture:recognized-outcome",
+                    scope="synthetic")
+            with self.assertRaisesRegex(ValueError,"Confirmed physical outcome"):
+                p.publish_recognized_outcome(sim,**kw)
+            p.authorize_player_response(incoming=a.id,id="integration-test-witness-response",
+                ability=None,action="Hold position.")
+            p.respond(incoming=a.id,id="integration-test-witness-response",actor=w.player_name,
+                ability=None,controller="player",action="Hold position.",cue="Visible movement.",
+                evidence="fixture:private-response")
+            p.review_interaction(a.id,result="avoided",evidence="fixture:private-outcome")
+            with self.assertRaisesRegex(ValueError,"actual outcome boundary"):
+                p.publish_recognized_outcome(sim,**(kw|{"viewer":"Oren"}))
+            with self.assertRaisesRegex(ValueError,"Unknown observation audience"):
+                p.publish_recognized_outcome(sim,**(kw|{"viewer":"all"}))
+            receipt=p.publish_recognized_outcome(sim,**kw)
+            self.assertEqual(p.publish_recognized_outcome(sim,**kw),receipt)
+            with self.assertRaisesRegex(ValueError,"Conflicting witness"):
+                p.publish_recognized_outcome(sim,**(kw|{"evidence":"fixture:changed"}))
+            queued=sim.observation_queue.get_all()
+            self.assertEqual(queued["Mera"].count(receipt.text),1)
+            self.assertIn("was avoided",receipt.text)
+            self.assertNotIn("strike",receipt.text)
+            self.assertNotIn("fixture:",receipt.text)
+            for name in ("Tarin","Oren",w.player_name):
+                self.assertNotIn(receipt.text,str(queued.get(name,[])))
+            saved=capture(sim,resources=res,routes=routes,notices=notices,macro=macro,
+                          scope="synthetic")
+            other=restore(json.loads(json.dumps(saved)),factory=self.factory,scope="synthetic")
+            fresh,rs,rr,rn,rm=other
+            q=rr.physical
+            self.assertEqual(q.publish_recognized_outcome(fresh,**kw),receipt)
+            self.assertEqual(fresh.observation_queue.get_all()["Mera"].count(receipt.text),1)
+            observer=fresh.roster.get_live_entity("Mera")
+            comp=fresh.game_master.get_component(make_observation.DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY)
+            spec=entity.ActionSpec(
+                call_to_action=make_observation.DEFAULT_CALL_TO_MAKE_OBSERVATION.format(name="Mera"),
+                output_type=entity.OutputType.MAKE_OBSERVATION,tag="diagnostic")
+            observation=comp.pre_act(spec)
+            self.assertIn(receipt.text,observation)
+            observer.observe(observation)
+            self.assertIn(receipt.text,str(roster_manager.extract_entity_memories(observer)))
+            self.assertNotIn(receipt.text,str(roster_manager.extract_entity_memories(fresh.roster.get_live_entity("Tarin"))))
+            self.assertNotIn(receipt.text,str(roster_manager.extract_entity_memories(fresh.player_entity)))
+            self.assertEqual(q.publish_recognized_outcome(fresh,**kw),receipt)
+            self.assertNotIn(receipt.text,str(fresh.observation_queue.get_all()))
+        finally:
+            if other: self.close(other)
+            self.close(session)
