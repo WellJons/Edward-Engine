@@ -324,6 +324,9 @@ class MilitaryTests(unittest.TestCase):
             civ=macro._context.planet.civ
             polity=next(iter(civ.polities))
             population=civ.polities[polity].population
+            # The pinned fire_and_iron fixture starts with an empty granary.
+            # Establish the reviewed initial test stock through native ledger.
+            civ.ledger.deposit(polity,"grain",40,reason="fixture: initial civilian granary")
             grain=civ.stock(polity,"grain")
             self.assertGreater(grain,0)
             event=w.append_narrative_entry(kind="scene_resolution",actor=w.player_name,
@@ -367,4 +370,39 @@ class MilitaryTests(unittest.TestCase):
             self.assertEqual(native.polities[polity].blight[1],1)
         finally:
             if other: close(other)
+            close(s)
+
+
+    def test_agenda_witness_opportunity_and_reviewed_no_change(self):
+        from scripts.native_session_rehearsal import initial,snapshot,close
+        from integrations.adventure_emotions import queue_reviewed_turning_point
+        from integrations.adventure_talemate_scene import _entry
+        from integrations.adventure_agenda import discover,stage_next,stage_no_development
+        s=initial([])
+        try:
+            w=s[0].ledger
+            e=w.append_narrative_entry(kind="scene_resolution",actor=w.player_name,
+                text="Fixture: an unexpected light over the ferry.",location_id=w.player_location_id)
+            queue_reviewed_turning_point(s[0],event_id=e["id"],source_hash=digest(_entry(e)),
+                viewer="Mera",kind="extraordinary",evidence="fixture: direct witness",scope="synthetic")
+            base=snapshot(s)
+            agenda=discover(base,boundary="continue_world",scope="synthetic")
+            choices=[o for o in agenda["packet"]["options"] if o["kind"]=="psychology_proposal"]
+            self.assertEqual(len(choices),1)
+            self.assertEqual(choices[0]["args"]["actor"],"Mera")
+            selected=stage_next(base,boundary="continue_world",reviewer="fixture review",scope="synthetic")["packet"]
+            self.assertEqual(selected["kind"],"psychology_proposal")
+            self.assertEqual(selected["result"]["packet"]["actor"],"Mera")
+            self.assertFalse(selected["publication_allowed"])
+            result=stage_no_development(base,agenda,choice=choices[0]["id"],
+                reviewer="fixture independent review",reason="No lasting change from this event.",
+                scope="synthetic")["packet"]
+            self.assertEqual(base["packet"]["physical"],result["world"]["packet"]["physical"])
+            self.assertEqual(base["packet"]["minute"],result["world"]["packet"]["minute"])
+            next_agenda=discover(result["world"],boundary="continue_world",scope="synthetic")
+            self.assertFalse(any(o["kind"]=="psychology_proposal" for o in next_agenda["packet"]["options"]))
+            self.assertTrue(any(o["kind"]=="local_initiative" for o in next_agenda["packet"]["options"]))
+            stopped=stage_next(result["world"],boundary="player_decision",reviewer="fixture review",scope="synthetic")
+            self.assertEqual(stopped["packet"]["status"],"player_decision")
+        finally:
             close(s)
