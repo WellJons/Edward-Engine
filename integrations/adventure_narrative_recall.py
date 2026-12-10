@@ -43,6 +43,8 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
         try:
             with ActiveScene(scene):
                 allowed=audience_documents(scene)
+                if not allowed:
+                    return []
                 messages={str(m.id):m for m in scene.history}
                 def eligible(doc):
                     source=allowed.get(doc.id)
@@ -52,10 +54,27 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
                     return (bool((msg.meta or {}).get("edward_source"))
                             and doc.distance is not None and doc.distance<0.8
                             and count_tokens(str(doc))<=max_tokens)
-                # Filter out time bookkeeping and over-budget documents before
-                # native per-query truncation/merge, not after its token cutoff.
-                docs=await memory.multi_query(queries,viewer=viewer,typ="history",
-                    filter=eligible,iterate=4,limit=24,max_tokens=max_tokens)
+                # Native multi_query merges MemoryDocument strings, which
+                # can collapse distinct equal-text historical sources. Use
+                # its original audience-scoped get and ranking primitives,
+                # retaining the document ID through the bounded merge.
+                async def collect(_collection):
+                    groups=[]
+                    for query in queries:
+                        candidates=await memory.get(query,viewer=viewer,
+                            typ="history",limit=min(128,len(allowed)))
+                        candidates=[doc for doc in candidates if eligible(doc)]
+                        candidates.sort(key=lambda doc:(float(doc.distance),
+                            (messages[str(allowed[doc.id]["group"][1])].meta or {})
+                                ["edward_source"]["entry_id"]))
+                        groups.append(candidates[:8])
+                    merged=[]
+                    for i in range(max(map(len,groups),default=0)):
+                        for group in groups:
+                            if i<len(group):
+                                merged.append(group[i])
+                    return merged
+                docs=await memory.audience_operation(viewer,collect)
                 result=[]
                 seen=set()
                 for doc in docs:
