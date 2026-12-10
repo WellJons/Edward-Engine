@@ -64,7 +64,7 @@ def _fact_transitions(beat,location):
             elif not _ship_shape(effect["edward_ship"]):
                 return False
             continue
-        if "edward_road_order" in effect or "edward_diplomatic_stance" in effect or "edward_control_handover" in effect:
+        if "edward_road_order" in effect or "edward_diplomatic_stance" in effect or "edward_control_handover" in effect or "edward_control_displacement" in effect:
             political+=1
             if political>1 or beat.trigger!="warm":
                 return False
@@ -178,6 +178,19 @@ def _claim_receipt(world,beat_id,faction,asset,claimant,location):
 
 
 def _political_shape(effect,location,beat):
+    if "edward_control_displacement" in effect:
+        value=effect["edward_control_displacement"]
+        if (not isinstance(value,(list,tuple)) or len(value)!=6
+            or not _valid_id(value[0]) or not _valid_id(value[1])
+            or not value[1].startswith("road_")
+            or any(not isinstance(x,str) or not x.strip() or len(x)>120 for x in value[2:4])
+            or value[2]==value[3]
+            or any(not isinstance(x,str) or not x.startswith("integration-test-")
+                   or len(x)>120 for x in value[4:])):
+            return False
+        return ("edward-reviewed-displacement" in beat.tags
+                and all({"npc_present":name} in beat.preconditions for name in value[2:4])
+                and not any("mandate_is" in c or "control_is" in c for c in beat.preconditions))
     if "edward_control_handover" in effect:
         value=effect["edward_control_handover"]
         if (not isinstance(value,(list,tuple)) or len(value)!=6
@@ -225,10 +238,24 @@ def _political_shape(effect,location,beat):
 
 def _political_plan(world,beat,source,location):
     effects=[e for e in beat.effects
-        if any(k in e for k in ("edward_road_order","edward_diplomatic_stance","edward_control_handover"))]
+        if any(k in e for k in ("edward_road_order","edward_diplomatic_stance","edward_control_handover","edward_control_displacement"))]
     if not effects:
         return None
     effect=effects[0]
+    if "edward_control_displacement" in effect:
+        faction,asset,incumbent,claimant,incoming,injury=effect["edward_control_displacement"]
+        if (source!=claimant or not _authority_actor(world,[faction,asset,claimant],location,claimant)
+            or not control_is(world,[faction,asset,incumbent],location,incumbent)):
+            return False
+        physical=world._edward_route_binding.physical
+        receipt=physical.displacement_evidence(incoming=incoming,injury=injury,
+            claimant=claimant,incumbent=incumbent,location=location) if physical else None
+        title=world.to_dict()["world_facts"].get(_mandate_key(faction,asset))
+        if receipt is None or not title:
+            return False
+        return {"kind":"control_displacement","faction":faction,"asset":asset,
+                "mode":"contested","before":incumbent,"after":claimant,
+                "title_before":title,"title_after":title,"physical_receipt":receipt}
     auth=next((k,c[k]) for c in beat.preconditions for k in ("mandate_is","control_is") if k in c)
     if not (mandate_is if auth[0]=="mandate_is" else control_is)(world,auth[1],location,source):
         return False
@@ -265,12 +292,13 @@ def _political_plan(world,beat,source,location):
 
 
 def _apply_political(world,plan):
-    if plan["kind"]=="control_handover":
+    if plan["kind"] in ("control_handover","control_displacement"):
         faction,asset=plan["faction"],plan["asset"]
         world.set_world_fact(_control_key(faction,asset),plan["after"])
         if plan["mode"]=="lawful":
             world.set_world_fact(_mandate_key(faction,asset),plan["after"])
-        world.set_world_fact(_willing_key(faction,asset),"consumed")
+        if plan["kind"]=="control_handover":
+            world.set_world_fact(_willing_key(faction,asset),"consumed")
     elif plan["kind"]=="road_order":
         world._edward_route_binding.set_open(plan["origin"],plan["destination"],plan["after"])
     else:
