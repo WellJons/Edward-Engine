@@ -478,3 +478,68 @@ CI 48559320436 pending. No canon/world database/PC changes. Next:
 confirm both CI results, establish source-linked thread setup from
 actual approved narrative and audit independent off-screen storylet
 effects and hidden clue disclosure before introducing canonical arcs.
+
+
+## Scoped autonomous Warm-NPC actions (2026-12-10)
+
+Previous final native CI 48559320370 (Talemate) and 48559320436
+(Adventure) completed successfully, including the final narrative recall,
+cache, normal/rollover session and causal foreground storylet regression.
+
+Pinned upstream audit: examples/adventure/story_director.py already has
+WarmMove, choose_warm_move, apply_warm_outcome, native eligible and
+fire_storylet. FastSceneResolver._resolve_warm_turn in
+adventure_specific_components.py consumes a Warm decision and originally
+adds a physical trace locally and in every expanded adjacent location,
+then applies automatic reciprocal relationship knowledge, faction effects,
+clue movement and rumors from free text. These are not grounded
+communication or physical resolution. Reuse the native scheduler, world
+clock, WorldLedger and Storylet state; no new timeline or world database.
+
+The additional exact pinned patch concordia-offscreen-storylets.patch
+(after terminal-NPC patch) delegates the guarded Warm choice and
+resolution seams to RouteBinding and integrations/adventure_offscreen.py.
+Unguarded upstream behavior is unchanged. For diagnostic authored beats:
+- Require an actual living Warm NPC, exact remote location (not the player
+  location or a transit location), native eligibility, actor-specific
+  npc_present and location_is, once-only storylet, edward-offscreen tag.
+- Allow at most eight set_fact effects on bounded edward.offscreen.*
+  fact keys, each with a matching fact_is old-value precondition. These
+  are source-authored actor-appropriate opportunities, not a way for an
+  LLM to write arbitrary facts or directly move people/resources.
+- NPC may explicitly EXECUTE the offered ID or DEFER NOW. The two-word
+  defer is necessary because native CleanNpcActComponent substitutes a
+  default action for one-word output. Permit only the exact native actor
+  name prefix, never substring consent.
+- Consume one native world minute, then recheck actor locality, eligibility
+  and once-only state, including clock listeners. Commit via original
+  fire_storylet and journal the exact prior/new facts at their real place
+  as director-private offscreen_resolution. Free text is a private
+  offscreen_intention, not success. No automatic trace/spillover, rumor,
+  reciprocal beliefs or global narrative output. Actual native resolver
+  puts confirmed result into the acting NPC's own observation queue only.
+  New journal kinds are outside approved player scene handoff.
+- Existing trusted NoticeBinding or physical courier can carry an
+  attributed claim about an event later. This does not yet automatically
+  validate a sender's right to transmit a particular source or produce
+  a physical witness, and no new automatic report is dispatched.
+
+Native regression at aa54acda: [48560828553] passed all four native
+turn tests, including private remote state change once, stale/missing
+decision rejection, unchanged player local events/props and other
+character relationship, no broadcast, explicit trusted delayed report
+to Tarin after 30 world minutes, not to the player/Mera. Follow-up
+native actual NPC act (controlled generation fixture), actor-only result
+and exact native profile are covered by expanded CI 48561340778,
+pending at this writing. Additional patch means an already prepared
+older tracked profile must not be blindly overwritten; use a fresh
+pinned runtime checkout for qualification.
+
+Limits: guarded Warm free-form intentions are not yet automatically
+adjudicated into arbitrary economic, political, physical or social
+effects. The new authored diagnostic transition is not an implemented
+war/coup simulator. Actual semantic review remains necessary; warm
+actor-visible authored guidance must be audited before canonical use.
+Native on_clock/doom automatic outcomes and remaining clue/faction
+inference are separate next audit targets. No real local model or
+canonical live session tested; main, live database and user PC untouched.
