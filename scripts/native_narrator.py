@@ -16,9 +16,10 @@ import tempfile
 from core.turns import digest
 from integrations.adventure_talemate_scene import checked_turn,draft_turn
 from integrations.concordia_local import local_endpoint,_tag
+from integrations.adventure_narrative_context import checked_context,populate_history
 
 
-async def render_isolated(turn,*,client,workspace):
+async def render_isolated(turn,*,client,workspace,context=None):
     from talemate import instance
     from talemate.tale_mate import Scene,Player
     from talemate.character import Character
@@ -29,6 +30,14 @@ async def render_isolated(turn,*,client,workspace):
     from talemate.agents.editor import EditorAgent
     from talemate.agents.conversation import ConversationAgent
     p=checked_turn(turn)
+    prior=[]
+    if context is not None:
+        packet=checked_context(context)
+        if packet["turn"]!=turn:
+            raise ValueError("Narrative history belongs to another turn")
+        prior=packet["prior"]
+    from talemate.knowledge.context import project_character_history
+    history_scene=None
     # The upstream context_history delegates to a summarizer, and the
     # narrator has a RAG mixin. There is deliberately no other source in
     # this worker. Disable these paths rather than mock a private database.
@@ -37,7 +46,11 @@ async def render_isolated(turn,*,client,workspace):
         def scenes_dir(cls):
             return str(workspace)
         def context_history(self,budget=8192,**kwargs):
-            return []
+            if history_scene is None or budget<=0:
+                return []
+            # Native token accounting and audience-aware selection. Keep the
+            # current passage room available; never query unrelated memory.
+            return project_character_history(history_scene,p['viewer'],budget=min(budget,4096))
     class ViewerNarrator(NarratorAgent):
         async def rag_build(self,*args,**kwargs):
             return []
@@ -55,6 +68,13 @@ async def render_isolated(turn,*,client,workspace):
     scene.actors.append(actor)
     scene.character_data[character.name]=character
     scene.active_characters.append(character.name)
+    if prior:
+        history_scene=ViewerScene()
+        history_scene.project_name="diagnostic_history"
+        history_scene.knowledge_eligibility="perception"
+        history_scene.character_data={p["viewer"]:Character(name=p["viewer"],is_player=True)}
+        history_scene._agent_settings_opted_out=True
+        populate_history(history_scene,prior)
     narrator=ViewerNarrator(client=client)
     narrator.scene=scene
     narrator.actions["generation_override"].config["instructions"].value=(
@@ -75,13 +95,15 @@ async def render_isolated(turn,*,client,workspace):
             result=await draft_turn(turn,narrator=narrator,isolated_scene=scene,scope="synthetic")
         if scene.history or scene.archived_history or scene.filename:
             raise RuntimeError("Renderer attempted to persist or advance scene")
+        if context is not None:
+            result['history_hash']=digest(prior)
         return result
     finally:
         instance.AGENTS.clear()
         instance.AGENTS.update(previous)
 
 
-async def render_local(turn,*,model,max_context=8192):
+async def render_local(turn,*,model,max_context=8192,context=None):
     from talemate.config import state
     from talemate.config.schema import Config
     from talemate.client.ollama import OllamaClient,ClientConfig
@@ -104,7 +126,7 @@ async def render_local(turn,*,model,max_context=8192):
                 max_token_length=max_context,api_handles_prompt_template=True,
                 retry_empty_response=0,retry_rate_limit=0)
             client=OllamaClient(name=name)
-            return await render_isolated(turn,client=client,workspace=Path(directory))
+            return await render_isolated(turn,client=client,workspace=Path(directory),context=context)
         finally:
             state.CONFIG,state.CONFIG_FILE=old_config,old_file
 
@@ -119,11 +141,13 @@ def main():
     args=parser.parse_args()
     if not 1<=args.timeout<=1800:
         parser.error("Invalid timeout")
-    turn=json.loads(Path(args.input).read_text(encoding="utf-8"))
+    incoming=json.loads(Path(args.input).read_text(encoding="utf-8"))
+    context=incoming if "prior" in incoming.get("packet",{}) else None
+    turn=checked_context(context)["turn"] if context is not None else incoming
     checked_turn(turn)
     with contextlib.redirect_stdout(sys.stderr):
         result=asyncio.run(asyncio.wait_for(render_local(turn,model=args.model,
-            max_context=args.max_context),timeout=args.timeout))
+            max_context=args.max_context,context=context),timeout=args.timeout))
     path=Path(args.out)
     path.parent.mkdir(parents=True,exist_ok=True)
     with path.open("x",encoding="utf-8") as file:
