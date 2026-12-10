@@ -1,0 +1,34 @@
+diff --git a/examples/adventure/adventure_specific_components.py b/examples/adventure/adventure_specific_components.py
+--- a/examples/adventure/adventure_specific_components.py
++++ b/examples/adventure/adventure_specific_components.py
+@@ -1469,1 +1469,13 @@
+-    dest_name = dest_node.name if dest_node else dest_id
++    dest_name = dest_node.name if dest_node else dest_id
++    binding = getattr(self._ledger, '_edward_route_binding', None)
++    if binding is not None:
++      # Warm agent text is an intention. Only a scoped structured choice
++      # may change remote world state; no adjacent trace or rumor broadcast.
++      binding.resolve_warm(self._ledger.director, actor, warm_move,
++                           putative_action.strip(), dest_id)
++      self._roster.rebalance_tiers()
++      self._latency_tracker.record_warm_step(
++          (time.perf_counter() - start_time) * 1000.0)
++      with self._lock:
++        self._latest_resolved_event = ''
++      return ''
+diff --git a/examples/adventure/story_director.py b/examples/adventure/story_director.py
+--- a/examples/adventure/story_director.py
++++ b/examples/adventure/story_director.py
+@@ -5154,1 +5154,4 @@
+-      ledger = self._ledger
++      ledger = self._ledger
++      binding = getattr(ledger, '_edward_route_binding', None)
++      if binding is not None:
++        return binding.choose_warm(self, npc)
+@@ -5362,1 +5365,5 @@
+-      ledger = self._ledger
++      ledger = self._ledger
++      binding = getattr(ledger, '_edward_route_binding', None)
++      if binding is not None:
++        binding.resolve_warm(self, npc.name, move, clean_action, dest_id)
++        return ''
