@@ -8,8 +8,8 @@ from providers.astra.client import ProviderPending
 class EngineCapabilityTests(unittest.TestCase):
     def test_exact_pinned_catalog_and_candidates(self):
         c=catalog()["packet"]
-        self.assertEqual(len(c["capabilities"]),16)
-        self.assertEqual(len({r["id"] for r in c["capabilities"]}),16)
+        self.assertEqual(len(c["capabilities"]),17)
+        self.assertEqual(len({r["id"] for r in c["capabilities"]}),17)
         self.assertTrue(all(r["adapter"] is None for r in c["capabilities"] if r["state"]=="candidate"))
         self.assertEqual(len(c["engines"]),2)
 

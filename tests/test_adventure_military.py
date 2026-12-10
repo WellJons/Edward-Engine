@@ -11,7 +11,10 @@ class MilitaryTests(unittest.TestCase):
         from scripts.native_session_rehearsal import initial,snapshot,close,factory
         from integrations.adventure_checkpoint import restore
         from integrations.adventure_talemate_scene import _entry
-        from integrations.adventure_military import stage_aftermath
+        from integrations.adventure_military import stage_aftermath,stage_aftermath_report
+        from integrations.engine_capabilities import request,resolve,stage_selected_aftermath
+        from integrations.adventure_turn_review import approve_autonomous
+        from integrations.adventure_talemate_knowledge import export_received_report
         s=initial([])
         other=None
         try:
@@ -38,7 +41,10 @@ class MilitaryTests(unittest.TestCase):
                         kw|{"losses":{"fit":1}},kw|{"scope":"canonical"}):
                 with self.assertRaises(ValueError):
                     stage_aftermath(base,**bad)
-            result=stage_aftermath(base,**kw)["packet"]
+            brief=request("military_aftermath",scope="synthetic")
+            sel=resolve(brief,{"request_hash":brief["hash"],"choice":"military-aftermath",
+                "reason":"Use the existing reviewed fictional formation accounting."})
+            result=stage_selected_aftermath(brief,sel,base=base,world_hash=base["sha256"],**kw)["packet"]
             self.assertFalse(result["publication_allowed"])
             self.assertEqual(result["receipt"]["after"],{"fit":80,"wounded":12,"missing":3,"dead":5})
             self.assertEqual(res.ledger.stock(holder,"personnel_fit"),100)
@@ -53,7 +59,33 @@ class MilitaryTests(unittest.TestCase):
             self.assertTrue(other[1].ledger.is_conserved())
             with self.assertRaisesRegex(ValueError,"already accounted"):
                 stage_aftermath(result["world"],**kw)
-            self.assertFalse(any("military_review" in str(v) for v in other[0].observation_queue.get_all().values()))
+            self.assertFalse(any("historical_formation_report" in str(v) for v in other[0].observation_queue.get_all().values()))
+            report_kw=dict(receipt_hash=digest(result["receipt"]),sender="integration-test-session-s",
+                recipient="integration-test-session-r",authorized_sender="integration-test-session-s",
+                minutes=30,boundary="continue_world",scope="synthetic")
+            with self.assertRaises(ValueError):
+                stage_aftermath_report(result["world"],**(report_kw|{"authorized_sender":"invalid"}))
+            report=stage_aftermath_report(result["world"],**report_kw)["packet"]
+            self.assertEqual(report["step"]["human_steps"],0)
+            candidate=report["candidate"]
+            p=candidate["packet"]
+            approved=approve_autonomous(candidate,base=result["world"],world_hash=p["world"]["sha256"],
+                reviewed_hashes={},boundary="continue_world",evidence="fixture:directed historical report",
+                scope="synthetic")
+            self.assertEqual(approved["packet"]["visible"],[])
+            received=restore(p["world"],factory=lambda:factory([]),scope="synthetic")
+            try:
+                packet=export_received_report(received[3],run_id="integration-test-formation",recipient=report_kw["recipient"],
+                    message_id=report["dispatch_id"],scope="synthetic")["packet"]
+                self.assertEqual(packet["actor"],"Tarin")
+                self.assertIn("historical_formation_report",packet["report"]["claim"])
+                self.assertNotIn("fixture:aggregate outcome",packet["report"]["claim"])
+                self.assertIn("historical_formation_report",str(received[0].observation_queue.get_all().get("Tarin",[])))
+                self.assertNotIn("historical_formation_report",str(received[0].observation_queue.get_all().get("Mera",[])))
+                with self.assertRaisesRegex(ValueError,"already dispatched"):
+                    stage_aftermath_report(p["world"],**report_kw)
+            finally:
+                close(received)
         finally:
             if other: close(other)
             close(s)

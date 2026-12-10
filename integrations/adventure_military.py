@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import re
 from core.turns import digest
-from integrations.adventure_checkpoint import validate,restore
+from integrations.adventure_checkpoint import restore
 from integrations.adventure_talemate_checkpoint import native_journal
 from integrations.adventure_talemate_scene import _entry
 
@@ -76,7 +76,7 @@ def stage_aftermath(base,*,source_id,source_hash,formation,faction,losses,spent,
             if key in facts or any(f.reason==reason for f in res.ledger.flows()):
                 raise ValueError("Formation consequence already accounted for")
             before={k:res.ledger.stock(holder,"personnel_"+k) for k in _STATES}
-            if any(not v.is_integer() if isinstance(v,float) else type(v) is not int for v in before.values()):
+            if any(v<0 or int(v)!=v for v in before.values()):
                 raise ValueError("Aggregate personnel must be whole individuals")
             inputs={"personnel_fit":sum(losses.values())} if losses else {}
             inputs.update(spent)
@@ -100,6 +100,68 @@ def stage_aftermath(base,*,source_id,source_hash,formation,faction,losses,spent,
                 text=json.dumps(receipt,sort_keys=True,ensure_ascii=False),location_id=loc)
         candidate=snapshot(session)
         return _seal({"scope":scope,"base":base["sha256"],"world":candidate,"receipt":receipt,
+            "status":"candidate_needs_director_review","publication_allowed":False})
+    finally:
+        close(session)
+
+
+def stage_aftermath_report(base,*,receipt_hash,sender,recipient,authorized_sender,
+                           minutes,boundary,scope,factory=None):
+    """Dispatch a historical reviewed formation record on an existing channel.
+
+    Sender knowledge and authority must be explicitly established by the
+    trusted director. Not a global battlefield feed or current troop truth.
+    """
+    import json
+    from integrations.adventure_turn_review import (model_profile,advance_world_step,stage_autonomous)
+    from scripts.native_session_rehearsal import snapshot,close,factory as fixture_factory
+    if (scope!="synthetic" or boundary!="continue_world" or sender!=authorized_sender
+        or not isinstance(sender,str) or not sender
+        or type(minutes) is not int or not 1<=minutes<=1440
+        or not isinstance(receipt_hash,str) or not re.fullmatch(r"[a-f0-9]{64}",receipt_hash)):
+        raise ValueError("Reviewed sender and world-only time boundary required")
+    p,log=native_journal(base)
+    if model_profile(p)!={"mode":"fixture"}:
+        raise ValueError("Only fixture world forks are qualified")
+    records=[json.loads(e["text"]) for e in log if e["kind"]=="military_review"]
+    matches=[r for r in records if digest(r)==receipt_hash]
+    if len(matches)!=1:
+        raise ValueError("Exact retained formation record required")
+    r=matches[0]
+    key="edward.military.aftermath."+digest({"source":r["source_id"],"formation":r["formation"]})
+    dispatch="edward.military.dispatch."+digest({"receipt":receipt_hash,"recipient":recipient})
+    session=restore(copy.deepcopy(base),factory=factory or (lambda:fixture_factory([])),scope=scope)
+    try:
+        sim,res,_,notice,_=session
+        w=sim.ledger
+        with w.lock:
+            facts=w.to_dict()["world_facts"]
+            if facts.get(key)!=receipt_hash or dispatch in facts or not notice.recipient_entity(recipient):
+                raise ValueError("Unverified or already dispatched formation report")
+            # Verify actual native recipe flows, not a standalone text claim.
+            holder="site:"+r["location"]+":formation_"+r["formation"]
+            losses={k:r["after"][k]-r["before"][k] for k in _STATES if k!="fit"}
+            inputs={k:v for k,v in r["spent"].items()}
+            if sum(losses.values()):
+                inputs["personnel_fit"]=sum(losses.values())
+            outputs={"personnel_"+k:v for k,v in losses.items() if v}
+            expected=sorted([("recipe_in",k,v) for k,v in inputs.items()]
+                            +[("recipe_out",k,v) for k,v in outputs.items()])
+            actual=[f for f in res.ledger.flows() if f.reason==r["receipt"]]
+            if (sorted((f.kind,f.resource,f.amount) for f in actual)!=expected
+                or any((f.source if f.kind=="recipe_in" else f.target)!=holder for f in actual)):
+                raise ValueError("Native formation flow evidence no longer retained")
+            claim={"kind":"historical_formation_report","formation":r["formation"],
+                "faction":r["faction"],"location":r["location"],"minute":r["minute"],
+                "personnel":r["after"],"spent":r["spent"]}
+            message=notice.send(sender=sender,recipient=recipient,
+                claim=json.dumps(claim,ensure_ascii=False,sort_keys=True),
+                evidence="native-formation:"+receipt_hash)
+            w.set_world_fact(dispatch,str(message))
+        step=advance_world_step(sim,minutes=minutes,scope=scope)
+        candidate=stage_autonomous(snapshot(session),base=base,scope=scope)
+        return _seal({"scope":scope,"base":base["sha256"],"candidate":candidate,
+            "step":step,"dispatch_id":message,"recipient":recipient,
             "status":"candidate_needs_director_review","publication_allowed":False})
     finally:
         close(session)

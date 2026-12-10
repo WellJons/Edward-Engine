@@ -21,6 +21,7 @@ from scripts.external_engines import ROOT, LOCK, ADVENTURE_PATCHES, _identity
 _ROWS=(
  ("npc-memory","concordia","concordia/components/agent/memory.py","AssociativeMemory","npc_memory","adapter","integrations.adventure_emotions","Existing native private memory and emotional adapter."),
  ("local-initiative","concordia","examples/adventure/story_director.py","StoryDirector","npc_initiative","adapter","integrations.adventure_turn_review","Existing reviewed autonomous native step; no invented player action."),
+ ("military-aftermath","concordia","concordia/contrib/components/game_master/stock_flow_ledger.py","Recipe","military_aftermath","adapter","integrations.adventure_military","Reviewed fictional aggregate casualties and expenditure on native stocks; not tactical adjudication."),
  ("trade","concordia","examples/deep_time/world/trade.py","Trade","economy","adapter","integrations.adventure_macro","Existing macro clock adapter; no claim that every trade action is integrated."),
  ("treaties","concordia","examples/deep_time/world/treaties.py","Treaties","politics","adapter","integrations.adventure_macro","Native public treaty record can be dispatched on an approved channel; no automatic signing."),
  ("wildfire","concordia","examples/deep_time/world/fire.py","Wildfire","disaster","candidate",None,"Grid-based environmental model; map units, scale and causal effects first."),
@@ -432,3 +433,15 @@ def stage_selected_macro_report(brief,selection,*,base,world_hash,boundary,scope
             "dispatch_id":message,"recipient":recipient,"publication_allowed":False,"live_enabled":False})
     finally:
         close(session)
+
+
+def stage_selected_aftermath(brief,selection,*,base,world_hash,scope,**reviewed_outcome):
+    """Typed host-reviewed route, never accept model-authored casualty data."""
+    if scope!="synthetic" or brief!=request("military_aftermath",scope=scope):
+        raise ValueError("Expected registered aggregate aftermath request")
+    p=selection["packet"]
+    expected=resolve(brief,{"request_hash":brief["hash"],"choice":"military-aftermath","reason":p["reason"]})
+    if selection!=expected or base["sha256"]!=world_hash:
+        raise ValueError("Exact capability selection and checkpoint required")
+    from integrations.adventure_military import stage_aftermath
+    return stage_aftermath(base,scope=scope,**reviewed_outcome)
