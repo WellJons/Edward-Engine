@@ -323,3 +323,31 @@ async def test_native_narration_for_each_approved_turn(active_context,mock_scene
     for prompt in seen:
         assert "REMOTE_PRIVATE_SESSION_478" not in prompt
         assert "UNREVIEWED_MOVEMENT_478" not in prompt
+
+
+@pytest.mark.asyncio
+async def test_native_narrator_retains_preceding_same_scene_without_future_leak(monkeypatch):
+    from talemate.client.ollama import OllamaClient
+    from scripts.native_narrator import render_local
+    original=copy.deepcopy(source()["turns"][0])
+    p=original["packet"]
+    first=p["consequences"][0]
+    first["text"]="The old bell rings; the traveler sees a dropped cup."
+    second=copy.deepcopy(first)
+    second["id"]=first["id"]+1
+    second["text"]="The door opens onto an empty courtyard."
+    p["consequences"]=[first,second]
+    original["hash"]=digest(p)
+    seen=[]
+    async def response(self,prompt,*args,**kwargs):
+        seen.append(str(prompt))
+        return "A visible observation."
+    monkeypatch.setenv("OLLAMA_HOST","http://127.0.0.1:11434")
+    monkeypatch.setattr(OllamaClient,"send_prompt",response)
+    rendered=await render_local(original,model="diagnostic",max_context=4096)
+    assert len(rendered["blocks"])==2 and len(seen)==2
+    assert first["text"] in seen[0] and second["text"] not in seen[0]
+    assert first["text"] in seen[1] and second["text"] in seen[1]
+    assert "Earlier in this same scene" in seen[1]
+    assert "Earlier in this same scene" not in seen[0]
+    assert p["action"]["text"] not in seen[1]

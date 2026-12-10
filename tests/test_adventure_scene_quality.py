@@ -127,3 +127,31 @@ class SagaQualityTests(unittest.TestCase):
         self.draft["blocks"][1]["text"]="The companion speaks."
         with self.assertRaisesRegex(ValueError,"changed native action"):
             self.run_review()
+
+
+    def test_native_speaker_cannot_disappear_from_brief(self):
+        with self.assertRaisesRegex(ValueError,"speaker omitted"):
+            prepare(self.context,witnesses=self.witnesses[:1],motifs=self.motifs,
+                previous_pressure="high",recent_modes=[])
+
+    def test_fresh_request_carries_pressure_and_mode_from_prior_exact_approval(self):
+        from integrations.adventure_scene_quality import prepare_next
+        receipt=self.run_review()
+        old=self.context["packet"]
+        future=copy.deepcopy(old["turn"]["packet"])
+        future["revision"]=3
+        future["minute"]=25
+        future["action"]["id"]=8
+        future["consequences"]=future["consequences"][:1]
+        future["consequences"][0]["id"]=9
+        context=sealed({"scope":"synthetic","turn":sealed(future),"prior":[*old["prior"],old["turn"]]})
+        kw=dict(previous_context=self.context,previous_brief=self.brief,previous_receipt=receipt,
+            witnesses=[],motifs=[])
+        next_brief=prepare_next(context,**kw)
+        self.assertEqual(next_brief["packet"]["previous_pressure"],"echo")
+        self.assertEqual(next_brief["packet"]["recent_modes"],["travel","conflict","relationship"])
+        altered=copy.deepcopy(receipt)
+        altered["packet"]["continuity"]["exit_pressure"]="low"
+        altered["hash"]=digest(altered["packet"])
+        with self.assertRaises(ValueError):
+            prepare_next(context,**(kw|{"previous_receipt":altered}))
