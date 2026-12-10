@@ -906,7 +906,10 @@ class MilitaryTests(unittest.TestCase):
     def test_native_migration_resume_with_reviewed_macro(self):
         self._native_migration_resume(macro_enabled=True)
 
-    def _native_migration_resume(self,*,macro_enabled):
+    def test_native_migration_perception_projects_only_reviewed_visible_text(self):
+        self._native_migration_resume(macro_enabled=False,perception_enabled=True)
+
+    def _native_migration_resume(self,*,macro_enabled,perception_enabled=False):
         import json
         from examples.adventure import runner
         from examples.adventure.roster_manager import extract_entity_memories
@@ -915,8 +918,19 @@ class MilitaryTests(unittest.TestCase):
             snapshot_local,restore_local,sync_local_macro)
         from integrations.adventure_turn_review import advance_world_step
         from test_canon_migration_plan import fixture_inputs
-        args,placements=fixture_inputs(include_economy=macro_enabled)
+        args,placements=fixture_inputs(include_economy=macro_enabled,include_perception=perception_enabled)
         plan=prepare_plan(*args,placements=placements,reviewer="fixture")
+        encounter=None
+        if perception_enabled:
+            from integrations.canon_migration_perception import candidates,review_encounter,bind_encounter
+            c,i,_,_,_=args
+            src=candidates(c,i)
+            row=next(a for a in src["packet"]["candidates"] if a["actor"]=="n1")
+            reviewed=review_encounter(c,i,src,decisions=[{"actor":"n1","candidate_hash":digest(row),
+                "public_label":"Older stranger","name_known":False,"access":"same_room",
+                "comprehension":"translation_required","translation_sources":[],
+                "evidence":"Fixture: unresolved language"}],reviewer="fixture")
+            encounter=(c,i,plan,src,bind_encounter(c,i,plan,src,reviewed,scope="synthetic"))
         macro_attachment=None
         if macro_enabled:
             from integrations.canon_migration_economy import (prepare_economy,review_macro_profile,prepare_macro_attachment)
@@ -968,7 +982,26 @@ class MilitaryTests(unittest.TestCase):
             self.assertNotIn("ONLY_A_FLASH",str(extract_entity_memories(sim.player_entity)))
             self.assertEqual(guard.physical.eligibility("Моряк","spark","world")["reason"],"injury_blocks_ability")
             self.assertEqual(guard.snapshot_routes(),[])
+            initial=snapshot_local(session,scope="synthetic") if perception_enabled else None
             advance_world_step(sim,actor="Моряк",scope="synthetic")
+            if perception_enabled:
+                from integrations.adventure_migration_perception import review_visible_local,narrator_input
+                from integrations.adventure_talemate_scene import _entry
+                candidate=snapshot_local(session,scope="synthetic")
+                entries=[e for e in w.get_narrative_log() if e["kind"] in ("npc_resolution","scene_resolution")]
+                self.assertTrue(any(e["kind"]=="npc_resolution" and e["actor"]=="Моряк" for e in entries))
+                ds=[{"id":e["id"],"hash":digest(_entry(e)),
+                    "channel":"untranslated" if e["kind"]=="npc_resolution" else "omit",
+                    "text":"The older stranger speaks unfamiliar words." if e["kind"]=="npc_resolution" else None,
+                    "translated_from":None,"evidence":"Fixture independently reviewed perception"} for e in entries]
+                r=review_visible_local(initial,candidate,*encounter,decisions=ds,reviewer="fixture",scope="synthetic")
+                visible=narrator_input(initial,candidate,*encounter,r,scope="synthetic")
+                self.assertEqual(visible["passages"],["The older stranger speaks unfamiliar words."])
+                self.assertNotIn("Моряк",str(visible))
+                self.assertNotIn("Sailor",str(visible))
+                bad=[d|{"channel":"direct"} if d["channel"]=="untranslated" else d for d in ds]
+                with self.assertRaises(ValueError):
+                    review_visible_local(initial,candidate,*encounter,decisions=bad,reviewer="fixture",scope="synthetic")
             self.assertEqual(actions,["I listen to the sailor."])
             self.assertEqual(sim.player_steps_completed,0)
             self.assertFalse(any(e["kind"]=="player_action" for e in w.get_narrative_log()))
