@@ -135,3 +135,46 @@ def validate_capture(receipt):
         if s!=_section(s["table"],s["columns"],s["rows"],scope=s["scope"]):
             raise ValueError("Changed source section: "+s["table"])
     return p
+
+
+def audit_actor_links(receipt):
+    """Check exact runtime identity and personal knowledge links before mapping.
+
+    This is deliberately not a conversion to an Adventure NPC or a GM
+    prompt. The source claims' certainty and each actor's access/channel
+    remain distinct records. Do not copy all claims into each actor.
+    """
+    p=validate_capture(receipt)
+    world=p["boundary"]["world"]
+    tables={s["table"]:s["rows"] for s in p["sections"]}
+    def active(name):
+        return [r for r in tables[name] if r["world"]==world]
+    def index(rows,key):
+        result={}
+        for row in rows:
+            ident=row[key]
+            if not isinstance(ident,str) or not ident.strip() or ident in result:
+                raise ValueError("Duplicate or invalid runtime identity: "+key)
+            result[ident]=row
+        return result
+    actors=index(active("actors"),"id")
+    states=index(active("canon_character_state"),"actor")
+    claims=index(active("canon_claims"),"id")
+    players=[a for a in actors.values() if a["controller"]=="player"]
+    if len(players)!=1 or players[0]["alive"] is not True:
+        raise ValueError("Expected one living player at captured boundary")
+    if set(states)!=set(actors):
+        raise ValueError("Character-state and runtime identity coverage differ")
+    knowledge=active("canon_claim_access")
+    relationships=active("canon_relationship_anchors")
+    for r in knowledge:
+        if r["actor"] not in actors or r["claim"] not in claims:
+            raise ValueError("Unresolved personal knowledge source")
+    for r in relationships:
+        if r["actor"] not in actors or r["other"] not in actors:
+            raise ValueError("Unresolved personal relationship source")
+    return {"scope":"private_source_audit","capture":receipt["hash"],
+        "actor_count":len(actors),"player_count":len(players),"character_state_count":len(states),
+        "claim_count":len(claims),"claim_access_count":len(knowledge),
+        "relationship_count":len(relationships),"unmapped_table_count":len(p["unmapped_tables"]),
+        "status":"actor_links_checked_not_mapped","canonical_activation_allowed":False}
