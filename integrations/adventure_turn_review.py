@@ -7,6 +7,7 @@ whole candidate world and individual viewer-visible source entries.
 from __future__ import annotations
 
 import copy
+import re
 from integrations.adventure_checkpoint import validate,_digest
 from integrations.adventure_talemate_checkpoint import (
     validate_session,_match_world,_match_session_world,archive_reviewed_source,
@@ -33,11 +34,27 @@ def _seal(p):
     return {"packet":p,"sha256":_digest(p)}
 
 
+def model_profile(world_packet):
+    mode=world_packet.get("diagnostic_model_mode","fixture")
+    p=world_packet.get("diagnostic_model_profile")
+    if mode=="fixture" and (p is None or p=={"mode":"fixture"}):
+        return {"mode":"fixture"}
+    if (mode!="local_ollama" or not isinstance(p,dict)
+        or set(p)!={"mode","endpoint","model","model_digest","embedding_model","embedding_digest"}
+        or p["mode"]!=mode
+        or any(not isinstance(p[k],str) or not p[k] for k in p)
+        or not re.fullmatch(r"https?://(?:localhost|127\.0\.0\.1|\[::1\]):[0-9]{1,5}",p["endpoint"])
+        or any(not re.fullmatch(r"[a-f0-9]{64}",p[k]) for k in ("model_digest","embedding_digest"))):
+        raise ValueError("Missing or invalid saved model profile; explicit migration required")
+    return p
+
+
 def stage(world,*,base,action,scope):
     if scope!="synthetic" or not isinstance(action,str) or not action.strip() or len(action)>16000:
         raise ValueError("Expected explicit synthetic human action")
     previous=validate_session(base) if base is not None else None
     p,log=ledger(world)
+    profile=model_profile(p)
     actions=[_entry(e) for e in log if e["kind"]=="player_action"]
     history=[t["packet"]["action"] for t in previous["turns"]] if previous else []
     if (len(actions)!=len(history)+1 or actions[:-1]!=history
@@ -47,7 +64,7 @@ def stage(world,*,base,action,scope):
     if previous:
         old,old_log=ledger(previous["world"])
         if (p["player"]!=old["player"] or p["minute"]<old["minute"] or log[:len(old_log)]!=old_log
-            or p.get("diagnostic_model_mode","fixture")!=old.get("diagnostic_model_mode","fixture")):
+            or profile!=model_profile(old)):
             raise ValueError("Candidate changed approved world journal")
     latest=actions[-1]
     choices=[_entry(e) for e in log if e["id"]>latest["id"] and e["kind"] in _KINDS]
