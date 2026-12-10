@@ -258,7 +258,9 @@ def qualify(capability,*,scope,python=None,timeout=300):
     if not ok:
         # Only synthetic test output. Never send this log back through the
         # shared model bridge; preserve the bounded diagnostic for the host.
-        print(run.stdout[-8000:],file=sys.stderr)
+        print(run.stdout[:5000],file=sys.stderr)
+        if len(run.stdout)>5000:
+            print(run.stdout[-5000:],file=sys.stderr)
     return _seal({"scope":scope,"catalog_hash":c["hash"],"capability":capability,
         "engine":engine,"commit":LOCK[engine]["commit"],"source_hash":source["source_hash"],
         "tests":list(tests),"counts":counts,"exit_code":run.returncode,
