@@ -1,7 +1,7 @@
 diff --git a/examples/adventure/adventure_specific_components.py b/examples/adventure/adventure_specific_components.py
 --- a/examples/adventure/adventure_specific_components.py
 +++ b/examples/adventure/adventure_specific_components.py
-@@ -1469,1 +1469,18 @@
+@@ -1469,1 +1469,17 @@
 -    dest_name = dest_node.name if dest_node else dest_id
 +    dest_name = dest_node.name if dest_node else dest_id
 +    binding = getattr(self._ledger, '_edward_route_binding', None)
