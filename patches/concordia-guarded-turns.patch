@@ -95,7 +95,15 @@ diff --git a/examples/adventure/story_director.py b/examples/adventure/story_dir
 diff --git a/examples/adventure/world_ledger.py b/examples/adventure/world_ledger.py
 --- a/examples/adventure/world_ledger.py
 +++ b/examples/adventure/world_ledger.py
-@@ -2419,2 +2419,3 @@
+@@ -2068,1 +2068,6 @@
+-        if recent.get('kind') == kind and recent.get('text') == cleaned:
++        if (recent.get('kind') == kind and recent.get('text') == cleaned
++            and (getattr(self, '_edward_route_binding', None) is None
++                 or (recent.get('actor') == actor
++                     and recent.get('location_id') == norm_loc
++                     and recent.get('tick') == self._tick))):
++          # Identical words at another tick or from another actor are new facts.
+@@ -2419,2 +2424,3 @@
 -      if acting_entity == self._player_name and moved_to:
 -        for entry in reversed(self._narrative_log):
 +      if (acting_entity == self._player_name and moved_to
