@@ -7,6 +7,7 @@ clock engine, memory database or revision implementation.
 """
 from __future__ import annotations
 
+import copy
 import json
 from integrations.adventure_checkpoint import validate as validate_world,_digest
 from integrations.adventure_talemate_scene import checked_turn,_entry
@@ -146,7 +147,9 @@ async def restore_native_scene(pair,*,scene,scope):
     if not isinstance(scene,Scene) or scene.history or scene.shared_context:
         raise ValueError("Expected fresh native scene")
     validate_saved_knowledge(data["native_scene"])
-    await load_scene_from_data(scene,data["native_scene"],name="diagnostic-combined.json")
+    # Native prepare_scene_data and _prepare_history mutate their input
+    # (including popping message IDs/types); never lend the sealed snapshot.
+    await load_scene_from_data(scene,copy.deepcopy(data["native_scene"]),name="diagnostic-combined.json")
     p=checked_turn(data["turn"])
     _check_scene_data(json.loads(scene.json),p,data["turn"]["hash"])
     return scene
@@ -306,6 +309,8 @@ async def restore_native_session(pair,*,scene,scope):
     if not isinstance(scene,Scene) or scene.history or scene.shared_context:
         raise ValueError("Expected fresh isolated native scene")
     validate_saved_knowledge(data["native_scene"])
-    await load_scene_from_data(scene,data["native_scene"],name="diagnostic-session.json")
+    # Native prepare_scene_data and _prepare_history mutate their input
+    # (including popping message IDs/types); never lend the sealed snapshot.
+    await load_scene_from_data(scene,copy.deepcopy(data["native_scene"]),name="diagnostic-session.json")
     _check_session_scene(json.loads(scene.json),data["turns"])
     return scene
