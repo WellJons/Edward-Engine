@@ -64,6 +64,7 @@ def validate_history(physical,player,anchor):
                 r=indexed[kind].get(ident)
                 role="player" if r and r["actor"]==e["previous"] else "world"
                 if (r is None or key in roles or not _hash(h) or digest(r)!=h
+                    or r["actor"] in former or r.get("target") in former
                     or r["controller"]!=role or r["minute"]>e["minute"]
                     or (last_minute is not None and r["minute"]<last_minute)):
                     raise ValueError("Changed historical controller receipt")
@@ -76,6 +77,7 @@ def validate_history(physical,player,anchor):
     for kind,records in indexed.items():
         for ident,r in records.items():
             if (kind,ident) not in roles and (r["minute"]<last_minute
+                or r["actor"] in former or r.get("target") in former
                 or r["controller"]!=("player" if r["actor"]==player else "world")):
                 raise ValueError("Unbound or invalid current controller receipt")
     return roles,last_minute
