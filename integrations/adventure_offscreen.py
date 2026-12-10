@@ -57,7 +57,7 @@ def choose(director,npc):
     with world.lock:
         current=_local_actor(world,npc.name,npc.location_id)
         if current is None:
-            return WarmMove(kind="pursue",call_to_action="No local action available. Reply DEFER.")
+            return WarmMove(kind="pursue",call_to_action="No local action available. Reply DEFER NOW.")
         pool=[b for b in director.eligible("warm",location_id=current.location_id,npc_name=current.name)
               if _allowed(b,current)]
         if pool:
@@ -65,11 +65,11 @@ def choose(director,npc):
             return WarmMove(kind="storylet",storylet=beat,call_to_action=(
                 f"You are {current.name}, alone in your own perspective at {current.location_id}. "
                 f"Your goal: {current.goal}. Available local opportunity: {beat.beat} "
-                f"Decide freely. Reply exactly EXECUTE {beat.id} or DEFER. "
+                f"Decide freely. Reply exactly EXECUTE {beat.id} or DEFER NOW. "
                 "Do not invent the response or knowledge of anyone else."))
         return WarmMove(kind="pursue",call_to_action=(
             f"You are {current.name} at {current.location_id}. Your goal: {current.goal}. "
-            "State one local action you intend to attempt, or DEFER. Do not claim its success, "
+            "State one local action you intend to attempt, or DEFER NOW. Do not claim its success, "
             "control other people, or assume events elsewhere."))
 
 
@@ -90,6 +90,13 @@ def resolve(director,name,move,action,location):
         npc=_local_actor(world,name,location)
         if npc is None:
             return ""
+        # Native ConcatActComponent may prefix the actor name. Permit only
+        # that exact framing, not substring matching or inferred consent.
+        action=action.strip()
+        for prefix in (name+": ",name+" "):
+            if action.startswith(prefix):
+                action=action[len(prefix):].strip()
+                break
         beat=getattr(move,"storylet",None)
         current=world.story.storylets.get(beat.id) if beat is not None else None
         if (getattr(move,"kind",None)=="storylet" and current is not None
@@ -106,7 +113,7 @@ def resolve(director,name,move,action,location):
             world.append_narrative_entry(kind="offscreen_resolution",actor=name,
                 location_id=location,text=result)
             return result
-        if action.strip() and action.strip()!="DEFER":
+        if action.strip() and action.strip() not in ("DEFER","DEFER NOW"):
             world.append_narrative_entry(kind="offscreen_intention",actor=name,
                 location_id=location,text=action.strip()[:1600])
         return ""
