@@ -58,6 +58,11 @@ class IntegratedPlanTests(unittest.TestCase):
         self.assertNotIn("OTHER_ACTOR_SECRET",str(seed))
         self.assertEqual(seed["profile"]["packet"]["profile"]["abilities"]["revive"]["status"],"forbidden")
         self.assertFalse(summary["canonical_activation_allowed"])
+        self.assertEqual(summary["unmapped_capabilities"],0)
+        self.assertEqual(summary["unmapped_physical_fields"],2)
+        self.assertEqual(summary["unselected_claim_candidates"],1)
+        self.assertIn("actual_native_simulation",p["pending_world_layers"])
+        self.assertIn("player_inventory_and_physical_state",p["pending_world_layers"])
     def test_mixed_source_duplicate_or_unconfirmed_placement_rejected(self):
         args,placements=fixture_inputs()
         a=placements[0]
