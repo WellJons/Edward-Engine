@@ -61,6 +61,9 @@ diff --git a/examples/adventure/world_ledger.py b/examples/adventure/world_ledge
 diff --git a/examples/adventure/roster_manager.py b/examples/adventure/roster_manager.py
 --- a/examples/adventure/roster_manager.py
 +++ b/examples/adventure/roster_manager.py
+@@ -397,1 +397,1 @@
+-        active=rec is not None and rec.tier != world_ledger.NpcTier.COLD,
++        active=rec is not None and rec.tier in (world_ledger.NpcTier.HOT, world_ledger.NpcTier.WARM),
 @@ -446,2 +446,6 @@
 -      existing = self._ledger.get_npc(record.name)
 -      if existing is not None and record.name in self._live_entities:
