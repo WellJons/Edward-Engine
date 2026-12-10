@@ -11,7 +11,7 @@ class MilitaryTests(unittest.TestCase):
         from scripts.native_session_rehearsal import initial,snapshot,close,factory
         from integrations.adventure_checkpoint import restore
         from integrations.adventure_talemate_scene import _entry
-        from integrations.adventure_military import stage_aftermath,stage_aftermath_report
+        from integrations.adventure_military import stage_aftermath,stage_aftermath_report,stage_commander_initiative
         from integrations.engine_capabilities import request,resolve,stage_selected_aftermath
         from integrations.adventure_turn_review import approve_autonomous
         from integrations.adventure_talemate_knowledge import export_received_report
@@ -26,6 +26,7 @@ class MilitaryTests(unittest.TestCase):
             asset="formation_"+name
             w.story.factions[fac].assets.append(asset)
             w.set_world_fact("edward.military.formation."+name,fac+":"+loc)
+            w.set_world_fact("edward.military.commander."+name,"Tarin")
             holder="site:"+loc+":"+asset
             for key,amount in (("personnel_fit",100),("food",50),("medicine",10)):
                 res.ledger.deposit(holder,key,amount,reason="fixture:authored aggregate roster")
@@ -73,6 +74,20 @@ class MilitaryTests(unittest.TestCase):
                 reviewed_hashes={},boundary="continue_world",evidence="fixture:directed historical report",
                 scope="synthetic")
             self.assertEqual(approved["packet"]["visible"],[])
+            cmd=dict(formation=name,recipient=report_kw["recipient"],message_id=report["dispatch_id"],
+                run_id="integration-test-formation",boundary="continue_world",scope="synthetic")
+            with self.assertRaises(ValueError):
+                stage_commander_initiative(result["world"],**cmd)
+            with self.assertRaises(ValueError):
+                stage_commander_initiative(p["world"],**(cmd|{"formation":"another_formation"}))
+            command=stage_commander_initiative(p["world"],**cmd)["packet"]
+            self.assertEqual(command["actor"],"Tarin")
+            self.assertEqual(command["step"]["human_steps"],0)
+            self.assertFalse(command["publication_allowed"])
+            self.assertEqual(command["report_hash"],digest(result["receipt"]))
+            command_world=command["candidate"]["packet"]["world"]
+            with self.assertRaisesRegex(ValueError,"already considered"):
+                stage_commander_initiative(command_world,**cmd)
             received=restore(p["world"],factory=lambda:factory([]),scope="synthetic")
             try:
                 packet=export_received_report(received[3],run_id="integration-test-formation",recipient=report_kw["recipient"],
