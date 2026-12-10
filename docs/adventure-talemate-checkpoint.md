@@ -209,3 +209,63 @@ Adventure 48517816160 passed. The standalone narrator and restored
 base mismatch tests are added to the cross-engine fixture CI; latest
 results must be checked before activation. A mocked native client
 response verifies prompt construction, not real Ollama inference.
+
+
+## Viewer history in the isolated native narrator
+
+The prior viewer-history restriction is superseded by an optional
+reviewed continuation packet. The existing `native_turn export-reviewed`
+accepts `--with-history` (and `--base` for continuation).
+`export_context` validates the candidate/approval/base and projects
+only the prior approved turn envelopes and current approved turn,
+never the complete world or Talemate save. `checked_context` enforces
+the complete consecutive bounded turn sequence, same viewer/run,
+nondecreasing time and disjoint source IDs. This is integrity and
+structural validation, not authentication of an arbitrary input file.
+
+The pinned Talemate `agents/summarize/context_history.py` already
+delegates gated perspective history to
+`knowledge/context.py:project_character_history`. The standalone
+renderer reuses that original function with native source messages and
+audience views reconstructed in a separate read-only temporary scene.
+The original narrator paraphrase template receives the resulting
+history via its existing scene.context_history entry point. Native
+token accounting chooses a suffix within a capped 4096-token budget;
+the renderer has no unrelated RAG or global memory query. The active
+narration scene stays empty and uncommitted. Previously approved exact
+source text and elapsed world time are the source, not generated
+summaries or unreviewed narrative prose. A draft can carry a prior
+turn hash that is checked against the actual approved pair before
+readout. This does not yet retain previously approved stylistic prose
+or perform long-range emotional semantic retrieval.
+
+The fixture cross-engine test covers prior visible text reaching the
+second native prompt, absence of rejected/private state, truncated
+turn history rejection and readout rejection when the prior hash differs.
+Actual real-model behavior remains untested.
+
+## Long-session acceptance and remaining limits
+
+The pinned Adventure world_ledger.py native narrative journal retains
+only its last 2000 entries (record_narrative, lines around 2088–2090).
+The diagnostic eight-turn bound and complete journal prefix check are
+deliberate. Removing only the eight-turn check would eventually fail
+on evicted history, and repeated source text may be coalesced by native
+recording. Do not equate passing two/three turns with long-term canon
+preservation. Before expanding, audit upstream Talemate stored-view
+summaries, history selection, source references and revision support,
+and Adventure journal retention / repeated-action recording. A durable
+reviewed archive must prove continuity across journal eviction without
+reconstructing omitted facts, retain precise event IDs and validate
+rollback across archive boundaries. Use a single world authority.
+
+The user did not request stopping engine improvements for the sake of
+a first playable release. Keep the distinction between first playable
+and target quality. Major target-quality gates include real-model
+multi-turn runtime and latency; durable memory and long-session replay;
+autonomous local and macro decisions with actual consequences; grounded
+combat, magic and social consequences; private canon migration and
+representative emotional/dramatic scene rehearsals. Avoid a fictitious
+completion percentage or precise number of chat turns. Keep advancing
+the existing engines and reuse upstream mechanisms, not more engines
+or parallel state stores.
