@@ -46,3 +46,16 @@ travel turn, closed return route, shipments and private report are captured
 using the original combined checkpoint. The restored world advances on its
 own and must reject crossing the closed return route and reject saving that
 unresolved outcome. The prior session is unaffected.
+
+## Native movement and witness access
+
+Third opt-in patch reuses RosterManager's native access setters immediately
+on WorldLedger.move_entity, before any subsequent local publication. The
+AdventureSimulation native restore rebuilds access grants from current
+ledger positions and tiers instead of trusting stale subscriptions. It
+retains actual previously queued observations. A movement-policy marker
+prevents mixing guarded checkpoints with unpatched runtimes via combined
+restore. Tests move a player and NPC, check origin/destination publications
+before rebalancing, and restore with deliberately stale room grants.
+This does not prove that every generated local event was actually visible
+within a room; it addresses the place-level subscription race only.

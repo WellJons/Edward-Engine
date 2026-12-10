@@ -118,6 +118,8 @@ def restore(checkpoint, *, factory, scope):
             raise ValueError("Native local checkpoint identity/time differs")
         if saved_world.get("knowledge_policy") != sim.ledger.to_dict().get("knowledge_policy"):
             raise ValueError("Incompatible native knowledge policy; explicit migration required")
+        if saved_world.get("movement_policy") != sim.ledger.to_dict().get("movement_policy"):
+            raise ValueError("Incompatible native movement policy; explicit migration required")
         sim.load_from_checkpoint(native)
         # Native EntityAgent.set_state logs and skips unknown component keys
         # and catches component errors. Verify the actual restored roster

@@ -209,3 +209,56 @@ class GuardedTurns(unittest.TestCase):
             for binding in (macro,inbox,stock,bound):
                 if binding: binding.close()
             sim.stop()
+
+    def test_move_updates_native_witness_grants_before_next_publication(self):
+        sim,model,bound,_=self.factory({},"Look.")
+        fresh=None
+        try:
+            world=sim.ledger
+            player=world.player_name
+            world.apply_delta({"move_to":"north","advance_minutes":15},
+                              acting_entity=player,narrative_event="")
+            self.assertEqual(sim.topic_obs.access(player),("scene.watch_house.",))
+            world.record_scene_event("river_station","OLD_ROOM_817",source="Test")
+            world.record_scene_event("watch_house","NEW_ROOM_817",source="Test")
+            queued=sim.observation_queue.get_all()
+            self.assertIn("NEW_ROOM_817",str(queued.get(player,[])))
+            self.assertNotIn("OLD_ROOM_817",str(queued.get(player,[])))
+            self.assertIn("OLD_ROOM_817",str(queued.get("Tarin",[])))
+            self.assertNotIn("NEW_ROOM_817",str(queued.get("Tarin",[])))
+            # Native NPC movement updates its grants even before rebalance.
+            world.apply_delta({"move_to":"north","advance_minutes":15},
+                              acting_entity="Tarin",narrative_event="")
+            self.assertEqual(sim.topic_obs.access("Tarin"),("scene.watch_house.",))
+            world.record_scene_event("river_station","AFTER_LEAVING_818",source="Test")
+            world.record_scene_event("watch_house","AFTER_ARRIVING_818",source="Test")
+            queued=sim.observation_queue.get_all()
+            self.assertNotIn("AFTER_LEAVING_818",str(queued.get("Tarin",[])))
+            self.assertIn("AFTER_ARRIVING_818",str(queued.get("Tarin",[])))
+            self.assertNotIn("AFTER_ARRIVING_818",str(queued.get("Mera",[])))
+            saved=json.loads(json.dumps(sim.make_checkpoint_data(),allow_nan=False))
+            # Deliberately stale saved grants: derive the new grants from the
+            # restored authoritative locations, not these old subscriptions.
+            from concordia.contrib.components.game_master.topic_observations import DEFAULT_TOPIC_OBSERVATIONS_COMPONENT_KEY
+            state=saved["game_masters"][sim.game_master.name]["components"]["context_components"]
+            state[DEFAULT_TOPIC_OBSERVATIONS_COMPONENT_KEY]["access"][player]=["scene.river_station."]
+            state[DEFAULT_TOPIC_OBSERVATIONS_COMPONENT_KEY]["access"]["Tarin"]=["scene.river_station."]
+            state[DEFAULT_TOPIC_OBSERVATIONS_COMPONENT_KEY]["access"]["nonexistent"]=["scene.watch_house."]
+            fresh=self.factory({},"Look.",bind=False)[0]
+            fresh.load_from_checkpoint(saved)
+            self.assertEqual(fresh.ledger.player_location_id,"watch_house")
+            self.assertEqual(fresh.ledger.get_npc("Tarin").location_id,"watch_house")
+            self.assertEqual(fresh.topic_obs.access(player),("scene.watch_house.",))
+            self.assertEqual(fresh.topic_obs.access("Tarin"),("scene.watch_house.",))
+            self.assertEqual(fresh.topic_obs.access("nonexistent"),())
+            fresh.ledger.record_scene_event("river_station","RESTORE_ORIGIN_819",source="Test")
+            fresh.ledger.record_scene_event("watch_house","RESTORE_DEST_819",source="Test")
+            queued=fresh.observation_queue.get_all()
+            for actor in (player,"Tarin"):
+                self.assertIn("RESTORE_DEST_819",str(queued.get(actor,[])))
+                self.assertNotIn("RESTORE_ORIGIN_819",str(queued.get(actor,[])))
+            self.assertNotIn("RESTORE_DEST_819",str(queued.get("nonexistent",[])))
+        finally:
+            if fresh: fresh.stop()
+            bound.close()
+            sim.stop()

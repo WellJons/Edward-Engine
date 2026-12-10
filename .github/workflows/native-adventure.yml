@@ -94,6 +94,11 @@ jobs:
         run: |
           git apply --check --unidiff-zero ../../patches/concordia-guarded-turns.patch
           git apply --unidiff-zero ../../patches/concordia-guarded-turns.patch
+      - name: Apply exact pinned location-observation patch
+        working-directory: vendor/concordia
+        run: |
+          git apply --check --unidiff-zero ../../patches/concordia-location-observations.patch
+          git apply --unidiff-zero ../../patches/concordia-location-observations.patch
       - name: Native guarded foreground and full human-input loop
         env:
           EDWARD_REQUIRE_NATIVE_CONCORDIA: "1"

@@ -1,0 +1,80 @@
+diff --git a/examples/adventure/adventure_prefab.py b/examples/adventure/adventure_prefab.py
+--- a/examples/adventure/adventure_prefab.py
++++ b/examples/adventure/adventure_prefab.py
+@@ -707,2 +707,4 @@
+-    if seed_starter_npcs:
+-      if bible is not None and bible.seed_npcs:
++    # The native roster's existing access grants follow every physical move.
++    self.ledger._edward_location_changed = self.roster.sync_actor_access
++    if seed_starter_npcs:
++      if bible is not None and bible.seed_npcs:
+@@ -751,1 +753,7 @@
+-  def configure_player_parliament(
++  @override
++  def load_from_checkpoint(self, checkpoint: dict[str, Any]):
++    super().load_from_checkpoint(checkpoint)
++    # Access is derived from restored positions, never from stale saved grants.
++    self.roster.sync_location_access()
++
++  def configure_player_parliament(
+diff --git a/examples/adventure/roster_manager.py b/examples/adventure/roster_manager.py
+--- a/examples/adventure/roster_manager.py
++++ b/examples/adventure/roster_manager.py
+@@ -389,3 +389,24 @@
+-  def get_live_entity(
+-      self, name: str
+-  ) -> entity_agent_with_logging.EntityAgentWithLogging | None:
++  def sync_actor_access(self, name: str) -> None:
++    """Refresh native topic access from an actor's actual current position."""
++    if name == self._ledger.player_name:
++      self._sync_player_access()
++      return
++    rec = self._ledger.get_npc(name)
++    self._sync_npc_access(
++        name, rec.location_id if rec is not None else '',
++        active=rec is not None and rec.tier != world_ledger.NpcTier.COLD,
++    )
++
++  def sync_location_access(self) -> None:
++    """Rebuild grants after restoring a quiescent native checkpoint."""
++    if self._topic_obs is None:
++      return
++    names = {self._ledger.player_name, *self._ledger.all_npcs()}
++    for name in set(self._topic_obs.get_state()['access']) - names:
++      self._topic_obs.set_access(name, ())
++    for name in sorted(names):
++      self.sync_actor_access(name)
++
++  def get_live_entity(
++      self, name: str
++  ) -> entity_agent_with_logging.EntityAgentWithLogging | None:
+diff --git a/examples/adventure/world_ledger.py b/examples/adventure/world_ledger.py
+--- a/examples/adventure/world_ledger.py
++++ b/examples/adventure/world_ledger.py
+@@ -1953,2 +1953,5 @@
+-          self._player_location_id = resolved_id
+-          self._story.note_visited(resolved_id)
++          self._player_location_id = resolved_id
++          sync_access = getattr(self, '_edward_location_changed', None)
++          if sync_access is not None:
++            sync_access(entity_name)
++          self._story.note_visited(resolved_id)
+@@ -1962,2 +1965,5 @@
+-      elif entity_name in self._npcs:
+-        self._npcs[entity_name].location_id = resolved_id
++      elif entity_name in self._npcs:
++        self._npcs[entity_name].location_id = resolved_id
++        sync_access = getattr(self, '_edward_location_changed', None)
++        if sync_access is not None and resolved_id != current_loc_id:
++          sync_access(entity_name)
+@@ -2872,1 +2878,2 @@
+-          'knowledge_policy': 'directed-observation-v1',
++          'knowledge_policy': 'directed-observation-v1',
++          'movement_policy': 'guarded-turns-v1',
+@@ -2896,2 +2903,4 @@
+-    if state.get('knowledge_policy') != 'directed-observation-v1':
+-      raise ValueError('Unsafe legacy knowledge checkpoint; explicit migration required')
++    if state.get('knowledge_policy') != 'directed-observation-v1':
++      raise ValueError('Unsafe legacy knowledge checkpoint; explicit migration required')
++    if state.get('movement_policy') != 'guarded-turns-v1':
++      raise ValueError('Incompatible guarded movement checkpoint')
