@@ -28,16 +28,21 @@ def verify(pair):
         final=capture(sim,resources=resources,routes=routes,notices=notices,
                       macro=macro,scope="synthetic")
         assert final["packet"]["minute"]>before["minute"]
+        return {"paired_sha256":pair["sha256"],"previous_revision":before["revision"],
+                "revision":sim.player_steps_completed,"minute":final["packet"]["minute"]}
     finally:
         close(s)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input",required=True)
+    parser.add_argument("--receipt")
     args=parser.parse_args()
     pair=json.loads(Path(args.input).read_text(encoding="utf-8"))
     with contextlib.redirect_stdout(io.StringIO()):
-        verify(pair)
+        receipt=verify(pair)
+    if args.receipt:
+        Path(args.receipt).write_text(json.dumps(receipt,allow_nan=False),encoding="utf-8")
     print("Cumulative Talemate paired save restored in fresh Concordia, next human turn completed.")
 
 if __name__=="__main__":
