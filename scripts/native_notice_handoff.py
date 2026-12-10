@@ -17,7 +17,7 @@ R="integration-test-town-merchant"
 OTHER="integration-test-watch-officer"
 
 
-def generate():
+def generate(kind="market"):
     from examples.adventure import adventure_prefab,runner,story_state
     from concordia.components.agent.human_act_component import HumanActComponent
     root=Path(__file__).resolve().parents[1]
@@ -33,6 +33,41 @@ def generate():
                          scope="synthetic",simulation=sim,
                          recipient_entities={R:"Tarin",OTHER:"Mera"})
     try:
+        if kind=="politics":
+            from examples.deep_time.world import publishing
+            planet=macro._context.planet
+            polity,partner,third=sorted(planet.civ.polities)
+            names={k:p.name for k,p in planet.civ.polities.items()}
+            assert planet.treaties.propose(polity,partner,names,tick=0) is not None
+            assert planet.treaties.answer(partner,True,tick=0) is not None
+            assert planet.treaties.propose(third,polity,names,tick=0) is not None
+            planet.civ.polities[polity].food_ratio=0.6
+            publishing.publish_state(macro._context.bus,planet,"Diagnostic generation 0")
+            public=macro.public_treaty_report(notice,sender=S,recipient=R)
+            # In this synthetic fixture the same scribe is an authorized
+            # official; separate recipients and delays still apply.
+            private=macro.dispatch_polity_crisis(notice,
+                macro.polity_crisis_review(polity,scope="synthetic"),polity=polity,
+                sender=S,recipient=OTHER,authorized_sender=S,scope="synthetic")
+            def export(recipient,message):
+                return export_received_report(notice,run_id=RUN,recipient=recipient,
+                    message_id=message,scope="synthetic")
+            world.advance_clock(15)
+            crisis=export(OTHER,private)
+            try:
+                export(R,public)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Undelivered public record exported")
+            world.advance_clock(15)
+            treaty=export(R,public)
+            assert names[third] not in treaty["packet"]["report"]["claim"]
+            assert "famine" not in treaty["packet"]["report"]["claim"]
+            assert "embargoes" not in crisis["packet"]["report"]["claim"]
+            return {"treaty":treaty,"crisis":crisis}
+        if kind!="market":
+            raise ValueError("Unknown fixture")
         world.advance_clock(60)
         macro.sync()
         report=macro.public_market_report(notice,sender=S,recipient=R)
@@ -69,9 +104,10 @@ def generate():
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--out",required=True)
+    parser.add_argument("--kind",choices=("market","politics"),default="market")
     args=parser.parse_args()
     with contextlib.redirect_stdout(io.StringIO()):
-        packet=generate()
+        packet=generate(args.kind)
     path=Path(args.out)
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text(json.dumps(packet,ensure_ascii=False,allow_nan=False),encoding="utf-8")

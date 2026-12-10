@@ -60,10 +60,12 @@ jobs:
         run: |
           python -m pip install -e ./vendor/concordia PyYAML
           PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_notice_handoff --out "${{ runner.temp }}/native-notice.json"
+          PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_notice_handoff --kind politics --out "${{ runner.temp }}/native-politics.json"
       - name: Original Talemate perspectives on the delivered world report
         working-directory: vendor/talemate
         env:
           EDWARD_NOTICE_HANDOFF: "${{ runner.temp }}/native-notice.json"
+          EDWARD_POLITICAL_HANDOFF: "${{ runner.temp }}/native-politics.json"
         run: |
           cp ../../tests/native_talemate_notice.py tests/test_edward_native_notice.py
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_notice.py

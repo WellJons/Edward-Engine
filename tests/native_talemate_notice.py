@@ -84,3 +84,30 @@ def test_reject_changed_wrong_timeline_and_legacy(scene):
     with pytest.raises(ValueError):
         install(scene,tampered)
     assert scene.knowledge.disclosures==(d,)
+
+
+@pytest.mark.asyncio
+async def test_native_macro_political_reports_preserve_separate_audiences_after_restore(load_env):
+    scene=load_env
+    scene.knowledge_eligibility="perception"
+    scene.character_data={n:Character(name=n) for n in ("Tarin","Mera","Diagnostic traveler")}
+    packets=json.loads(Path(os.environ["EDWARD_POLITICAL_HANDOFF"]).read_text(encoding="utf-8"))
+    treaty=install(scene,packets["treaty"])
+    crisis=install(scene,packets["crisis"])
+    assert treaty.audience==("Tarin",) and crisis.audience==("Mera",)
+    assert "historical_public_treaty_record" in treaty.text
+    assert "historical_polity_crisis_report" in crisis.text
+    assert "famine" in crisis.text and "famine" not in treaty.text
+    assert "embargoes" in treaty.text and "embargoes" not in crisis.text
+    assert "claim, not independently established fact" in treaty.text
+    assert "claim, not independently established fact" in crisis.text
+    assert "pending" not in treaty.text
+    await load_scene_from_data(scene,json.loads(scene.json),name="diagnostic-macro-politics.json")
+    for d,actor,other in ((treaty,"Tarin","Mera"),(crisis,"Mera","Tarin")):
+        ref=source_reference(scene,"disclosure",d.id)
+        assert select_character_view(scene,ref,actor).text==d.text
+        assert select_character_view(scene,ref,other).status=="unavailable"
+        assert select_character_view(scene,ref,"Diagnostic traveler").status=="unavailable"
+    assert install(scene,packets["treaty"]).id==treaty.id
+    assert install(scene,packets["crisis"]).id==crisis.id
+    assert len(scene.knowledge.disclosures)==2
