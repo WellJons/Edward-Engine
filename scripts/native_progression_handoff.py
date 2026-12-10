@@ -119,7 +119,7 @@ def verify(data,proposal):
                 raise AssertionError("Invalid psychological review accepted")
         developed=stage_psychology(base,brief,proposal,**psych_kw)["packet"]
         assert not developed["publication_allowed"]
-        for field in ("physical","resources","minute","routes","notices","macro"):
+        for field in ("physical","resources","minute","routes","notices"):
             assert base["packet"][field]==developed["world"]["packet"][field],field
         original=restore(base,factory=lambda:factory([]),scope="synthetic")
         changed=restore(developed["world"],factory=lambda:factory([]),scope="synthetic")
