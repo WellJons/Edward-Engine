@@ -29,7 +29,7 @@ async def test_native_progression_stays_private_and_does_not_grant_power(scene,m
         assert "UNRELATED_PRIVATE_PROFILE_976" not in scene.json
         return [Call(uid="fixture-sense",name="add_attribute",arguments={"name":"ability: "+ability,
             "instructions":"Reviewed personal consequence."},result="Proposed limited technique.",called=True),
-            Call(uid="fixture-confidence",name="update_attribute",arguments={"name":"confidence"},
+            Call(uid="fixture-confidence",name="update_attribute",arguments={"name":"belief: technique"},
                 result="More willing to try the technique.",called=True)]
     monkeypatch.setattr(agent,"determine_character_development",determine)
     before=copy.deepcopy(data)
