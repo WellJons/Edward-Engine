@@ -898,3 +898,72 @@ class MilitaryTests(unittest.TestCase):
         finally:
             if resumed: close(resumed)
             close(source)
+
+
+    def test_native_migration_resume_uses_real_local_agents_without_default_story(self):
+        import json
+        from examples.adventure import runner
+        from examples.adventure.roster_manager import extract_entity_memories
+        from integrations.canon_migration_plan import prepare_plan
+        from integrations.adventure_migration_session import review_resume,open_rehearsal,close_rehearsal
+        from integrations.adventure_turn_review import advance_world_step
+        from test_canon_migration_plan import fixture_inputs
+        args,placements=fixture_inputs()
+        plan=prepare_plan(*args,placements=placements,reviewer="fixture")
+        observation="REVIEWED_RESUME_MARKER_842: The sailor is waiting nearby."
+        resume=review_resume(plan,observation=observation,inventory=[],
+            status="Fixture: prior fatigue, not assessed as healthy.",evidence="fixture stopped boundary",
+            reviewer="fixture",scope="synthetic")
+        class Model(runner.RichLocalMockModel):
+            def sample_text(self,prompt,**kwargs):
+                if "Frontier Architect" in prompt:
+                    raise AssertionError("Unexpected frontier generation")
+                if "Putative Action by" in prompt:
+                    line=next((x for x in prompt.splitlines() if x.startswith("Putative Action by")),"")
+                    text=("The sailor asks about the local duty." if "Моряк" in line
+                          else "The traveler hears the local reply.")
+                    return json.dumps({"narrative_event":text,"delta":{"advance_minutes":5}})
+                if "Sub-Mind Council Update" in prompt:
+                    return json.dumps({"inner_voices":[],"voice_options":[]})
+                return "I ask about the local duty."
+        actions=["I listen to the sailor."]
+        def reader(_):
+            if not actions:
+                raise AssertionError("Unexpected human input")
+            return actions.pop(0)
+        session=open_rehearsal(*args,plan,resume,input_reader=reader,model=Model(),scope="synthetic")
+        try:
+            sim,resources,guard=session
+            w=sim.ledger
+            self.assertEqual(w.player_inventory,[])
+            self.assertEqual(w.player_status,"Fixture: prior fatigue, not assessed as healthy.")
+            self.assertEqual(w.clock_minutes,0)
+            self.assertEqual(w.get_narrative_log(),[])
+            self.assertEqual(sim.observation_queue.get_all()[w.player_name],[observation])
+            self.assertEqual(set(w.all_npcs()),{"Моряк"})
+            live=sim.roster.get_live_entity("Моряк")
+            self.assertIsNotNone(live)
+            self.assertIn("ONLY_A_FLASH",str(extract_entity_memories(live)))
+            self.assertNotIn("OTHER_ACTOR_SECRET",str(extract_entity_memories(live)))
+            self.assertNotIn("ONLY_A_FLASH",str(extract_entity_memories(sim.player_entity)))
+            self.assertEqual(guard.physical.eligibility("Моряк","spark","world")["reason"],"injury_blocks_ability")
+            self.assertEqual(guard.snapshot_routes(),[])
+            advance_world_step(sim,actor="Моряк",scope="synthetic")
+            self.assertEqual(actions,["I listen to the sailor."])
+            self.assertEqual(sim.player_steps_completed,0)
+            self.assertFalse(any(e["kind"]=="player_action" for e in w.get_narrative_log()))
+            self.assertTrue(any(e["actor"]=="Моряк" for e in w.get_narrative_log()))
+            sim.play(max_steps=1,verbose=False)
+            self.assertEqual(actions,[])
+            self.assertEqual(sim.player_steps_completed,1)
+            log=w.get_narrative_log()
+            self.assertEqual([e["text"] for e in log if e["kind"]=="player_action"],["I listen to the sailor."])
+            self.assertGreater(w.clock_minutes,0)
+            self.assertEqual(w.player_location_id,"harbor")
+            self.assertEqual(w.player_inventory,[])
+            self.assertNotIn("storm-battered coastal skiff",str(log))
+            self.assertNotIn("harbor writ",str(log))
+            self.assertEqual(resources.ledger.stock("body:sailor","mana"),0)
+            self.assertTrue(sim.make_checkpoint_data()["game_masters"])
+        finally:
+            close_rehearsal(session)
