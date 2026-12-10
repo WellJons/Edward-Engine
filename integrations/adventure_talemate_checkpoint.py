@@ -169,6 +169,20 @@ def _session_turns(turns):
     return packets
 
 
+def _match_session_world(world_checkpoint,turns):
+    packets=_session_turns(turns)
+    for i,t in enumerate(turns):
+        _match_world(world_checkpoint,t,historical=i<len(turns)-1)
+    w=validate_world(world_checkpoint)
+    ledger=next(m["components"]["context_components"]["__world_ledger__"]
+                for m in w["native_adventure"]["game_masters"].values()
+                if "__world_ledger__" in m["components"]["context_components"])
+    actual=[_entry(e) for e in ledger["narrative_log"] if e["kind"]=="player_action"]
+    if actual!=[p["action"] for p in packets]:
+        raise ValueError("Unreviewed or missing player turn in saved world")
+    return packets
+
+
 def _time_message(previous,p):
     return f"{p['minute']-previous['minute']} minutes elapsed."
 
@@ -236,9 +250,7 @@ def append_reviewed_source(scene,previous_turns,turn,*,world_checkpoint,scope):
         raise TypeError("Expected original Talemate Scene")
     _check_session_scene(json.loads(scene.json),previous_turns)
     turns=[*previous_turns,turn]
-    packets=_session_turns(turns)
-    for i,t in enumerate(turns):
-        _match_world(world_checkpoint,t,historical=i<len(turns)-1)
+    packets=_match_session_world(world_checkpoint,turns)
     previous,p=packets[-2:]
     if p["minute"]>previous["minute"]:
         text=_time_message(previous,p)
@@ -262,9 +274,7 @@ def pair_session_checkpoint(world_checkpoint,turns,scene,*,scope):
     from talemate.knowledge.perspectives import validate_saved_knowledge
     if not isinstance(scene,Scene):
         raise TypeError("Expected original Talemate Scene")
-    _session_turns(turns)
-    for i,t in enumerate(turns):
-        _match_world(world_checkpoint,t,historical=i<len(turns)-1)
+    _match_session_world(world_checkpoint,turns)
     data=_check_session_scene(json.loads(scene.json),turns)
     validate_saved_knowledge(data)
     payload=json.loads(json.dumps({"schema":2,"scope":scope,"world":world_checkpoint,
@@ -280,9 +290,7 @@ def validate_session(pair):
     if set(data)!={"schema","scope","world","turns","native_scene"} or data["schema"]!=2 or data["scope"]!="synthetic":
         raise ValueError("Unsupported native session checkpoint")
     turns=data["turns"]
-    _session_turns(turns)
-    for i,t in enumerate(turns):
-        _match_world(data["world"],t,historical=i<len(turns)-1)
+    _match_session_world(data["world"],turns)
     _check_session_scene(data["native_scene"],turns)
     return data
 
