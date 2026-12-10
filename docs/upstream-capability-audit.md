@@ -450,3 +450,44 @@ engine autonomously identifies every meaningful decision boundary.
 Successor selection receipt exists; actual native controller/roster,
 personal memory and Talemate perspective migration still not implemented.
 No changes to main, live database, PC, UI or canon.
+
+
+## 2026-12-11 — successor personal memory and detached native control/perspective
+
+The reviewed multi-step sequence and terminal protagonist test at c0371f2f
+passed all four required workflows: Engine 48627052315, External
+48627052338, Native Adventure 48627052377 and Native Talemate 48627052309.
+
+d1587123 adds prepare_handoff and build_detached_human. The exact original
+terminal checkpoint and existing living successor selection are revalidated.
+The native NPC identity, personal associative memory, emotional component
+state, own physical profile/injuries and historical controller receipt IDs
+are retained privately. Cold actors require actual saved native component
+state. Native PlayerEntity is constructed with HumanActComponent on a
+detached TopicBus, and its own associative memory state is copied and
+verified. No old protagonist memory, inventory or ability inheritance,
+no AI catch-up scene, no automatic placement into the live scheduler.
+f9dbe0dc preserves the original cold archive using the native memory merge
+and retains only the successor's own pending directed observations,
+without delivering them into remembered knowledge.
+
+564831cb adds an explicitly reviewed bounded personal recollection
+projection, with exact memory hashes. 85a5302c seeds a fresh native
+Talemate perception-mode scene with only that projection and the original
+clock minute. Recollections are marked as such, not new world events or
+player actions; no former protagonist archive or private GM checkpoint
+enters that scene. 21695b3b, a8c022fd, dcbd0d60 wire an actual Concordia
+fixture to the separate native Talemate test environment. f5998f60,
+c21a0df1 and 022ba304 add native memory/control, cold archive, pending
+observations and isolation regression tests.
+
+Known migration blocker: PhysicalBinding.restore validates historical
+controller flags against the *current* protagonist. A real switch must
+preserve original control epochs and terminal actor identity, not rewrite
+historical receipts. Full GM/scheduler/roster/player-bus migration, physical
+authority transfer, preservation of old paired Talemate archive segments
+and safe continuation of the same world remain unimplemented. Detached
+native human and narrator adapters are not a playable successor session.
+Latest specialized CI pending; earlier successor base tests and External
+smoke passed on c21a0df1 and dcbd0d60. No changes to main, live database,
+PC, site or canon.
