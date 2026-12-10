@@ -349,3 +349,38 @@ def research_astra(client,engine,*,prefix,topic,offset=0,scope,timeout=45):
         return _discovery_result(inspected,client.json_result(ident,timeout=timeout))
     except ProviderPending:
         return {"status":"pending","request_id":ident,"live_enabled":False}
+
+
+def stage_selected_world_step(brief,selection,*,base,world_hash,boundary,scope,factory=None):
+    """Use one already integrated capability on a disposable native fork.
+
+    The host/director supplies the exact current checkpoint and recognizes
+    the boundary; Astra receives neither private world nor this authority.
+    No publication, change to the original session or new human decision.
+    Currently the only executable route is local NPC initiative, fixture-only.
+    """
+    import copy
+    from integrations.adventure_checkpoint import validate,restore
+    from integrations.adventure_turn_review import (model_profile,advance_world_step,stage_autonomous)
+    from scripts.native_session_rehearsal import snapshot,close,factory as fixture_factory
+    if scope!="synthetic" or boundary!="continue_world":
+        raise ValueError("An explicit reviewed world-only boundary is required")
+    b=brief["packet"]
+    if brief!=request("npc_initiative",scope=scope):
+        raise ValueError("Only the registered local initiative capability is executable")
+    p=selection["packet"]
+    expected=resolve(brief,{"request_hash":brief["hash"],"choice":"local-initiative","reason":p["reason"]})
+    if selection!=expected or p["status"]!="existing_adapter":
+        raise ValueError("Exact registered adapter selection required")
+    old=validate(base)
+    if base["sha256"]!=world_hash or model_profile(old)!={"mode":"fixture"}:
+        raise ValueError("Exact fixture world boundary required")
+    session=restore(copy.deepcopy(base),factory=factory or (lambda:fixture_factory([])),scope=scope)
+    try:
+        step=advance_world_step(session[0],local_initiative=True,scope=scope)
+        candidate=stage_autonomous(snapshot(session),base=base,scope=scope)
+        return _seal({"scope":scope,"status":"candidate_needs_director_review",
+            "selection_hash":selection["hash"],"base":world_hash,"step":step,"candidate":candidate,
+            "publication_allowed":False,"live_enabled":False})
+    finally:
+        close(session)

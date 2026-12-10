@@ -1703,3 +1703,44 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertNotIn("salience_review",str(approved))
         finally:
             close(s)
+
+
+    def test_selected_capability_routes_existing_native_step_on_disposable_fork(self):
+        from examples.adventure.runner import RichLocalMockModel
+        from scripts.native_session_rehearsal import initial,close,snapshot,factory
+        from integrations.engine_capabilities import request,resolve,stage_selected_world_step
+        from integrations.adventure_turn_review import approve_autonomous
+        class WorldModel(RichLocalMockModel):
+            def sample_text(self,prompt,**kwargs):
+                if "Take one meaningful next action or speak first" in prompt:
+                    return "I call the workers to inspect the crossing."
+                return super().sample_text(prompt,**kwargs)
+        model=WorldModel()
+        session=initial([],model=model)
+        try:
+            base=snapshot(session)
+            b=request("npc_initiative",scope="synthetic")
+            sel=resolve(b,{"request_hash":b["hash"],"choice":"local-initiative",
+                "reason":"Use the existing native local initiative adapter."})
+            args=dict(base=base,world_hash=base["sha256"],boundary="continue_world",
+                scope="synthetic",factory=lambda:factory([],model=model))
+            with self.assertRaises(ValueError):
+                stage_selected_world_step(b,sel,**(args|{"boundary":"player_decision"}))
+            with self.assertRaises(ValueError):
+                stage_selected_world_step(b,sel,**(args|{"world_hash":"wrong"}))
+            staged=stage_selected_world_step(b,sel,**args)["packet"]
+            self.assertEqual(staged["status"],"candidate_needs_director_review")
+            self.assertFalse(staged["publication_allowed"])
+            self.assertFalse(staged["live_enabled"])
+            self.assertEqual(staged["step"]["human_steps"],0)
+            self.assertEqual(snapshot(session),base)
+            candidate=staged["candidate"]
+            p=candidate["packet"]
+            self.assertGreater(p["minute"],base["packet"]["minute"])
+            self.assertEqual(p["base"],base["sha256"])
+            approved=approve_autonomous(candidate,base=base,world_hash=p["world"]["sha256"],
+                reviewed_hashes={e["entry"]["id"]:e["hash"] for e in p["entries"]},
+                boundary="player_decision",evidence="fixture:review selected capability",scope="synthetic")
+            self.assertEqual(approved["packet"]["boundary"],"player_decision")
+        finally:
+            close(session)

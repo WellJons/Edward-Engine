@@ -1,7 +1,7 @@
 """Read-only pinned engine discovery and Astra capability routing."""
 import argparse
 import json
-from integrations.engine_capabilities import (catalog,discover,inspect_source,verify_catalog,request,ask_astra,qualify,qualify_selection,research_astra,NEEDS)
+from integrations.engine_capabilities import (catalog,discover,inspect_source,verify_catalog,request,ask_astra,qualify,qualify_selection,research_astra,stage_selected_world_step,NEEDS)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -34,6 +34,10 @@ def main():
     r.add_argument("--offset",type=int,default=0)
     r.add_argument("--bridge",required=True)
     r.add_argument("--timeout",type=int,default=45)
+    stage=sub.add_parser("stage-initiative",help="Run one existing adapter on a private fixture fork")
+    for field in ("selection","base","world-hash","out"):
+        stage.add_argument("--"+field,required=True)
+    stage.add_argument("--continue-world",action="store_true",required=True)
     args=parser.parse_args()
     if args.command=="catalog": result=catalog()
     elif args.command=="verify": result=verify_catalog()
@@ -42,6 +46,15 @@ def main():
     elif args.command=="request": result=request(args.need,scope="synthetic")
     elif args.command=="qualify":
         result=qualify(args.capability,scope="synthetic",python=args.python,timeout=args.timeout)
+    elif args.command=="stage-initiative":
+        from scripts.native_turn import read,write_new
+        import contextlib,sys
+        with contextlib.redirect_stdout(sys.stderr):
+            private=stage_selected_world_step(request("npc_initiative",scope="synthetic"),
+                read(args.selection),base=read(args.base),world_hash=args.world_hash,
+                boundary="continue_world",scope="synthetic")
+        write_new(args.out,private)
+        result={"status":private["packet"]["status"],"hash":private["hash"],"live_enabled":False}
     else:
         from providers.astra.client import AstraClient
         if not 0<=args.timeout<=180: parser.error("timeout must be 0..180")
