@@ -897,3 +897,134 @@ expanded CI still running at writing; this new forced variant is
 not yet qualified. Real LLM, detailed canon law, multi-asset/
 cross-faction conflict, bribery, military command and succession
 after death still open. Main, canon, user PC and live DB unchanged.
+
+
+## Succession, corruption, negotiated agreements and repudiation (2026-12-10)
+
+Previous final native CI 48579150168 and Talemate CI 48578876041
+succeeded, including reviewed contested control and recovery blocking.
+User requests larger multi-part development batches rather than
+stopping after each small change.
+
+Upstream-first audit: original Adventure Faction, native storylets,
+WorldLedger facts/fired_log and the existing PhysicalBinding supply
+local state and reviewed death/contact evidence. Original
+StockFlowLedger already has conserved personal stock transfers, and
+ResourceBinding.apply_resolved is the reviewed effect seam.
+Pinned Deep Time examples/deep_time/world/treaties.py implements
+Treaties.propose/answer/check, resource caps, generation expiry and
+embargoes; components/pact_mind.py uses a directed polity offer sheet.
+That native system remains in the independent diagnostic macro
+simulation. It is not a suitable local NPC contract store (generation
+caps, grace ticks, automatic embargo), and we do not copy it or
+create a parallel polity authority. Adventure local agreements below
+use existing local native facts and original storylet/journal receipts.
+
+New integrations/adventure_political.py is a bounded helper of the
+existing guarded offscreen storylet seam. All effects are trusted
+authored synthetic opportunities with one ordinary scoped fact
+transition and one political effect, never arbitrary model-generated
+law or automatic success. New successor/agreements/death_notice
+namespaces are reserved from generic set_fact and the existing
+foreground reserved-fact rejection. No separate persistence.
+
+1. Succession: edward_succession=[faction,road_asset,previous,
+successor,death_receipt_id] requires a trusted established native
+successor fact, exact native terminal receipt and DEAD previous
+holder, living local same-faction successor, actual registered road
+asset, and the previous holder must still own legal title AND
+effective control. A disputed controller is not displaced by
+inheritance. A separately trusted review_death_notice binds the
+living local viewer to the actual death receipt, queues the
+recognized death via original ObservationQueue and journals source
+evidence. The offer requires both this native fact and retained
+receipt; death alone is not automatic knowledge. Missing/evicted
+receipt fails closed. Successor makes the explicit native choice;
+legal title and effective control change once. No other office,
+relationship, archive or assets are inherited automatically. No
+remote death report or generalized constitutional law here.
+
+2. Corruption: edward_offer and edward_answer use exact authored
+terms (stable agreement ID, participants, actual local site, offer
+deadline, terms text; bribe additionally faction/road asset and
+resource/quantity; treaty independently established faction IDs).
+Existing native storylets and facts maintain open, pending:<digest>,
+signed:<digest>, declined:<digest>, repudiated:<digest>. No second
+agreement table. Offer requires explicit proposer action, valid
+counterparty and current relevant authorization. Answer requires
+exact independent recipient action, retained original offer ID/
+fired source/private journal with identical terms, same active
+pending digest, and current time and authorization. Forged fact
+alone is insufficient. Offer and answer are explicit addressed
+local speech via original native resolver observation queue; only
+counterparty gets the report, not global faction or player. Actual
+structured terms and amount are shown to both decision prompts.
+This is immediate direct local speech, not proof of remote
+communication; queueing is not the same as acquired memory.
+Bribe acceptance requires two distinct established personal holders
+from existing PhysicalBinding profiles and sufficient actual
+stock; call original full transfer, preserve audit reason, exact
+before/after balances and conservation. Decline or missing money
+does not transfer anything. Payment is not automatic performance
+of a favor, and does not open a route. Existing reviewed order
+and mandate still control actual physical action.
+
+3. Bilateral political agreement: both independently authorized
+local faction representatives must choose matching exact terms
+before deadline; stale or altered offer, revoked mandate, or
+missing receipt fail closed. No automatic change to bilateral
+standing or roads. The signed fact can condition a separate
+native authorized action (tested actual road order). Terms here
+are authored local promises, not universal treaty enforcement,
+automatic sanctions, alliances, or macro policy. An expired
+pending offer cannot be accepted, even if its native fact remains
+pending. The original macro Treaties component separately owns
+its own generation-based cap agreement state.
+
+4. Explicit repudiation: edward_repudiate references actual
+original offer and accepted answer IDs and exact signed terms,
+requires one of the original parties (for treaty, that party
+still has the native diplomatic mandate), both currently local,
+and both retained source receipts. A separate native choice
+sets repudiated:<digest>. No automatic refund, undoing already
+executed actions, reciprocal relationship change or war.
+Only the addressed counterparty is queued the actual declaration.
+This is explicit local renunciation, not automatic detection of
+arbitrary breached natural-language terms.
+
+CI 48581182706 initially failed two agreement tests after native
+resolver rebalanced the roster; new succession test passed.
+CI 48581644985/48582140673 and diagnostic output confirmed actual
+cause: make_emotional_adventure defaults to ONE Warm slot, so a
+physically present counterparty becomes Cold after the other
+actor acts. Exact original offer receipt was present and valid.
+Fix eac03342: distinguish actual living local presence from
+computational tier. Active decision maker still must be Warm,
+passive counterpart can be Cold, with separately checked native
+mandate and actual local asset. Directed local report may be
+queued for living Cold recipient; later acquisition uses original
+roster and observations. Test helper alternates original
+hibernate_to_cold/demote_to_warm explicitly at one Warm slot.
+Follow-up 08e95861/087eb455 applies the same passive-presence
+rule to earlier handover and reviewed displacement. Do not equate
+Cold simulation tier with unconsciousness or physical absence.
+
+Three new native regression cases in test_native_turn_review.py:
+succession (no death, death without recognized receipt, exact
+reviewed observation, competing control blocked after restore);
+corrupt offer (forged pending, directed offer, decline, insufficient
+stock, exact conserved payment, restore, separate repudiation with
+no refund); treaty (changed terms, expired offer, revoked mandate,
+decline, acceptance, restore, actual separate authorized road
+order and later repudiation). Existing forced and voluntary
+control tests now exercise serial Warm activation. First complete
+new test run had 13/15 passes; newer single-slot fix is under CI
+48582434705 and latest complete suite 48582587571; latest general
+engine checks 48582587678 succeeded. Latest cross-engine smoke
+48582547631 pending at writing; earlier cross-engine 48581497584
+passed. Do not claim final new agreement cases passed until actual
+native review completes. No real language model, PC, live DB, main
+or canon change. General constitutional succession, remote diplomatic
+delivery, physical evidence of treaty breach, public reputation,
+political/military simulation and source-based canonical migration
+remain open.
