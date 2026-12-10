@@ -1,0 +1,153 @@
+"""Use native Deep Time Simulation and checkpoints on Adventure turn boundaries.
+
+The diagnostic cadence is deliberately dimensionless: fire_and_iron uses
+generations, not days. No canonical rates, maps or events are inferred.
+No independent scheduling loop, economy or polity decision algorithm.
+"""
+from __future__ import annotations
+
+import json
+
+
+class MacroBinding:
+    """One local clock, bounded explicit catch-up at a quiescent boundary.
+
+    The upstream simulation owns macro stocks, settlements, political agents,
+    transport and its native checkpoint. This binding does not copy stocks into
+    Adventure or expose omniscient macro state to any NPC.
+    """
+    def __init__(self, world, *, minutes_per_cycle, scope, seed=0, max_cycles=12):
+        if scope != "synthetic":
+            raise ValueError("Canonical Deep Time adaptation is not approved")
+        if (type(minutes_per_cycle) is not int or minutes_per_cycle < 1
+            or type(max_cycles) is not int or not 1 <= max_cycles <= 12
+            or type(seed) is not int or not 0 <= seed <= 2**31-1):
+            raise ValueError("Invalid diagnostic cadence or budget")
+        from examples.adventure.world_ledger import WorldLedger
+        from examples.deep_time import simulation, model_setup
+        if not isinstance(world, WorldLedger):
+            raise TypeError("Expected original Adventure WorldLedger")
+        self.world = world
+        self.epoch = world.clock_minutes
+        self.minutes_per_cycle = minutes_per_cycle
+        self.seed = seed
+        self.max_cycles = max_cycles
+        self._broken = False
+        self._closed = False
+        self._sim, self._context = simulation.build_simulation(
+            "fire_and_iron", model_setup.make_models("mock"), seed=seed)
+        if self._context.planet.tick != 0:
+            raise RuntimeError("Unexpected initial native macro tick")
+
+    @property
+    def cycle(self):
+        return self._context.planet.tick
+
+    def _require_active(self):
+        if self._closed or self._broken:
+            raise RuntimeError("Macro binding unavailable; restore a trusted checkpoint")
+
+    def due_cycle(self):
+        self._require_active()
+        due = (self.world.clock_minutes - self.epoch)//self.minutes_per_cycle
+        if due < self.cycle:
+            raise ValueError("Local time rewound; restore both worlds")
+        if due > self.max_cycles:
+            raise ValueError("Diagnostic macro budget exceeded")
+        return due
+
+    def sync(self):
+        """Advance the original engine once for every elapsed test interval.
+
+        Caller must be at a stopped local turn boundary. No LLM is called
+        from a clock callback. If native play fails, mark the binding unusable:
+        never publish a partially resolved macro turn or retry blindly.
+        """
+        with self.world.lock:
+            due = self.due_cycle()
+            count = due-self.cycle
+            if count == 0:
+                return 0
+            try:
+                self._sim.play(premise="",max_steps=count)
+                if self.cycle != due:
+                    raise RuntimeError("Native macro simulation terminated before target")
+            except Exception:
+                self._broken = True
+                raise
+            return count
+
+    def director_state(self):
+        """Trusted diagnostic projection; not player context."""
+        self._require_active()
+        if self.cycle != self.due_cycle():
+            raise ValueError("Macro synchronization required first")
+        planet = self._context.planet
+        return {"cycle":self.cycle,
+                "civilization":planet.civ.payload(),
+                "market":planet.trade.payload(),
+                "history":list(planet.history),
+                "moves":{name:list(actor.log) for name,actor in self._context.actors.items()}}
+
+    def public_market_report(self, notice, *, sender, recipient):
+        """Explicitly dispatch the actual native market publication as a claim.
+
+        This is a trusted synthetic public-market channel, not an assertion
+        of canonical observer knowledge. No full census, private plans or
+        hidden stocks are transferred. Native NoticeBinding handles latency.
+        """
+        self._require_active()
+        if notice.world is not self.world or self.cycle != self.due_cycle():
+            raise ValueError("Market report requires the synchronized same world")
+        msg = self._context.bus.latest("econ.prices")
+        if msg is None or msg.source != "market":
+            raise ValueError("No native market publication")
+        data = json.loads(msg.payload)
+        prices = data.get("prices")
+        if not isinstance(prices,dict) or not prices:
+            raise ValueError("No market prices in native publication")
+        return notice.send(sender=sender,recipient=recipient,
+            claim=json.dumps({"macro_cycle":self.cycle,"prices":prices},
+                             ensure_ascii=False,sort_keys=True),
+            evidence=f"deep-time:fire_and_iron:econ.prices:{msg.seq}")
+
+    def snapshot(self):
+        self._require_active()
+        with self.world.lock:
+            if self.cycle != self.due_cycle():
+                raise ValueError("Cannot checkpoint an unsynchronized world")
+            return {"schema":1,"scope":"synthetic","scenario":"fire_and_iron",
+                    "minute":self.world.clock_minutes,"epoch":self.epoch,
+                    "minutes_per_cycle":self.minutes_per_cycle,"seed":self.seed,
+                    "max_cycles":self.max_cycles,"cycle":self.cycle,
+                    "native_checkpoint":self._sim.make_checkpoint_data()}
+
+    @classmethod
+    def restore(cls, world, packet, *, scope):
+        """Native full macro checkpoint restore into a fresh matching world."""
+        if (scope!="synthetic" or not isinstance(packet,dict) or packet.get("schema")!=1
+            or packet.get("scope")!=scope or packet.get("scenario")!="fire_and_iron"
+            or packet.get("minute")!=world.clock_minutes):
+            raise ValueError("Mismatched macro checkpoint")
+        epoch,unit,cycle=packet["epoch"],packet["minutes_per_cycle"],packet["cycle"]
+        if (any(type(x) is not int for x in (epoch,unit,cycle))
+            or unit<1 or epoch>world.clock_minutes
+            or (world.clock_minutes-epoch)//unit!=cycle):
+            raise ValueError("Inconsistent macro checkpoint time")
+        from examples.deep_time import simulation
+        bound=cls(world,minutes_per_cycle=unit,scope=scope,seed=packet["seed"],
+                  max_cycles=packet["max_cycles"])
+        try:
+            bound.epoch=epoch
+            simulation.load_checkpoint(bound._sim,packet["native_checkpoint"])
+            if bound.cycle!=cycle or bound.due_cycle()!=cycle:
+                raise ValueError("Native macro checkpoint cycle mismatch")
+            return bound
+        except Exception:
+            bound.close()
+            raise
+
+    def close(self):
+        if not self._closed:
+            self._closed=True
+            self._context.bus.close()

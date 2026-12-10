@@ -47,6 +47,15 @@ jobs:
       - name: Native Deep Time macro-economy and geography tests
         working-directory: vendor/concordia
         run: python -m pytest -n0 -q examples/deep_time/world/civ_test.py examples/deep_time/world/settlements_test.py examples/deep_time/world/trade_test.py
+      - name: Native Deep Time checkpoint and polity restore tests
+        working-directory: vendor/concordia
+        run: python -m pytest -n0 -q examples/deep_time/checkpoint_test.py
+      - name: Native macro and local clock synchronization
+        env:
+          EDWARD_REQUIRE_NATIVE_CONCORDIA: "1"
+          PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
+          PYTHONHASHSEED: "0"
+        run: python -m unittest discover -s tests -p test_adventure_macro.py -v
       - name: Preserve diagnostic reports
         if: always()
         uses: actions/upload-artifact@v4
