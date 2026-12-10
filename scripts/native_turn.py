@@ -14,7 +14,7 @@ from pathlib import Path
 import sys
 
 from integrations.adventure_turn_review import stage,approve,validate_candidate,validate_approval
-from integrations.adventure_talemate_checkpoint import validate_session
+from integrations.adventure_talemate_checkpoint import validate_session,MAX_SESSION_TURNS
 from integrations.adventure_checkpoint import restore,_digest
 from scripts.native_session_rehearsal import initial,factory,close,snapshot
 
@@ -44,7 +44,7 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
     try:
         sim,_,routes,_,_=session
         before=sim.player_steps_completed
-        if before>=8:
+        if before>=MAX_SESSION_TURNS:
             raise ValueError("Bounded diagnostic turn limit reached")
         if destination is not None:
             routes.authorize_player_move(action,destination)
