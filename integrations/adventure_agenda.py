@@ -59,10 +59,24 @@ def discover(base,*,boundary,scope,factory=None):
                 trips=[json.loads(v) for k,v in facts.items() if k.startswith("edward.military.travel.")]
                 due=sorted((t for t in trips if t["status"]=="traveling"
                     and t["due"]<=w.clock_minutes),key=lambda t:(t["due"],t["formation"]))
-                for t in due[:8]:
+                departures={digest(r):r for e in log if e["kind"]=="military_travel_review"
+                    for r in [json.loads(e["text"])]}
+                for t in due:
                     route=routes.routes.get((t["origin"],t["destination"]))
-                    if route and route.open:
-                        options.append(_option("formation_arrival",{"formation":t["formation"]}))
+                    formation=t["formation"]
+                    suffix=digest({"source":t["source_id"],"formation":formation})
+                    old=departures.get(facts.get("edward.military.departure."+suffix))
+                    faction=w.story.factions.get(t["faction"])
+                    if (route and route.open and old
+                        and all(t[k]==old[k] for k in old if k not in ("status","due","remaining"))
+                        and faction is not None and "formation_"+formation in faction.assets
+                        and facts.get("edward.military.formation."+formation)==t["faction"]+":in_transit"
+                        and "edward.military.arrival."+suffix not in facts
+                        and res.ledger.holdings("formation-transit:"+formation)==t["holdings"]
+                        and not res.ledger.holdings("site:"+t["destination"]+":formation_"+formation)):
+                        options.append(_option("formation_arrival",{"formation":formation}))
+                        if len(options)>=8:
+                            break
                 # Match only actual delivered historical reports to an
                 # established assigned NPC, not globally known journal data.
                 receipts={digest(r):r for e in log if e["kind"]=="military_review"
@@ -90,7 +104,14 @@ def discover(base,*,boundary,scope,factory=None):
                         dispatch="edward.military.dispatch."+digest({"receipt":h,"recipient":recipient})
                         used="edward.military.initiative."+digest({"formation":formation,"receipt":h,"actor":actor})
                         key="edward.military.aftermath."+digest({"source":r["source_id"],"formation":formation})
-                        if (facts.get("edward.military.commander."+formation)==actor
+                        expected={"kind":"historical_formation_report","formation":formation,
+                            "faction":r["faction"],"location":r["location"],"minute":r["minute"],
+                            "personnel":r["after"],"spent":r["spent"]}
+                        try:
+                            actual=json.loads(report["claim"])
+                        except (ValueError,TypeError):
+                            continue
+                        if (actual==expected and facts.get("edward.military.commander."+formation)==actor
                             and facts.get(dispatch)==str(report["message_id"])
                             and facts.get(key)==h and used not in facts):
                             options.append(_option("commander_initiative",{"formation":formation,
