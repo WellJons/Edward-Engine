@@ -1,0 +1,144 @@
+"""Upstream-first capability discovery and bounded diagnostic routing.
+
+Not a new simulation. No model-selected imports, arbitrary code execution,
+engine upgrades, live activation or canonical writes. The pinned checkout
+is the source of truth for discovery. A source symbol is not a qualified
+adapter; fixture qualification is not production readiness.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import re
+import subprocess
+from pathlib import PurePosixPath
+from core.turns import digest
+from scripts.external_engines import ROOT, LOCK, ADVENTURE_PATCHES, _identity
+
+# Each entry cites an exact public symbol at the existing pinned version.
+# Only registered adapters may be routed. Candidates require a reviewed
+# integration patch and tests, not automatic activation of upstream hooks.
+_ROWS=(
+ ("npc-memory","concordia","concordia/components/agent/memory.py","AssociativeMemory","npc_memory","adapter","integrations.adventure_emotions","Existing native private memory and emotional adapter."),
+ ("local-initiative","concordia","examples/adventure/story_director.py","StoryDirector","npc_initiative","adapter","integrations.adventure_turn_review","Existing reviewed autonomous native step; no invented player action."),
+ ("trade","concordia","examples/deep_time/world/trade.py","Trade","economy","adapter","integrations.adventure_macro","Existing macro clock adapter; no claim that every trade action is integrated."),
+ ("treaties","concordia","examples/deep_time/world/treaties.py","Treaties","politics","candidate",None,"Inspect macro treaty integration and authority before exposing new actions."),
+ ("wildfire","concordia","examples/deep_time/world/fire.py","Wildfire","disaster","candidate",None,"Grid-based environmental model; map units, scale and causal effects first."),
+ ("polity-crises","concordia","examples/deep_time/crises.py","polity_crises","politics","candidate",None,"Inspect crisis inputs and private polity perceptions; no automatic war."),
+ ("forecast","concordia","examples/deep_time/forecast.py","forecast","disaster","candidate",None,"Prediction, not a future canonical fact."),
+ ("formative-memories","concordia","concordia/prefabs/game_master/formative_memories_initializer.py","GameMaster","npc_creation","candidate",None,"Generate candidate formative history, never overwrite established canon or run a second GM."),
+ ("auto-direction","talemate","src/talemate/agents/director/auto_direct.py","AutoDirectMixin","direction","candidate",None,"Reuse direction proposals; upstream automatic turn loop must not become second authority."),
+ ("arc-planning","talemate","src/talemate/agents/director/plan/mixin.py","PlanMixin","direction","candidate",None,"Reuse beat outline and critique; never precommit player choices or planned outcomes."),
+ ("editor-checks","talemate","src/talemate/agents/editor/decision_checks.py","DecisionChecksMixin","scene_quality","candidate",None,"Inspect editor check/revision path against exact native source and existing strict quality gate."),
+ ("character-progression","talemate","src/talemate/agents/world_state/character_progression.py","CharacterProgressionMixin","progression","candidate",None,"Suggestions only; existing physical acquisition and canon review remain authoritative."),
+ ("layered-history","talemate","src/talemate/agents/summarize/layered_history.py","LayeredHistoryMixin","memory_archive","candidate",None,"Preserve original sources and audience boundaries; summaries cannot replace facts."),
+ ("character-creator","talemate","src/talemate/agents/creator/character.py","CharacterCreatorMixin","npc_creation","candidate",None,"Candidate identities, dialogue examples and goals; no secret profile in viewer readout."),
+ ("comfyui","talemate","src/talemate/agents/visual/backends/comfyui.py","Backend","presentation","candidate",None,"Future local UI illustration; separate permission for service configuration."),
+ ("voice-library","talemate","src/talemate/agents/tts/voice_library.py","load_scene_voice_library","presentation","candidate",None,"Future voice presentation, not character knowledge."),
+)
+NEEDS=tuple(sorted({r[4] for r in _ROWS}))
+_ALLOWED={
+ "concordia":("concordia/components/","concordia/contrib/components/","concordia/prefabs/","concordia/environment/","examples/adventure/","examples/deep_time/","examples/concordia_island/"),
+ "talemate":("src/talemate/agents/","src/talemate/world_state/","src/talemate/scene/","src/talemate/game/","src/talemate/decisions/"),
+}
+
+def _seal(p):
+    return {"packet":p,"hash":digest(p)}
+
+def catalog():
+    rows=[dict(zip(("id","engine","path","symbol","need","state","adapter","boundary"),r)) for r in _ROWS]
+    return _seal({"scope":"synthetic","engines":{k:v["commit"] for k,v in LOCK.items()},
+        "patch_profile":{p.name:__import__("hashlib").sha256(p.read_bytes()).hexdigest() for p in ADVENTURE_PATCHES},
+        "capabilities":rows})
+
+def _source(engine,path):
+    if engine not in _ALLOWED or not isinstance(path,str) or len(path)>300:
+        raise ValueError("Unknown upstream source")
+    p=PurePosixPath(path)
+    if (str(p)!=path or p.is_absolute() or ".." in p.parts or not path.endswith(".py")
+        or not re.fullmatch(r"[A-Za-z0-9_./-]+",path)
+        or not any(path.startswith(prefix) for prefix in _ALLOWED[engine])):
+        raise ValueError("Source outside supported upstream areas")
+    cfg=LOCK[engine]
+    root=_identity(engine,cfg)
+    # Read immutable Git objects, not local modified files or arbitrary files.
+    out=subprocess.run(["git","show",cfg["commit"]+":"+path],cwd=root,
+        stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=20).stdout
+    if len(out)>2_000_000:
+        raise ValueError("Upstream module too large to inspect")
+    return out.decode("utf-8")
+
+def discover(engine,*,prefix="",offset=0,limit=50):
+    if (engine not in _ALLOWED or not isinstance(prefix,str) or len(prefix)>300
+        or type(offset) is not int or offset<0 or type(limit) is not int or not 1<=limit<=100):
+        raise ValueError("Invalid discovery page")
+    cfg=LOCK[engine]; root=_identity(engine,cfg)
+    raw=subprocess.run(["git","ls-tree","-r","--name-only",cfg["commit"]],cwd=root,
+        stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=30).stdout.decode("utf-8")
+    paths=sorted(p for p in raw.splitlines() if p.endswith(".py") and p.startswith(prefix)
+        and any(p.startswith(a) for a in _ALLOWED[engine]) and not p.endswith("_test.py")
+        and "/tests/" not in p and not p.rsplit("/",1)[-1].startswith("test_"))
+    return {"engine":engine,"commit":cfg["commit"],"total":len(paths),
+        "paths":paths[offset:offset+limit],"next_offset":offset+limit if offset+limit<len(paths) else None}
+
+def inspect_source(engine,path):
+    src=_source(engine,path)
+    tree=ast.parse(src)
+    def funcs(body):
+        return [n.name for n in body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))
+            and not n.name.startswith("_")]
+    classes=[{"name":n.name,"methods":funcs(n.body),"doc":(ast.get_docstring(n) or "")[:700]}
+        for n in tree.body if isinstance(n,ast.ClassDef) and not n.name.startswith("_")]
+    return {"engine":engine,"commit":LOCK[engine]["commit"],"path":path,
+        "source_hash":digest(src),"doc":(ast.get_docstring(tree) or "")[:1200],
+        "functions":funcs(tree.body),"classes":classes}
+
+def verify_catalog():
+    c=catalog()
+    for r in c["packet"]["capabilities"]:
+        item=inspect_source(r["engine"],r["path"])
+        if r["symbol"] not in item["functions"]+[k["name"] for k in item["classes"]]:
+            raise ValueError("Pinned capability symbol missing: "+r["id"])
+    return _seal({"catalog_hash":c["hash"],"source_verified":len(_ROWS),
+        "live_enabled":False})
+
+def request(need,*,scope):
+    if scope!="synthetic" or need not in NEEDS:
+        raise ValueError("Only supported synthetic capability needs")
+    c=catalog()
+    return _seal({"scope":scope,"need":need,"catalog_hash":c["hash"],
+        "options":[r for r in c["packet"]["capabilities"] if r["need"]==need]})
+
+def resolve(brief,response):
+    b=brief["packet"]
+    if brief!=request(b["need"],scope=b["scope"]):
+        raise ValueError("Stale capability request")
+    if (not isinstance(response,dict) or set(response)!={"request_hash","choice","reason"}
+        or response["request_hash"]!=brief["hash"]
+        or not isinstance(response["reason"],str) or not 10<=len(response["reason"].strip())<=2000):
+        raise ValueError("Invalid capability proposal")
+    choice=response["choice"]
+    if choice is None:
+        return _seal({"status":"deferred","request_hash":brief["hash"],"live_enabled":False})
+    row=next((x for x in b["options"] if x["id"]==choice),None)
+    if row is None:
+        raise ValueError("Capability not offered for this need")
+    # Model cannot supply command, path, adapter or qualification status.
+    return _seal({"status":"existing_adapter" if row["state"]=="adapter" else "integration_required",
+        "request_hash":brief["hash"],"capability":row,"reason":response["reason"],
+        "live_enabled":False,"automatic_code_changes":False})
+
+def ask_astra(client,need,*,scope,timeout=45):
+    from providers.astra.client import ProviderPending
+    b=request(need,scope=scope)
+    prompt=("Select an existing engine capability for this synthetic need. "
+        "Only use one offered ID or null to defer. Do not run tools, write code, "
+        "install packages or change story state. A candidate is not an enabled feature. "
+        "Return JSON only: request_hash (exact hash), choice (ID or null), reason.\n"
+        +json.dumps(b,ensure_ascii=False,sort_keys=True))
+    ident="capability-"+b["hash"][:48]
+    try:
+        client.submit(ident,prompt,scope=scope)
+        return resolve(b,client.json_result(ident,timeout=timeout))
+    except ProviderPending:
+        return {"status":"pending","request_id":ident,"live_enabled":False}
