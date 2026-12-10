@@ -15,7 +15,7 @@ from integrations.adventure_talemate_checkpoint import (
 from integrations.adventure_checkpoint import _digest
 from integrations.adventure_turn_review import stage,approve,archive_candidate
 from core.turns import digest
-from integrations.adventure_talemate_scene import draft_turn
+from integrations.adventure_talemate_scene import draft_turn,review_draft,approved_readout
 from .test_edward_native_scene import mock_scene,active_context,narrator_agent,setup_agents
 from .test_narrator_templates import (
     mock_editor_agent,mock_conversation_agent,mock_narrator_agent_for_registry,
@@ -88,6 +88,17 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
         ref=source_reference(fresh,"message",m.id)
         assert select_character_view(fresh,ref,viewer).text==m.message
         assert select_character_view(fresh,ref,"Mera").status=="omitted"
+    p=second["packet"]
+    draft={"scope":"synthetic","run_id":p["run_id"],"revision":p["revision"],
+           "context_hash":second["hash"],"player_action":p["action"]["text"],
+           "blocks":[{"id":e["id"],"kind":e["kind"],"text":e["text"],
+                      "verbatim":e["kind"]=="npc_resolution"} for e in p["consequences"]],
+           "status":"needs_review","world_changed":False,"history_committed":False}
+    receipt=review_draft(second,draft,reviewed_hash=digest(draft),
+                         evidence="fixture:reviewed exact prose",scope="synthetic")
+    assert approved_readout(pair,receipt)["player_action"]==p["action"]["text"]
+    with pytest.raises(ValueError):
+        approved_readout(first_pair,receipt)
     if os.getenv("EDWARD_SESSION_OUTPUT"):
         Path(os.environ["EDWARD_SESSION_OUTPUT"]).write_text(json.dumps(pair,allow_nan=False),encoding="utf-8")
 
@@ -101,6 +112,15 @@ async def test_native_narration_for_each_approved_turn(active_context,mock_scene
     assert result["status"]=="needs_review"
     assert result["history_committed"] is False
     assert not mock_scene.history
+    receipt=review_draft(turn,result,reviewed_hash=digest(result),
+                         evidence="fixture:semantic review",scope="synthetic")
+    assert receipt["packet"]["draft"]==result
+    changed=copy.deepcopy(result)
+    changed["player_action"]="A different action."
+    with pytest.raises(ValueError):
+        review_draft(turn,changed,reviewed_hash=digest(changed),evidence="fixture:invalid",scope="synthetic")
+    with pytest.raises(ValueError):
+        review_draft(turn,result,reviewed_hash="wrong",evidence="fixture:invalid",scope="synthetic")
     for call in active_context.client.send_prompt.call_args_list:
         prompt=str(call.args[0])
         assert "REMOTE_PRIVATE_SESSION_478" not in prompt
