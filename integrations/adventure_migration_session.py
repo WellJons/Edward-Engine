@@ -23,7 +23,8 @@ def review_resume(plan,*,observation,inventory,status,evidence,reviewer,scope):
         "reviewer":reviewer,"evidence":evidence,"status":"private_resume_review",
         "canonical_activation_allowed":False})
 
-def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope):
+def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope,
+                   macro_attachment=None):
     """Build original human/GM/NPC agents using only reviewed local seed data.
 
     The caller supplies a trusted offline fixture model. A zero relative
@@ -112,6 +113,12 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
         if queued.get(p["player"],[])!=[q["observation"]]:
             raise ValueError("Unexpected player opening observation")
         sim._edward_migration_origin=(plan["hash"],resume["hash"])
+        if macro_attachment is not None:
+            from integrations.canon_migration_economy import attachment_options
+            from integrations.adventure_macro import MacroBinding
+            options=attachment_options(capture,geography,plan,macro_attachment)
+            sim._edward_migration_macro=MacroBinding(w,scope=scope,**options)
+            sim._edward_migration_macro_origin=macro_attachment["hash"]
         return sim,resources,guard
     except Exception:
         if guard is not None: guard.close()
@@ -121,6 +128,9 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
 
 def close_rehearsal(session):
     sim,resources,guard=session
+    macro=getattr(sim,"_edward_migration_macro",None)
+    if macro is not None:
+        macro.close()
     guard.close()
     resources.close()
     sim.stop()
@@ -150,11 +160,18 @@ def snapshot_local(session,*,scope):
             "native_adventure":native,"resources":res,"routes":guard.snapshot_routes(),
             "physical":guard.physical.snapshot() if guard.physical else None,
             "canonical_activation_allowed":False}
+        macro=getattr(sim,"_edward_migration_macro",None)
+        if macro is not None:
+            # Snapshot never advances politics/economy implicitly. The
+            # trusted director must explicitly synchronize first.
+            payload["macro"]=macro.snapshot()
+            payload["macro_attachment"]=sim._edward_migration_macro_origin
         import json
         payload=json.loads(_json(payload))
         return {"packet":payload,"hash":_digest(payload)}
 
-def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope):
+def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope,
+                  macro_attachment=None):
     """Fresh local native restore; no macro-world invented for missing data."""
     from integrations.adventure_checkpoint import _digest,_json,verify_native_roster
     from integrations.adventure_resources import ResourceBinding
@@ -171,6 +188,15 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
         or p["resume"]!=resume["hash"] or p["player"]!=plan["packet"]["player"]
         or type(p["minute"]) is not int or p["minute"]<0):
         raise ValueError("Local snapshot belongs to another reviewed origin")
+    macro_options=None
+    if ("macro" in p)!=("macro_attachment" in p) or ("macro" in p)!=(macro_attachment is not None):
+        raise ValueError("Exact reviewed diagnostic macro attachment required on restore")
+    if macro_attachment is not None:
+        from integrations.canon_migration_economy import attachment_options
+        macro_options=attachment_options(capture,geography,plan,macro_attachment)
+        if (p["macro_attachment"]!=macro_attachment["hash"] or p["macro"]["epoch"]!=0
+            or any(p["macro"].get(k)!=v for k,v in macro_options.items())):
+            raise ValueError("Saved macro configuration differs from reviewed attachment")
     sim,res,guard=open_rehearsal(capture,identities,geography,routes,physical,plan,resume,
         input_reader=input_reader,model=model,scope=scope)
     attached=[]
@@ -205,6 +231,14 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
         if p["physical"] is not None:
             PhysicalBinding.restore(routes_binding,resources,p["physical"],scope=scope)
             routes_binding.physical.attach_terminal_player(sim)
+        if macro_options is not None:
+            from integrations.adventure_macro import MacroBinding,compare_saved_macro
+            macro=MacroBinding.restore(w,p["macro"],scope=scope)
+            attached.append(macro)
+            if compare_saved_macro(p["macro"],macro.snapshot()):
+                raise ValueError("Diagnostic macro restore differs from saved state")
+            sim._edward_migration_macro=macro
+            sim._edward_migration_macro_origin=macro_attachment["hash"]
         return sim,resources,routes_binding
     except Exception:
         for b in reversed(attached):
@@ -248,3 +282,14 @@ def _restore_saved_councils(world,saved_npcs):
             raise ValueError("Native council serialization differs from saved ledger")
         world.update_npc_sub_minds(name,sub_minds=rec.sub_minds,
             active_voice_options=rec.active_voice_options,last_winning_voice=rec.last_winning_voice)
+
+
+def sync_local_macro(session,*,scope):
+    """Advance the original macro engine only at a stopped local boundary."""
+    sim,resources,guard=session
+    macro=getattr(sim,"_edward_migration_macro",None)
+    if (scope!="synthetic" or macro is None or sim.is_turn_busy() or guard._closed
+        or guard._active is not None or guard._player_permit is not None
+        or guard.last_rejection is not None or macro.world is not sim.ledger):
+        raise ValueError("Expected reviewed stopped local macro boundary")
+    return macro.sync()
