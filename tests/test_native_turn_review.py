@@ -1,0 +1,36 @@
+"""Native world review boundary; no real model or canon."""
+import copy
+import os
+import unittest
+from scripts.native_session_rehearsal import FIRST,INVALID
+from scripts.native_turn import propose
+from integrations.adventure_turn_review import approve,validate_candidate,validate_approval
+
+
+@unittest.skipUnless(os.getenv("EDWARD_REQUIRE_NATIVE_TURN_REVIEW")=="1","Native review CI")
+class NativeTurnReviewTests(unittest.TestCase):
+    def test_native_candidate_requires_explicit_review_and_rejects_bad_action(self):
+        candidate=propose(FIRST)
+        old=copy.deepcopy(candidate)
+        p=validate_candidate(candidate,None)
+        self.assertEqual(p["revision"],1)
+        self.assertEqual(p["action"],FIRST)
+        self.assertEqual(p["base"],None)
+        selected={e["entry"]["id"]:e["hash"] for e in p["entries"]
+                  if e["entry"]["kind"]=="scene_resolution"}
+        self.assertTrue(selected)
+        kw=dict(base=None,world_hash=p["world"]["sha256"],reviewed_hashes=selected,
+                evidence="fixture:review",scope="synthetic")
+        with self.assertRaises(ValueError):
+            approve(candidate,**(kw|{"reviewed_hashes":{}}))
+        with self.assertRaises(ValueError):
+            approve(candidate,**(kw|{"scope":"live"}))
+        approval=approve(candidate,**kw)
+        self.assertEqual(validate_approval(candidate,approval,None)["turn"]["packet"]["action"]["text"],FIRST)
+        self.assertEqual(candidate,old)
+        bad=copy.deepcopy(candidate)
+        bad["packet"]["action"]="Unchosen action."
+        with self.assertRaises(ValueError):
+            validate_candidate(bad,None)
+        with self.assertRaisesRegex(ValueError,"Native proposal rejected"):
+            propose(INVALID)
