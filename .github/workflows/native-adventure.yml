@@ -133,6 +133,11 @@ jobs:
         run: |
           git apply --check --unidiff-zero ../../patches/concordia-terminal-npc.patch
           git apply --unidiff-zero ../../patches/concordia-terminal-npc.patch
+      - name: Apply exact pinned offscreen storylet patch
+        working-directory: vendor/concordia
+        run: |
+          git apply --check --unidiff-zero ../../patches/concordia-offscreen-storylets.patch
+          git apply --unidiff-zero ../../patches/concordia-offscreen-storylets.patch
       - name: Verify installed profile and idempotent installer
         run: |
           python scripts/external_engines.py check-adventure
