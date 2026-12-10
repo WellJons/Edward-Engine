@@ -32,20 +32,55 @@ diff --git a/examples/adventure/story_director.py b/examples/adventure/story_dir
 +          ledger.clock_minutes >= val if key == 'clock_minute_gte'
 +          else ledger.clock_minutes < val)
 +    if key == 'clock_between':
-@@ -5154,1 +5160,4 @@
+@@ -622,2 +628,3 @@
+-      climax_ready = not is_move_turn and self.is_climax_ready(loc_id)
+-      if climax_ready or (
++      guarded = getattr(ledger, '_edward_route_binding', None) is not None
++      climax_ready = not guarded and not is_move_turn and self.is_climax_ready(loc_id)
++      if not guarded and (climax_ready or (
+@@ -629,2 +636,2 @@
+-      ):
+-        ending_beats = self.pick('ending', location_id=loc_id, k=1)
++      )):
++        ending_beats = self.pick('ending', location_id=loc_id, k=1)
+@@ -704,3 +711,5 @@
+-              f'- Pacing: Act {story.act}, Tension {story.tension:.1f}/10, '
+-              f'Countdown "{story.doom.name}" at stage {stage.index} '
+-              f'("{stage.name}", {rem_h}h{rem_m:02d}m remain).'
++              '- Let causal world events guide the scene; no forced finale.'
++              if guarded else
++              f'- Pacing: Act {story.act}, Tension {story.tension:.1f}/10, '
++              f'Countdown "{story.doom.name}" at stage {stage.index} '
++              f'("{stage.name}", {rem_h}h{rem_m:02d}m remain).'
+@@ -709,2 +718,2 @@
+-      if stage.world_effect:
+-        lines.append(f'- Stage atmosphere: {stage.world_effect}')
++      if not guarded and stage.world_effect:
++        lines.append(f'- Stage atmosphere: {stage.world_effect}')
+@@ -3764,4 +3773,5 @@
+-      if (
+-          not story.ended
+-          and not story.ending_archetype
+-          and acting_entity == ledger.player_name
++      if (
++          not guarded
++          and not story.ended
++          and not story.ending_archetype
++          and acting_entity == ledger.player_name
+@@ -5154,1 +5164,4 @@
 -      ledger = self._ledger
 +      ledger = self._ledger
 +      binding = getattr(ledger, '_edward_route_binding', None)
 +      if binding is not None:
 +        return binding.choose_warm(self, npc)
-@@ -5362,1 +5371,5 @@
+@@ -5362,1 +5375,5 @@
 -      ledger = self._ledger
 +      ledger = self._ledger
 +      binding = getattr(ledger, '_edward_route_binding', None)
 +      if binding is not None:
 +        binding.resolve_warm(self, npc.name, move, clean_action, dest_id)
 +        return ''
-@@ -5869,2 +5882,5 @@
+@@ -5869,2 +5886,5 @@
 -  def on_clock(self) -> list[str]:
 -    """Checks for doom stage transitions and fires matching `doom` storylets."""
 +  def on_clock(self) -> list[str]:
