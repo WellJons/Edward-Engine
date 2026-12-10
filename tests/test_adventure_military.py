@@ -454,6 +454,8 @@ class MilitaryTests(unittest.TestCase):
             self.assertFalse(result["publication_allowed"])
             self.assertEqual(snapshot(s)["packet"]["minute"],base["packet"]["minute"])
             self.assertEqual(result["visible"],[])
+            self.assertTrue(all(x["approval"] in (x["approval_record"].get("hash"),x["approval_record"].get("sha256"))
+                for x in result["steps"]))
             stopped=run_reviewed_sequence(base,boundary="player_decision",reviewer="fixture reviewer",
                 review=lambda *_:self.fail("Called reviewer at player boundary"),limit=5,scope="synthetic")["packet"]
             self.assertEqual(stopped["world"],base)
@@ -478,5 +480,36 @@ class MilitaryTests(unittest.TestCase):
             self.assertEqual(pending["status"],"psychology_proposal_pending")
             self.assertEqual(pending["world"],base)
             self.assertIsNotNone(pending["pending"])
+        finally:
+            close(s)
+
+
+    def test_world_sequence_stops_at_terminal_protagonist_without_review(self):
+        from scripts.native_session_rehearsal import initial,snapshot,close
+        from integrations.adventure_agenda import run_reviewed_sequence
+        from integrations.adventure_turn_review import prepare_successor
+        s=initial([])
+        try:
+            sim=s[0]
+            w=sim.ledger
+            physical=s[2].physical
+            physical.record_condition(id="integration-test-terminal-fever",actor=w.player_name,
+                kind="illness",origin="fixture: terminal illness",description="Fixture terminal condition.",
+                blocks=["walk"],prevents_movement=True,evidence="fixture reviewed condition",
+                min_recovery_minutes=120)
+            physical.record_condition_death(sim,id="integration-test-terminal-player",
+                condition="integration-test-terminal-fever",evidence="fixture reviewed terminal outcome",
+                scope="synthetic")
+            base=snapshot(s)
+            result=run_reviewed_sequence(base,boundary="continue_world",reviewer="fixture reviewer",
+                review=lambda *_:self.fail("No world continuation before successor choice"),
+                limit=8,scope="synthetic")["packet"]
+            self.assertEqual(result["status"],"successor_choice")
+            self.assertEqual(result["boundary"],"successor_choice")
+            self.assertEqual(result["world"],base)
+            self.assertEqual(result["steps"],[])
+            chosen=prepare_successor(base,successor="Mera",scope="synthetic")["packet"]
+            self.assertEqual(chosen["world"],base["sha256"])
+            self.assertFalse(chosen["controller_migrated"])
         finally:
             close(s)
