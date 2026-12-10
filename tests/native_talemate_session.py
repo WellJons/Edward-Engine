@@ -138,15 +138,12 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     with pytest.raises(ValueError):
         arc_revise(prev_context,context,arc,outcomes=bad,new_specs=[],reviewer="fixture",scope="synthetic")
     # Keep the actual active archive intact; plans have their own scene.
-    detached=persistence_scene_factory()
+    from talemate.tale_mate import Scene
+    detached=Scene()
     plan_id=store_private(detached,next_arc,scope="synthetic")
     assert get_plan(detached,plan_id).model_dump(mode="json")==next_arc["packet"]["plan"]
     assert not detached.history
     assert "plans" not in resumed.agent_state.get("director",{})
-    # The fixture factory rebinds global agents; restore them to the
-    # existing archived scene for the rest of the original test.
-    from conftest import bootstrap_scene
-    bootstrap_scene(resumed)
     from integrations.adventure_scene_quality import prepare,review,readout,CRITERIA
     qdraft=copy.deepcopy(draft)
     qdraft["history_hash"]=digest([first])

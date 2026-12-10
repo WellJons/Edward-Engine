@@ -14,8 +14,8 @@ class EngineCapabilityTests(unittest.TestCase):
         self.assertEqual(len(c["engines"]),2)
 
     def test_model_cannot_activate_candidate_or_choose_outside_need(self):
-        b=request("progression",scope="synthetic")
-        response={"request_hash":b["hash"],"choice":"character-progression","reason":"Existing native progression proposal path."}
+        b=request("disaster",scope="synthetic")
+        response={"request_hash":b["hash"],"choice":"wildfire","reason":"Existing native wildfire model, not yet integrated."}
         p=resolve(b,response)["packet"]
         self.assertEqual(p["status"],"integration_required")
         self.assertFalse(p["live_enabled"])
@@ -23,6 +23,16 @@ class EngineCapabilityTests(unittest.TestCase):
                     response|{"request_hash":"wrong"}):
             with self.assertRaises(ValueError): resolve(b,bad)
         with self.assertRaises(ValueError): request("progression",scope="canonical")
+
+    def test_progression_and_arc_adapters_are_not_live_activation(self):
+        for need,ident,module in (("progression","character-progression","integrations.adventure_talemate_progression"),
+                                 ("direction","arc-planning","integrations.adventure_talemate_arcs")):
+            b=request(need,scope="synthetic")
+            r=resolve(b,{"request_hash":b["hash"],"choice":ident,
+                "reason":"Use the existing synthetic reviewed adapter."})["packet"]
+            self.assertEqual(r["status"],"existing_adapter")
+            self.assertEqual(r["capability"]["adapter"],module)
+            self.assertFalse(r["live_enabled"])
 
     def test_existing_adapter_is_selected_without_hot_activation(self):
         b=request("npc_memory",scope="synthetic")
