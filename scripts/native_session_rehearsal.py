@@ -27,7 +27,7 @@ PRIVATE="REMOTE_PRIVATE_SESSION_478"
 REJECTED="UNREVIEWED_MOVEMENT_478"
 
 
-def factory(actions,*,model=None,embedder=None,diplomacy_fixture=False):
+def factory(actions,*,model=None,embedder=None,diplomacy_fixture=False,player_name="Diagnostic traveler"):
     from examples.adventure import runner,story_state
     from concordia.components.agent.human_act_component import HumanActComponent
     from integrations.adventure_emotions import make_emotional_adventure
@@ -36,7 +36,7 @@ def factory(actions,*,model=None,embedder=None,diplomacy_fixture=False):
             if "Putative Action by" in prompt:
                 line=next((x for x in prompt.splitlines()
                            if x.startswith("Putative Action by")), "")
-                if "Diagnostic traveler" in line:
+                if player_name in line:
                     if INVALID in line:
                         return json.dumps({"narrative_event":REJECTED,
                             "delta":{"move_to":"north","advance_minutes":15}})
@@ -59,6 +59,7 @@ def factory(actions,*,model=None,embedder=None,diplomacy_fixture=False):
     root=Path(__file__).resolve().parents[1]
     bible=story_state.WorldBible.from_json_path(
         str(root/"fixtures"/"adventure"/"frontier_station.json"))
+    bible.seed_npcs=[seed for seed in bible.seed_npcs if seed.name!=player_name]
     for seed in bible.seed_npcs:
         if seed.name=="Oren":
             seed.location_name="Watch House"
@@ -75,10 +76,11 @@ def factory(actions,*,model=None,embedder=None,diplomacy_fixture=False):
     sim=make_emotional_adventure(model=Model() if model is None else model,
         embedder=embedder,
         player_act_component=HumanActComponent(input_reader=reader),
-        bible=bible,scope="synthetic",physical_context=True)
+        bible=bible,scope="synthetic",physical_context=True,player_name=player_name)
     sim.ledger.expand_location("watch_house",description="Watch house",
                                exits={"west":"Storehouse","south":"River Station"})
-    sim.roster.hibernate_to_cold("Oren")
+    if sim.ledger.get_npc("Oren") is not None:
+        sim.roster.hibernate_to_cold("Oren")
     return sim
 
 
