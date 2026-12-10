@@ -1103,6 +1103,12 @@ class MilitaryTests(unittest.TestCase):
             q.add("Моряк","UNHEARD_SECRET_478",())
             self.assertEqual(q.get_all().get(name),["The stranger is nearby."])
             self.assertFalse(q.get_all().get("Моряк"))
+            with self.assertRaises(ValueError):
+                advance_world_step(sim,actor="Моряк",scope="synthetic")
+            with self.assertRaises(ValueError):
+                sim.play(max_steps=1,verbose=False)
+            self.assertEqual(sim.player_steps_completed,0)
+            self.assertEqual(sim.ledger.clock_minutes,0)
             def decisions(box):
                 return [{"id":r["id"],"source_hash":digest(r),"recipient":r["recipient"],
                     "decision":"deliver" if r["recipient"]==name else "omit",
@@ -1138,6 +1144,9 @@ class MilitaryTests(unittest.TestCase):
                 scope="synthetic",encounter=encounter)
             restored=resumed[0]._edward_reviewed_observations
             self.assertEqual(restored.snapshot(),inbox.snapshot())
+            self.assertEqual(resumed[0].observation_queue.get_all(),q.get_all())
+            with self.assertRaises(ValueError):
+                advance_world_step(resumed[0],actor="Моряк",scope="synthetic")
             self.assertNotIn("SECOND_PRIVATE_478",str(resumed[0].observation_queue.get_all()))
             self.assertIn("SECOND_PRIVATE_478",str(restored.snapshot()))
             self.assertEqual(resumed[0].player_steps_completed,0)
