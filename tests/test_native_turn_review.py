@@ -1002,6 +1002,9 @@ class NativeTurnReviewTests(unittest.TestCase):
             self._political_beat(w,"accept_offer" if accept else "decline_offer",recipient,
                 [{"npc_present":proposer}],
                 {"edward_answer":["make_offer",copy.deepcopy(terms),accept]},["edward-local-agreement"])
+        self._political_beat(w,"repudiate_offer",recipient,[{"npc_present":proposer}],
+            {"edward_repudiate":["make_offer",copy.deepcopy(terms),"accept_offer",recipient]},
+            ["edward-local-agreement"])
         return terms,key,digest(terms)
 
     def test_native_corrupt_offer_requires_two_choices_and_conserved_private_payment(self):
@@ -1022,6 +1025,8 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertEqual(w.to_dict()["world_facts"][key],"pending:"+h)
             self.assertEqual(res.ledger.stock("body:tarin","coin"),5)
             self.assertIn("Tarin proposes",str(sim.observation_queue.get_all().get("Oren",[])))
+            self.assertIn("3 coin",str(sim.observation_queue.get_all().get("Oren",[])))
+            self.assertIn("3 coin",self._political_offer(s,"Oren").call_to_action)
             self.assertNotIn("diagnostic_bribe",str(sim.observation_queue.get_all().get(w.player_name,[])))
             saved=snapshot(s)
             for mode in ("decline","insufficient","accept"):
@@ -1047,6 +1052,17 @@ class NativeTurnReviewTests(unittest.TestCase):
                 other=restore(json.loads(json.dumps(saved2)),factory=lambda:factory([]),scope="synthetic")
                 forks.append(other)
                 self.assertEqual(other[1].ledger.stock("body:oren","coin"),4 if mode=="accept" else 1)
+                if mode=="accept":
+                    self.assertTrue(self._political_has(other,"Oren","repudiate_offer"))
+                    self._political_execute(other,"Oren","repudiate_offer",native=True)
+                    self.assertEqual(other[0].ledger.to_dict()["world_facts"][key],"repudiated:"+h)
+                    self.assertEqual(other[1].ledger.stock("body:tarin","coin"),2)
+                    self.assertEqual(other[1].ledger.stock("body:oren","coin"),4)
+                    self.assertFalse(other[2].routes[("watch_house","storehouse")].open)
+                    self.assertIn("Oren repudiates",str(other[0].observation_queue.get_all().get("Tarin",[])))
+                    self.assertFalse(self._political_has(other,"Oren","repudiate_offer"))
+                else:
+                    self.assertFalse(self._political_has(other,"Oren","repudiate_offer"))
             self.assertEqual(res.ledger.stock("body:tarin","coin"),5)
         finally:
             for fork in reversed(forks): close(fork)
@@ -1061,6 +1077,13 @@ class NativeTurnReviewTests(unittest.TestCase):
         try:
             w=s[0].ledger
             terms,key,h=self._install_local_agreement(s,"treaty")
+            asset="road_watch_house_storehouse"
+            w.story.factions["watch"].assets.append(asset)
+            w.set_world_fact("edward.offscreen.mandate.watch."+asset,"Mera")
+            self._political_beat(w,"honor_agreement","Mera",
+                [{"mandate_is":["watch",asset,"Mera"]},{"fact_is":[key,"signed:"+h]}],
+                {"edward_road_order":["watch","watch_house","storehouse",False,True]},[])
+            self.assertFalse(self._political_has(s,"Mera","honor_agreement"))
             self.assertFalse(self._political_has(s,"Mera","accept_offer"))
             self._political_execute(s,"Tarin","make_offer",native=True)
             self.assertEqual(w.to_dict()["world_facts"][key],"pending:"+h)
@@ -1096,6 +1119,17 @@ class NativeTurnReviewTests(unittest.TestCase):
                 forks.append(other)
                 self.assertEqual(other[0].ledger.to_dict()["world_facts"][key],
                                  ("signed:" if mode=="accept" else "declined:")+h)
+                if mode=="accept":
+                    self.assertFalse(other[2].routes[("watch_house","storehouse")].open)
+                    self.assertTrue(self._political_has(other,"Mera","honor_agreement"))
+                    self._political_execute(other,"Mera","honor_agreement")
+                    self.assertTrue(other[2].routes[("watch_house","storehouse")].open)
+                    self._political_execute(other,"Mera","repudiate_offer",native=True)
+                    self.assertEqual(other[0].ledger.to_dict()["world_facts"][key],"repudiated:"+h)
+                    self.assertTrue(other[2].routes[("watch_house","storehouse")].open)
+                    self.assertEqual(other[0].ledger.story.factions["ferrymen"].standing["watch"],-1)
+                else:
+                    self.assertFalse(self._political_has(other,"Mera","honor_agreement"))
             self.assertEqual(w.to_dict()["world_facts"][key],"pending:"+h)
         finally:
             for fork in reversed(forks): close(fork)
