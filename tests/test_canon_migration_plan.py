@@ -10,7 +10,7 @@ from integrations.canon_migration_geography import prepare_geography,review_rout
 from integrations.canon_migration_physical import prepare_physical,review_profile,review_condition
 from integrations.canon_migration_plan import prepare_plan,plan_summary
 
-def fixture_inputs(*,include_economy=False):
+def fixture_inputs(*,include_economy=False,include_perception=False):
     data=physical_fixture()
     geography=geography_fixture()
     for k in ("places","factions","canon_place_bindings","canon_polity_bindings","canon_world_calibrations",
@@ -25,6 +25,9 @@ def fixture_inputs(*,include_economy=False):
     data["canon_world_records"]+=geography["canon_world_records"]
     data["travel_routes"]=[]
     data["actors"][2]["location"]="unconfirmed:clerk"
+    if include_perception:
+        data["actors"][1].setdefault("condition",{}).update(name_disclosed_to_ed=False,location_detail="fixture room")
+        data["canon_agent_grounding"][0]["speech_mode"]="ancient_language"
     for card in data["canon_character_state"]:
         card.update(identity={"Роль":"Fixture role "+card["actor"]},
                     drives={"Личная цель / желание":"Fixture goal "+card["actor"]},
