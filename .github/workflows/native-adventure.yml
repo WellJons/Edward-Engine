@@ -24,6 +24,12 @@ jobs:
         run: python -m pytest -n0 -q examples/adventure/story_state_test.py examples/adventure/story_director_test.py concordia/components/agent/human_act_component_test.py concordia/contrib/components/game_master/stock_flow_ledger_test.py concordia/contrib/components/game_master/numeric_time_test.py
       - name: Run our noncanonical Adventure world using upstream CLI
         run: python scripts/adventure.py playtest --steps 8
+      - name: Native Adventure clock and resource integration
+        env:
+          EDWARD_REQUIRE_NATIVE_CONCORDIA: "1"
+          PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
+          PYTHONHASHSEED: "0"
+        run: python -m unittest discover -s tests -p test_adventure_resources.py -v
       - name: Preserve diagnostic reports
         if: always()
         uses: actions/upload-artifact@v4
