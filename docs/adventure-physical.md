@@ -100,3 +100,56 @@ Original arbitrary NPC prose remains a known gap. A deterministic mock
 choice tests mechanism only; real Qwen and actual story state untouched.
 The report and two added native tests passed on 0c9a85f9; the expanded
 native choice/actual prompt assertions are separate subsequent CI coverage.
+
+
+## Opposed reactions, contact law and equipment availability
+
+Upstream review: original Concordia EventResolution accepts configurable
+model reasoning and optionally model-selected observers; it is not a
+structured physical adjudicator. Adventure FastSceneResolver still has
+a free-prose NPC path. NpcRecord has no physical equipment/injury model,
+and native player_inventory is qualitative. Reuse original NPC CHOICE,
+ReportFunction, StockFlowLedger/Recipe and reviewed transfer instead
+of introducing a second agent, inventory, clock or universal HP formula.
+
+A primary reviewed attempt can now receive one response linked to its
+actual target, place and minute. NPC reaction uses the original choice
+component with only a trusted visible cue and its own eligible abilities.
+No opposing ability code, private evidence or stock is sent to the
+defender. A reaction consumes its own cost through the existing attempt.
+Decline/no available technique records a response without spending stock.
+A distinct one-shot human response permission protects the player's
+explicit action or decline. Exact receipt replay does not repeat costs.
+An incoming attempt cannot be answered after injury, departure or time
+advance, and a response is not a second primary attack or counterstrike.
+
+InteractionRule is narrow authored data: exact participants and
+techniques, explicitly verified condition references and source label,
+one outcome (blocked/avoided/contact/partial_contact). No matching
+rule means needs review, not automatic hit; ambiguity is rejected.
+Explicit reviewed outcome remains a fallback. Only confirmed contact
+permits separate reviewed injury after a response. Blocking/avoidance
+cannot be overwritten by a conflicting result or injury. Combined
+checkpoint restores reactions, outcomes and referenced original attempts;
+inconsistent references and contradictory injuries are rejected. An
+unresolved response cannot be saved after leaving its stopped boundary.
+This is not yet a full combat loop: no universal probability, automatic
+geometry, source hash verification, autonomous contact evidence, lethal
+resolution, elapsed sub-minute time, unseen-attack/reflex rules or
+witness projection. Rules and factual cues are trusted caller inputs.
+
+Physical ability profiles optionally accept requires_stock (positive
+minimum possession from the same authoritative holder). This is
+nonconsumptive: stamina/mana still use Recipe costs; required equipment
+is not consumed unless explicitly listed as a cost. A reviewed native
+transfer of an item out of a holder invalidates dependent techniques.
+Retrieval can restore eligibility, subject to injury/resources.
+No independent disarmed flag. Availability is not a verified worn slot,
+durability, reach or armor protection; the trusted caller still establishes
+actual disarm and retrieval, with no automatic transfer from narrative.
+
+CI 8fae95e1: native opposed choice, cue privacy, declined exhausted
+defense, ambiguous/missing law, blocked injury, actual contact and
+separately reviewed injury, exact human response and combined restore
+passed in the dedicated Adventure suite. Equipment tests are separate
+coverage on c4b16d62; no real LLM, canon or production changes.
