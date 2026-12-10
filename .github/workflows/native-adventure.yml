@@ -133,6 +133,10 @@ jobs:
         run: |
           git apply --check --unidiff-zero ../../patches/concordia-terminal-npc.patch
           git apply --unidiff-zero ../../patches/concordia-terminal-npc.patch
+      - name: Verify installed profile and idempotent installer
+        run: |
+          python scripts/external_engines.py check-adventure
+          python scripts/external_engines.py prepare-adventure
       - name: Native reviewed abilities, injuries, recovery and terminal NPC lifecycle
         env:
           EDWARD_REQUIRE_NATIVE_CONCORDIA: "1"
