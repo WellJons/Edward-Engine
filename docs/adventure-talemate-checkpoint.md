@@ -426,3 +426,55 @@ and model replacement. Actual inference and latency not measured.
 General engine tests 48538432881 passed. Latest full native cross-engine
 CI 48538687879 is pending at this writing; do not claim long recall
 is qualified before the run succeeds.
+
+
+### Identity-preserving semantic recall and causal storylet gate
+
+Latest follow-up native runs 48538432746 and 48538687879 failed the
+exact long-recall assertion despite the earlier 48538154031 pass.
+The native multi_query merge compares MemoryDocument strings, which
+is insufficient for distinct equal-text historical facts. The recall
+adapter now calls the original audience-scoped memory.get inside
+audience_operation, with bounded candidate count (up to 128 per cue),
+distance/source-ID ordering, and per-cue round-robin merge. Dedup is
+by native document ID; the existing strict budget and approved source
+checks remain. No second vector store. Native run 48558684021 reached
+the subsequent batching test, proving the old-source and recent-dedup
+assertions passed in its ordinary session. Its failure was the test
+comparing NumPy arrays via ==; corrected with NumPy array assertions
+in dba3a1ad. Full normal and rollover qualification on the final code
+remains pending (48559320370).
+
+Upstream dramaturgy audit: pinned examples/adventure/story_state.py
+provides Truth, Clue, Storylet, native preconditions (fact_is,
+clue_discovered, npc_present, relationship_contains, clock_between,
+fired_count_lt etc.) and effects; StoryDirector.eligible/pick/fire_storylet
+and on_delta own the actual causal state. No new plot engine is needed.
+Original on_delta can infer an offered beat from words, fall back to
+an offered payoff/climax/clue_gate even if not represented, and accept
+a reported ID without revalidating its eligibility. It also appends
+key specifics from the authored beat to the journal. Guarded profile
+changes only this foreground storylet acknowledgment seam: explicit
+model proposal beat_used must identify an offered, currently eligible
+native storylet, in the actual active location, for the player
+foreground resolution. No forced fallback, automatic keyword inference,
+special upstream ending remap, or supplementary beat-specific journal
+text. Once-only constraints remain native. Underlying unguarded behavior
+unchanged. Warm and clock storylet paths and other native clue inference
+are NOT yet qualified by this change. An eligible explicit beat is a
+candidate world mutation, not proof it truly happened or that player
+consent exists; existing staged director semantic approval still
+required. Do not equate this with automatic semantic review or a
+complete dramatic system.
+
+Actual native regression in test_native_turn_review.py uses an
+authored synthetic promise, fact_is, location_is and npc_present,
+then tests missing prerequisite, offer without explicit acknowledgment,
+unoffered ID, NPC foreground acknowledgment, cancelled prerequisite,
+eligible explicit proposal and once-only state. Reuses native
+StoryDirector and fact storage, no separate thread authority. Adjusted
+later scheduled-journey hunk offset for the pinned patch profile.
+CI 48559320436 pending. No canon/world database/PC changes. Next:
+confirm both CI results, establish source-linked thread setup from
+actual approved narrative and audit independent off-screen storylet
+effects and hidden clue disclosure before introducing canonical arcs.
