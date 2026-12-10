@@ -94,18 +94,25 @@ def _present(world,actor,location):
     return npc
 
 
-def _present_mandate(world,faction,asset,actor,location):
-    o=_offscreen()
+def present_asset_actor(world,faction,asset,actor,location):
     npc=_present(world,actor,location)
     fac=world.story.factions.get(faction)
-    if (npc is None or npc.faction!=faction or fac is None or asset not in fac.assets
-        or world.to_dict()["world_facts"].get(o._mandate_key(faction,asset))!=actor):
+    return bool(npc is not None and npc.faction==faction and fac is not None and asset in fac.assets)
+
+
+def present_control(world,faction,asset,actor,location):
+    if not present_asset_actor(world,faction,asset,actor,location):
         return False
-    if asset.startswith("road_"):
-        routes=world._edward_route_binding
-        actual={"road_"+a+"_"+b for a,b in routes.routes if a==location}
-        return asset in actual and o._effective_controller(world,faction,asset)==actor
-    return True
+    routes=world._edward_route_binding
+    actual={"road_"+a+"_"+b for a,b in routes.routes if a==location}
+    return asset in actual and _offscreen()._effective_controller(world,faction,asset)==actor
+
+
+def _present_mandate(world,faction,asset,actor,location):
+    o=_offscreen()
+    return (present_asset_actor(world,faction,asset,actor,location)
+        and world.to_dict()["world_facts"].get(o._mandate_key(faction,asset))==actor
+        and (not asset.startswith("road_") or present_control(world,faction,asset,actor,location)))
 
 
 def _parties(world,t,location):
@@ -323,7 +330,7 @@ def review_death_notice(sim,*,deceased,viewer,evidence,scope):
     with world.lock:
         routes=getattr(world,"_edward_route_binding",None)
         receipt=routes.physical.death(deceased) if routes and routes.physical else None
-        if receipt is None or not _offscreen()._local_actor(world,viewer,receipt.place):
+        if receipt is None or not _present(world,viewer,receipt.place):
             raise ValueError("No current local reviewed terminal receipt and living viewer")
         key="edward.offscreen.death_notice."+receipt.id
         old=world.to_dict()["world_facts"].get(key)
