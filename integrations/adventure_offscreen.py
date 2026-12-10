@@ -34,7 +34,7 @@ def _allowed(beat,npc):
     return _fact_transitions(beat,npc.location_id) and all(
         next(iter(c)) in ("location_is","npc_present","npc_absent","npc_tier",
             "fact_is","fired_count_lt","clock_minute_gte","clock_minute_lt",
-            "stock_at_least","stock_below","shipment_delivered","mandate_is") for c in beat.preconditions)
+            "stock_at_least","stock_below","shipment_delivered","mandate_is","control_is") for c in beat.preconditions)
 
 
 def _fact_transitions(beat,location):
@@ -64,7 +64,7 @@ def _fact_transitions(beat,location):
             elif not _ship_shape(effect["edward_ship"]):
                 return False
             continue
-        if "edward_road_order" in effect or "edward_diplomatic_stance" in effect:
+        if "edward_road_order" in effect or "edward_diplomatic_stance" in effect or "edward_control_handover" in effect:
             political+=1
             if political>1 or beat.trigger!="warm":
                 return False
@@ -76,7 +76,7 @@ def _fact_transitions(beat,location):
         pair=effect["set_fact"]
         if (not isinstance(pair,(list,tuple)) or len(pair)!=2
             or not all(isinstance(s,str) and s.strip()==s and 0<len(s)<=120 for s in pair)
-            or not _FACT.fullmatch(pair[0]) or pair[0].startswith("edward.offscreen.mandate.")
+            or not _FACT.fullmatch(pair[0]) or pair[0].startswith(("edward.offscreen.mandate.","edward.offscreen.control."))
             or pair[0] not in expected
             or pair[0] in changed or pair[1]==expected[pair[0]]):
             return False
@@ -92,9 +92,20 @@ def _valid_id(s):
     return isinstance(s,str) and bool(_ID.fullmatch(s))
 
 
-def mandate_is(world,value,location,npc_name):
-    # Mandates are trusted current native facts, established separately
-    # from the proposed act. Membership alone never confers authority.
+def _control_key(faction,asset):
+    return "edward.offscreen.control."+faction+"."+asset
+
+
+def _willing_key(faction,asset):
+    return "edward.offscreen.willing."+faction+"."+asset
+
+
+def _effective_controller(world,faction,asset):
+    facts=world.to_dict()["world_facts"]
+    return facts.get(_control_key(faction,asset),facts.get(_mandate_key(faction,asset)))
+
+
+def _authority_actor(world,value,location,npc_name):
     if (not isinstance(value,(list,tuple)) or len(value)!=3
         or not _valid_id(value[0]) or not _valid_id(value[1])
         or not isinstance(value[2],str) or not value[2].strip()
@@ -104,11 +115,69 @@ def mandate_is(world,value,location,npc_name):
     npc=_local_actor(world,actor,location)
     fac=world.story.factions.get(faction)
     return bool(npc is not None and npc.faction==faction and fac is not None
-        and asset in fac.assets
-        and world.to_dict()["world_facts"].get(_mandate_key(faction,asset))==actor)
+                and asset in fac.assets)
+
+
+def mandate_is(world,value,location,npc_name):
+    # A title is not enough to issue a physical order after loss of control.
+    if not _authority_actor(world,value,location,npc_name):
+        return False
+    faction,asset,actor=value
+    return (world.to_dict()["world_facts"].get(_mandate_key(faction,asset))==actor
+            and (not asset.startswith("road_")
+                 or _effective_controller(world,faction,asset)==actor))
+
+
+def control_is(world,value,location,npc_name):
+    if not _authority_actor(world,value,location,npc_name):
+        return False
+    faction,asset,actor=value
+    return asset.startswith("road_") and _effective_controller(world,faction,asset)==actor
+
+
+def _claim_receipt(world,beat_id,faction,asset,claimant,location):
+    """Independent, completed, local acceptance by the proposed successor."""
+    beat=world.story.storylets.get(beat_id)
+    key=_willing_key(faction,asset)
+    if (beat is None or beat.trigger!="warm" or not beat.once
+        or "edward-accept-control" not in beat.tags
+        or {"npc_present":claimant} not in beat.preconditions
+        or {"location_is":location} not in beat.preconditions
+        or beat.effects!=[{"set_fact":[key,claimant]}]
+        or world.story.fired.get(beat_id,0)!=1
+        or world.to_dict()["world_facts"].get(key)!=claimant):
+        return False
+    if not any(f["storylet_id"]==beat_id and f["source"]==claimant
+               for f in world.story.fired_log):
+        return False
+    # The receipt is private native journal evidence. Missing/evicted
+    # evidence fails closed. Authored text alone cannot confer control.
+    for entry in reversed(world.get_narrative_log()):
+        if (entry["kind"]!="offscreen_resolution" or entry["actor"]!=claimant
+            or entry["location_id"]!=location):
+            continue
+        data=json.loads(entry["text"])
+        if data.get("beat")==beat_id:
+            return any(x["fact"]==key and x["after"]==claimant for x in data["changes"])
+    return False
 
 
 def _political_shape(effect,location,beat):
+    if "edward_control_handover" in effect:
+        value=effect["edward_control_handover"]
+        if (not isinstance(value,(list,tuple)) or len(value)!=6
+            or not _valid_id(value[0]) or not _valid_id(value[1])
+            or not value[1].startswith("road_")
+            or any(not isinstance(x,str) or not x.strip() or len(x)>120 for x in value[2:4])
+            or value[2]==value[3] or not _valid_id(value[4])
+            or value[5] not in ("control","lawful")):
+            return False
+        faction,asset,incumbent,claimant,_,mode=value
+        auth="mandate_is" if mode=="lawful" else "control_is"
+        conditions=[c for c in beat.preconditions if "mandate_is" in c or "control_is" in c]
+        return (conditions==[{auth:[faction,asset,incumbent]}]
+                and {"npc_present":incumbent} in beat.preconditions
+                and {"npc_present":claimant} in beat.preconditions)
     if "edward_road_order" in effect:
         value=effect["edward_road_order"]
         if (not isinstance(value,(list,tuple)) or len(value)!=5
@@ -131,7 +200,8 @@ def _political_shape(effect,location,beat):
             return False
         faction=value[0]
         asset="diplomacy"
-    mandates=[c["mandate_is"] for c in beat.preconditions if "mandate_is" in c]
+    keys=("mandate_is","control_is") if "edward_road_order" in effect else ("mandate_is",)
+    mandates=[c[k] for c in beat.preconditions for k in keys if k in c]
     return (len(mandates)==1 and isinstance(mandates[0],(list,tuple))
         and len(mandates[0])==3 and list(mandates[0][:2])==[faction,asset]
         and {"npc_present":mandates[0][2]} in beat.preconditions)
@@ -143,9 +213,21 @@ def _political_plan(world,beat,source,location):
     if not effects:
         return None
     effect=effects[0]
-    mandate=next(c["mandate_is"] for c in beat.preconditions if "mandate_is" in c)
-    if not mandate_is(world,mandate,location,source):
+    auth=next((k,c[k]) for c in beat.preconditions for k in ("mandate_is","control_is") if k in c)
+    if not (mandate_is if auth[0]=="mandate_is" else control_is)(world,auth[1],location,source):
         return False
+    if "edward_control_handover" in effect:
+        faction,asset,incumbent,claimant,claim_beat,mode=effect["edward_control_handover"]
+        if (incumbent!=source or not _authority_actor(world,[faction,asset,claimant],location,claimant)
+            or not _claim_receipt(world,claim_beat,faction,asset,claimant,location)):
+            return False
+        title=world.to_dict()["world_facts"].get(_mandate_key(faction,asset))
+        if not title or (mode=="lawful" and title!=incumbent):
+            return False
+        return {"kind":"control_handover","faction":faction,"asset":asset,
+                "mode":mode,"before":incumbent,"after":claimant,
+                "title_before":title,"title_after":claimant if mode=="lawful" else title,
+                "claim_receipt":claim_beat}
     if "edward_road_order" in effect:
         faction,origin,target,before,after=effect["edward_road_order"]
         routes=getattr(world,"_edward_route_binding",None)
@@ -167,7 +249,13 @@ def _political_plan(world,beat,source,location):
 
 
 def _apply_political(world,plan):
-    if plan["kind"]=="road_order":
+    if plan["kind"]=="control_handover":
+        faction,asset=plan["faction"],plan["asset"]
+        world.set_world_fact(_control_key(faction,asset),plan["after"])
+        if plan["mode"]=="lawful":
+            world.set_world_fact(_mandate_key(faction,asset),plan["after"])
+        world.set_world_fact(_willing_key(faction,asset),"consumed")
+    elif plan["kind"]=="road_order":
         world._edward_route_binding.set_open(plan["origin"],plan["destination"],plan["after"])
     else:
         # Native shift_inter_faction is reciprocal and may trigger an
