@@ -206,3 +206,46 @@ CI at 4ca07fb6: 16 original upstream reflex tests and 10 physical integration
 tests passed. The subsequent dispatch hardening and directed witness path
 have separate CI on 5a81abbd and f57d8551 respectively.
 All tests and fixtures are synthetic, not actual canon or real-model play.
+
+
+## Reviewed terminal NPC lifecycle
+
+Upstream audit: the pinned Adventure NpcTier contains HOT/WARM/COLD only;
+RosterManager.hibernate_to_cold already archives original entity memory,
+serializes state and removes active access. Rebalancing and cold routines
+can reactivate COLD, so hibernation alone is not death. Native
+interrupt_scheduling.EntityScheduler exposes mask, timer and pending
+observation controls, not terminal identity removal. Reuse these APIs
+instead of another roster, scheduler or character registry.
+
+The opt-in `patches/concordia-terminal-npc.patch` extends the original
+NpcTier with DEAD, keeps the original persisted NpcRecord and exposes
+archived identities via all_npcs(include_deceased=True). Active
+all_npcs/npcs_at_location, hot/warm promotion, rehydration, spawn, direct
+movement and structured action resolution exclude terminal NPCs. Existing
+native cold memory archives are retained. The frontier name list reserves
+deceased identities, so the same identity cannot be generated again.
+
+PhysicalBinding.record_death is a trusted stopped synthetic boundary:
+confirmed harmful contact, a linked separately reviewed active injury,
+same actual place/minute and explicit terminal evidence are required.
+No automatic death inferred from prose or a numerical damage score.
+Native hibernation archives memory, then the native tier changes to DEAD.
+Native access, warm timer/mask, pending events and observation queue are
+cleared. New physical actions, injury/recovery, encounter targeting and
+new witness acquisition reject deceased NPCs. Reviewed terminal receipts
+are idempotent and cross-checked against the native tier at checkpoint and
+restore; historical attempts and memories remain intact. Native directed
+transport discards new arrivals to deceased mapped recipients. New
+courier dispatch/contact excludes deceased actors; death with active
+courier custody is rejected pending explicit mission disposition.
+
+Limits: NPCs only; no player death, resurrection, corpse inventory,
+funeral/inheritance, death during transit, or automatic interruption of
+live LLM workers. Caller must quiesce workers; no arbitrary model write.
+No automatic public announcement: witnesses still require confirmed
+perception. Old archived knowledge is director-only, not a live NPC
+prompt. A DEAD record is not a visible corpse in the active roster.
+Canonical mortality and migration remain disabled. The dedicated native
+CI applies the patch after the existing scheduled journey profile and
+exercises native roster, memory, movement, restore and action guards.
