@@ -171,7 +171,7 @@ def advance_timed(director):
             return []
         pool=[]
         for beat in world.story.storylets.values():
-            if beat.trigger!="doom":
+            if beat.trigger!="doom" or world.story.fired.get(beat.id,0)>0:
                 continue
             spec=_timed_location(world,beat)
             if spec is not None and spec[1]<=world.clock_minutes:
