@@ -96,3 +96,61 @@ semantic review or atomic multi-store publication. The elapsed time
 message represents the difference between reviewed boundaries, not exact
 subscene action timing. The fixed fixture cannot establish narrative
 quality, autonomous offscreen macro behavior, or model performance.
+
+
+## Individually reviewed native turn (2026-12-10)
+
+Reuse the same pinned AdventureSimulation.play, HumanActComponent,
+combined checkpoint, journal projection and Talemate native archive.
+`scripts.native_turn` exposes separate synthetic propose/approve operations.
+The former creates a disposable native session from a fresh fixture or
+a copy of an approved paired checkpoint, admits exactly one explicit
+human action, optionally authorizes an exact user-requested destination,
+runs the native loop and synchronizes the existing macro clock.
+Rejected native route proposals cannot become candidates. Neither the
+previous save nor the live story is modified. No extra world simulator.
+
+The sealed private candidate contains the actual complete native world,
+the previous pair hash and exact projected candidate consequences. It
+requires the complete prior player-action sequence and unchanged prior
+native journal prefix; journal eviction is refused. Entry kinds are
+not proof of perception. `approve` requires the entire reviewed
+candidate world hash, individually reviewed consequence ID/hash pairs
+and an explicit review evidence reference. It reuses the same
+`_reviewed_log_turn` projection as the original live exporter.
+An approval is not a pair or a publication. `archive_candidate`
+validates the candidate, approval and base, then uses the existing
+native first/archive or restored/append scene paths to produce the
+new pair. The existing message IDs must match the base. Other scene
+changes are not automatically accepted.
+
+`review_draft` separately binds exact narrator output to the reviewed
+turn. Player action is verbatim, native NPC resolution is verbatim,
+block identities/order are checked, and a trusted semantic reviewer
+must approve the exact draft hash. `approved_readout` supplies prose
+only if the latest sealed native pair matches that receipt. The source
+archive remains authoritative; this does not add a separate story engine
+or automatically publish text. An integrity hash is not independent
+semantic review or authentication.
+
+Local commands (run in the prepared Concordia environment):
+`python -m scripts.native_turn propose --fixture --action "Inspect the ferry gate." --out external-runtime/candidate.json`
+and `python -m scripts.native_turn approve --candidate external-runtime/candidate.json --world-hash REVIEWED_WORLD_SHA --entry ID:REVIEWED_ENTRY_SHA --evidence REVIEW_REFERENCE --out external-runtime/approval.json`.
+Both accept --base for a fixture continuation. For a fresh actual
+local-model turn replace --fixture with --model and --embedding-model
+using already-installed local Ollama names. Real-model continuation is
+not enabled yet: the saved model/embedding configuration needs binding
+and validation. New real candidate checkpoints are marked to prevent
+restoring their memories through the fixture continuation command.
+No real model is invoked in CI. The CLI has no direct standalone
+Talemate archive/narrator worker yet; native archive and real template
+rendering are exercised inside the existing isolated Talemate test
+harness. No production interactive UI or automatic semantic reviewer.
+
+Native individual-turn tests passed on 299da415 (48515594561).
+The same commit passed the cross-engine suite with approved candidate
+archival and third-turn restore (48515594716). Further coverage adds
+first-turn archive, sealed readout, actual narrator draft review and
+third-turn staging through the new individual-turn API. The final
+expanded CI is separate. All fixtures are noncanonical, bounded to
+eight turns, and no private story data is imported.
