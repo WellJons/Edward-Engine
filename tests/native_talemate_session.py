@@ -143,7 +143,11 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     class CueEmbedding(EmbeddingFunction):
         def __init__(self): pass
         def __call__(self,input):
-            return [[1.,0.] if any(k in t.lower() for k in ("brass hinge","ferry chain")) else [0.,1.] for t in input]
+            # Hinge is the strongest match; other ferry references
+            # remain nearby, while mundane reports are orthogonal.
+            return [[1.,0.,0.] if "brass hinge" in t.lower()
+                    else [0.8,0.6,0.] if "ferry" in t.lower()
+                    else [0.,0.,1.] for t in input]
         @staticmethod
         def build_from_config(config): return CueEmbedding()
         @staticmethod
@@ -199,7 +203,8 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     seen.clear()
     draft2=await render_local(current,model="diagnostic",max_context=4096,
                               context=context2,embedding_function=CueEmbedding())
-    assert any(s["entry_id"]==first["packet"]["consequences"][0]["id"] for s in draft2["recalled_sources"]), draft2["recalled_sources"]
+    target=next(e for e in first["packet"]["consequences"] if e["text"]=="The gate has a brass hinge.")
+    assert any(s["entry_id"]==target["id"] for s in draft2["recalled_sources"]), (target,draft2["recalled_sources"])
     assert seen and all("The gate has a brass hinge." in prompt for prompt in seen)
     assert all("PRIVATE_ARCHIVE_FILLER" not in prompt and "REMOTE_PRIVATE_SESSION_478" not in prompt for prompt in seen)
     if os.getenv("EDWARD_SESSION_OUTPUT"):
