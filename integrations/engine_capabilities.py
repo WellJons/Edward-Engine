@@ -36,6 +36,20 @@ _ROWS=(
  ("comfyui","talemate","src/talemate/agents/visual/backends/comfyui.py","Backend","presentation","candidate",None,"Future local UI illustration; separate permission for service configuration."),
  ("voice-library","talemate","src/talemate/agents/tts/voice_library.py","load_scene_voice_library","presentation","candidate",None,"Future voice presentation, not character knowledge."),
 )
+# Fixed upstream test suites, selected by trusted repository code.
+# These prove only the particular original behavior in the named suite.
+_QUALIFY={
+ "trade":("examples/deep_time/world/trade_test.py",),
+ "treaties":("examples/deep_time/world/treaties_test.py",),
+ "wildfire":("examples/deep_time/world/fire_test.py",),
+ "polity-crises":("examples/deep_time/crises_test.py",),
+ "forecast":("examples/deep_time/forecast_test.py",),
+ "auto-direction":("tests/test_director_auto_direct.py",),
+ "arc-planning":("tests/test_director_plan_mixin.py","tests/test_plan_expand.py"),
+ "editor-checks":("tests/test_editor_decision_checks.py",),
+ "character-progression":("tests/test_character_progression_suggestions.py",),
+ "layered-history":("tests/test_layered_history.py","tests/test_layered_history_mixin.py"),
+}
 NEEDS=tuple(sorted({r[4] for r in _ROWS}))
 _ALLOWED={
  "concordia":("concordia/components/","concordia/contrib/components/","concordia/prefabs/","concordia/environment/","examples/adventure/","examples/deep_time/","examples/concordia_island/"),
@@ -47,6 +61,8 @@ def _seal(p):
 
 def catalog():
     rows=[dict(zip(("id","engine","path","symbol","need","state","adapter","boundary"),r)) for r in _ROWS]
+    for row in rows:
+        row["upstream_tests"]=list(_QUALIFY.get(row["id"],()))
     return _seal({"scope":"synthetic","engines":{k:v["commit"] for k,v in LOCK.items()},
         "patch_profile":{p.name:__import__("hashlib").sha256(p.read_bytes()).hexdigest() for p in ADVENTURE_PATCHES},
         "capabilities":rows})
@@ -142,3 +158,93 @@ def ask_astra(client,need,*,scope,timeout=45):
         return resolve(b,client.json_result(ident,timeout=timeout))
     except ProviderPending:
         return {"status":"pending","request_id":ident,"live_enabled":False}
+
+
+def _qualification_counts(path):
+    import xml.etree.ElementTree as ET
+    root=ET.parse(path).getroot()
+    cases=list(root.iter("testcase"))
+    counts={"passed":0,"failed":0,"skipped":0}
+    seen=set()
+    for c in cases:
+        key=(c.get("classname"),c.get("name"))
+        if not all(key) or key in seen:
+            raise ValueError("Invalid or duplicate qualification test receipt")
+        seen.add(key)
+        if c.find("failure") is not None or c.find("error") is not None:
+            counts["failed"]+=1
+        elif c.find("skipped") is not None:
+            counts["skipped"]+=1
+        else:
+            counts["passed"]+=1
+    if not cases:
+        raise ValueError("No executed upstream test cases")
+    return counts
+
+def qualify(capability,*,scope,python=None,timeout=300):
+    """Run only named original tests in the existing isolated environment.
+
+    Python path is a trusted host setting, never part of a model response.
+    No installing dependencies, no credentials, no shell or live checkpoint.
+    Successful upstream tests do not activate an adapter or claim live safety.
+    """
+    import contextlib
+    import sys
+    import tempfile
+    from pathlib import Path
+    from scripts.external_engines import check,concordia_python
+    from scripts.native_session import talemate_python,worker_env
+    if scope!="synthetic" or capability not in _QUALIFY:
+        raise ValueError("No registered upstream qualification suite")
+    if type(timeout) is not int or not 1<=timeout<=1800:
+        raise ValueError("Invalid diagnostic timeout")
+    c=catalog()
+    row=next(r for r in c["packet"]["capabilities"] if r["id"]==capability)
+    engine=row["engine"]
+    tests=_QUALIFY[capability]
+    root=ROOT/LOCK[engine]["path"]
+    py=Path(python or (concordia_python() if engine=="concordia" else talemate_python())).absolute()
+    if not py.is_file():
+        raise FileNotFoundError("Install the appropriate native test environment first")
+    with contextlib.redirect_stdout(sys.stderr):
+        check()
+    source=inspect_source(engine,row["path"])
+    if row["symbol"] not in source["functions"]+[x["name"] for x in source["classes"]]:
+        raise ValueError("Pinned capability symbol missing")
+    # Use only the original registered module paths. No model-selected pytest
+    # options or arbitrary imports. Native dependencies must already exist.
+    with tempfile.TemporaryDirectory(prefix="edward-capability-") as directory:
+        report=Path(directory)/"junit.xml"
+        run=subprocess.run([str(py),"-m","pytest","-o","addopts=","-p","no:cacheprovider",
+            "-q","--junitxml",str(report),*tests],cwd=root,
+            env=worker_env(root),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+            timeout=timeout,check=False,text=True,encoding="utf-8",errors="replace")
+        counts=_qualification_counts(report) if report.is_file() else {"passed":0,"failed":0,"skipped":0}
+    with contextlib.redirect_stdout(sys.stderr):
+        check()
+    if catalog()!=c:
+        raise ValueError("Capability catalog changed during qualification")
+    ok=run.returncode==0 and counts["passed"]>0 and counts["failed"]==counts["skipped"]==0
+    return _seal({"scope":scope,"catalog_hash":c["hash"],"capability":capability,
+        "engine":engine,"commit":LOCK[engine]["commit"],"source_hash":source["source_hash"],
+        "tests":list(tests),"counts":counts,"exit_code":run.returncode,
+        "status":"upstream_tests_passed" if ok else "upstream_tests_not_qualified",
+        "integration_verified":False,"live_enabled":False})
+
+def qualify_selection(brief,selection,*,python=None,timeout=300):
+    """Revalidate the selected catalog entry before automatic diagnostics."""
+    b=brief["packet"]
+    if brief!=request(b["need"],scope=b["scope"]):
+        raise ValueError("Stale capability request")
+    p=selection["packet"]
+    if (digest(p)!=selection.get("hash") or p.get("request_hash")!=brief["hash"]
+        or p.get("status") not in ("existing_adapter","integration_required")):
+        raise ValueError("Expected exact capability selection")
+    expected=resolve(brief,{"request_hash":brief["hash"],
+        "choice":p["capability"]["id"],"reason":p["reason"]})
+    if expected!=selection:
+        raise ValueError("Changed capability selection")
+    ident=p["capability"]["id"]
+    if ident not in _QUALIFY:
+        return _seal({"status":"no_registered_test_suite","capability":ident,"live_enabled":False})
+    return qualify(ident,scope=b["scope"],python=python,timeout=timeout)

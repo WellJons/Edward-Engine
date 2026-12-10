@@ -1,7 +1,7 @@
 """Read-only pinned engine discovery and Astra capability routing."""
 import argparse
 import json
-from integrations.engine_capabilities import (catalog,discover,inspect_source,verify_catalog,request,ask_astra,NEEDS)
+from integrations.engine_capabilities import (catalog,discover,inspect_source,verify_catalog,request,ask_astra,qualify,qualify_selection,NEEDS)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -18,20 +18,30 @@ def main():
     i.add_argument("path")
     r=sub.add_parser("request")
     r.add_argument("need",choices=NEEDS)
+    q=sub.add_parser("qualify")
+    q.add_argument("capability")
+    q.add_argument("--python")
+    q.add_argument("--timeout",type=int,default=300)
     a=sub.add_parser("astra-select")
     a.add_argument("need",choices=NEEDS)
     a.add_argument("--bridge",required=True)
     a.add_argument("--timeout",type=int,default=45)
+    a.add_argument("--qualify",action="store_true",help="Run the selected fixed upstream test suite, if registered")
     args=parser.parse_args()
     if args.command=="catalog": result=catalog()
     elif args.command=="verify": result=verify_catalog()
     elif args.command=="discover": result=discover(args.engine,prefix=args.prefix,offset=args.offset,limit=args.limit)
     elif args.command=="inspect": result=inspect_source(args.engine,args.path)
     elif args.command=="request": result=request(args.need,scope="synthetic")
+    elif args.command=="qualify":
+        result=qualify(args.capability,scope="synthetic",python=args.python,timeout=args.timeout)
     else:
         from providers.astra.client import AstraClient
         if not 0<=args.timeout<=180: parser.error("timeout must be 0..180")
         result=ask_astra(AstraClient(args.bridge),args.need,scope="synthetic",timeout=args.timeout)
+        if args.qualify and result.get("packet",{}).get("status") in ("existing_adapter","integration_required"):
+            result={"selection":result,"qualification":qualify_selection(
+                request(args.need,scope="synthetic"),result)}
     print(json.dumps(result,ensure_ascii=False,indent=2))
 
 if __name__=="__main__":

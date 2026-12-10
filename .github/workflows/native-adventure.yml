@@ -18,6 +18,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: python scripts/external_engines.py check
+      - name: Verify pinned capability catalog symbols without importing upstream code
+        run: python -m scripts.engine_capabilities verify
       - run: python -m pip install -e ./vendor/concordia pytest-xdist
       - name: Upstream world, director, autonomous playtests and human input tests
         working-directory: vendor/concordia
@@ -47,6 +49,11 @@ jobs:
         run: python -m unittest discover -s tests -p test_adventure_transport.py -v
       - name: Install Deep Time scenario data dependency
         run: python -m pip install PyYAML
+      - name: Qualify original unused disaster and treaty capabilities
+        run: |
+          python -m scripts.engine_capabilities qualify wildfire --python "$(command -v python)" > "$RUNNER_TEMP/wildfire-capability.json"
+          python -m scripts.engine_capabilities qualify treaties --python "$(command -v python)" > "$RUNNER_TEMP/treaties-capability.json"
+          python -c "import json,os,pathlib; p=pathlib.Path(os.environ['RUNNER_TEMP']); assert all(json.loads((p/(x+'-capability.json')).read_text())['packet']['status']=='upstream_tests_passed' for x in ('wildfire','treaties'))"
       - name: Native Deep Time macro-economy and geography tests
         working-directory: vendor/concordia
         run: python -m pytest -n0 -q examples/deep_time/world/civ_test.py examples/deep_time/world/settlements_test.py examples/deep_time/world/trade_test.py

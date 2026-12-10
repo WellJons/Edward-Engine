@@ -8,6 +8,9 @@ on:
       - 'integrations/adventure_*.py'
       - 'integrations/concordia_*.py'
       - integrations/talemate_provider.py
+      - integrations/engine_capabilities.py
+      - scripts/engine_capabilities.py
+      - tests/test_engine_capabilities.py
       - core/turns.py
       - core/direction.py
       - core/continuity.py
@@ -41,6 +44,11 @@ jobs:
       - name: Install original pinned Talemate
         working-directory: vendor/talemate
         run: uv sync --locked --extra dev --python 3.12
+      - name: Qualify unused native character progression and editorial checks
+        run: |
+          python -m scripts.engine_capabilities qualify character-progression > "$RUNNER_TEMP/progression-capability.json"
+          python -m scripts.engine_capabilities qualify editor-checks > "$RUNNER_TEMP/editor-capability.json"
+          python -c "import json,os,pathlib; p=pathlib.Path(os.environ['RUNNER_TEMP']); assert all(json.loads((p/(x+'-capability.json')).read_text())['packet']['status']=='upstream_tests_passed' for x in ('progression','editor'))"
       - name: Test native narrator on upstream isolated scene fixture
         working-directory: vendor/talemate
         run: |

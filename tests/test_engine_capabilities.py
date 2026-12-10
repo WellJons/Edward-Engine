@@ -62,3 +62,31 @@ class EngineCapabilityTests(unittest.TestCase):
     def test_verify_requires_actual_symbol(self):
         with patch("integrations.engine_capabilities.inspect_source",return_value={"functions":[],"classes":[]}):
             with self.assertRaisesRegex(ValueError,"symbol missing"): verify_catalog()
+
+
+    def test_selected_fixed_suite_cannot_be_replaced_by_model(self):
+        from integrations.engine_capabilities import qualify_selection
+        b=request("progression",scope="synthetic")
+        selected=resolve(b,{"request_hash":b["hash"],"choice":"character-progression",
+            "reason":"Use the original character development suggestions."})
+        with patch("integrations.engine_capabilities.qualify",return_value={"fixture":True}) as q:
+            self.assertEqual(qualify_selection(b,selected),{"fixture":True})
+            q.assert_called_once_with("character-progression",scope="synthetic",python=None,timeout=300)
+        changed=copy.deepcopy(selected)
+        changed["packet"]["capability"]["upstream_tests"]=["evil.py"]
+        from core.turns import digest
+        changed["hash"]=digest(changed["packet"])
+        with self.assertRaisesRegex(ValueError,"Changed capability"):
+            qualify_selection(b,changed)
+
+    def test_junit_qualification_counts_and_rejects_empty_or_duplicate(self):
+        from pathlib import Path
+        import tempfile
+        from integrations.engine_capabilities import _qualification_counts
+        with tempfile.TemporaryDirectory() as d:
+            f=Path(d)/"junit.xml"
+            f.write_text('<testsuite><testcase classname="a" name="one"/><testcase classname="a" name="two"><skipped/></testcase></testsuite>')
+            self.assertEqual(_qualification_counts(f),{"passed":1,"failed":0,"skipped":1})
+            for raw in ('<testsuite/>','<testsuite><testcase classname="a" name="one"/><testcase classname="a" name="one"/></testsuite>'):
+                f.write_text(raw)
+                with self.assertRaises(ValueError): _qualification_counts(f)
