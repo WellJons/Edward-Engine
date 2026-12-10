@@ -905,7 +905,8 @@ class MilitaryTests(unittest.TestCase):
         from examples.adventure import runner
         from examples.adventure.roster_manager import extract_entity_memories
         from integrations.canon_migration_plan import prepare_plan
-        from integrations.adventure_migration_session import review_resume,open_rehearsal,close_rehearsal
+        from integrations.adventure_migration_session import (review_resume,open_rehearsal,close_rehearsal,
+            snapshot_local,restore_local)
         from integrations.adventure_turn_review import advance_world_step
         from test_canon_migration_plan import fixture_inputs
         args,placements=fixture_inputs()
@@ -964,6 +965,26 @@ class MilitaryTests(unittest.TestCase):
             self.assertNotIn("storm-battered coastal skiff",str(log))
             self.assertNotIn("harbor writ",str(log))
             self.assertEqual(resources.ledger.stock("body:sailor","mana"),0)
-            self.assertTrue(sim.make_checkpoint_data()["game_masters"])
+            saved=snapshot_local(session,scope="synthetic")
+            self.assertFalse(saved["packet"]["canonical_activation_allowed"])
+            resumed=None
+            next_actions=["I wait for the local reply."]
+            try:
+                resumed=restore_local(saved,*args,plan,resume,input_reader=lambda _:next_actions.pop(0),
+                    model=Model(),scope="synthetic")
+                restored=resumed[0]
+                self.assertEqual(restored.ledger.get_narrative_log(),log)
+                self.assertEqual(restored.player_steps_completed,1)
+                self.assertEqual(restored.ledger.clock_minutes,w.clock_minutes)
+                self.assertIn("ONLY_A_FLASH",str(extract_entity_memories(restored.roster.get_live_entity("Моряк"))))
+                self.assertEqual(resumed[2].physical.eligibility("Моряк","spark","world")["reason"],"injury_blocks_ability")
+                restored.play(max_steps=2,verbose=False)
+                self.assertEqual(next_actions,[])
+                self.assertEqual(restored.player_steps_completed,2)
+                self.assertEqual([e["text"] for e in restored.ledger.get_narrative_log() if e["kind"]=="player_action"],
+                    ["I listen to the sailor.","I wait for the local reply."])
+                self.assertEqual(sim.player_steps_completed,1)
+            finally:
+                if resumed: close_rehearsal(resumed)
         finally:
             close_rehearsal(session)
