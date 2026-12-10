@@ -39,11 +39,19 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
         try:
             with ActiveScene(scene):
                 allowed=audience_documents(scene)
+                messages={str(m.id):m for m in scene.history}
+                def eligible(doc):
+                    source=allowed.get(doc.id)
+                    if source is None or source["group"][0]!="message":
+                        return False
+                    msg=messages[str(source["group"][1])]
+                    return bool((msg.meta or {}).get("edward_source")) and count_tokens(str(doc))<=max_tokens
+                # Filter out time bookkeeping and over-budget documents before
+                # native per-query truncation/merge, not after its token cutoff.
                 docs=await memory.multi_query(queries,viewer=viewer,typ="history",
-                    iterate=2,limit=8,max_tokens=max_tokens)
+                    filter=eligible,iterate=4,limit=16,max_tokens=max_tokens)
                 result=[]
                 seen=set()
-                messages={str(m.id):m for m in scene.history}
                 for doc in docs:
                     source=allowed.get(doc.id)
                     if (source is None or source["group"][0]!="message"
