@@ -12,7 +12,12 @@ from core.turns import digest
 
 BATCH_TABLES=("canon_source_snapshots","canon_source_edges","canon_memory_cues",
     "canon_travel_memories","canon_world_calibrations","canon_divine_identity_refs",
-    "canon_fauna_species","canon_legend_versions")
+    "canon_fauna_species","canon_legend_versions","canon_population_profiles",
+    "personality_learning_rules")
+SOURCE_TABLES={"canon_population_links":"subject_source","canon_population_motive_models":"source_id",
+    "canon_population_occupations":"source_id","canon_population_relation_models":"subject_source",
+    "population_job_templates":"source_id"}
+GLOBAL_TABLES=("director_event_roles","laws","social_occupations")
 
 def _status(s,expected):
     w,r=s["world"],s["runtime"]
@@ -72,12 +77,32 @@ def capture(conn,*,expected,canon_world):
     if not batch_ids:
         raise ValueError("Missing canonical import batches")
     for table in BATCH_TABLES:
-        if "batch" not in names.get(table,set()):
+        if "batch" not in names.get(table,set()) or "world" in names[table]:
             raise ValueError("Expected batch-scoped canonical source: "+table)
         q=sql.SQL("SELECT to_jsonb(t) FROM {}.{} t WHERE batch::text=ANY(%s)").format(
             sql.Identifier("engine"),sql.Identifier(table))
         rows=[r[0] for r in conn.execute(q,([str(b) for b in batch_ids],)).fetchall()]
         sections.append(_section(table,columns[table],rows,scope="batch"))
+    # World registry has id rather than world; retain only the two exact
+    # source identities. Global definitions are copied as definitions,
+    # never as active events or facts. Population relations retain edges
+    # from every imported profile, including external target references.
+    by_table={s["table"]:s for s in sections}
+    source_ids=sorted({str(r["source_id"]) for t in ("canon_source_snapshots","canon_population_profiles")
+        for r in by_table[t]["rows"]})
+    if not source_ids:
+        raise ValueError("Missing canonical source identities")
+    scopes=[("worlds","id",list(worlds),"registry")]
+    scopes.extend((t,k,source_ids,"source") for t,k in SOURCE_TABLES.items())
+    scopes.extend((t,None,None,"definition") for t in GLOBAL_TABLES)
+    for table,key,values,kind in scopes:
+        if table not in names or (key is not None and key not in names[table]):
+            raise ValueError("Missing reviewed source schema: "+table)
+        q=sql.SQL("SELECT to_jsonb(t) FROM {}.{} t").format(sql.Identifier("engine"),sql.Identifier(table))
+        if key is not None:
+            q+=sql.SQL(" WHERE {}::text=ANY(%s)").format(sql.Identifier(key))
+        rows=[r[0] for r in conn.execute(q,(values,) if key is not None else ()).fetchall()]
+        sections.append(_section(table,columns[table],rows,scope=kind))
     if status()!=before:
         raise ValueError("Source changed during repeatable-read capture")
     sections.sort(key=lambda s:s["table"])
@@ -86,6 +111,8 @@ def capture(conn,*,expected,canon_world):
                         ("canon_checkpoint",expected["world"])):
         if not any(r["world"]==world for r in by_table[table]["rows"]):
             raise ValueError("Required source rows missing: "+table)
+    if len(by_table["worlds"]["rows"])!=2:
+        raise ValueError("Both source world registry records are required")
     omitted=[{"table":t,"columns":cs,"reason":"no approved world/batch scope"}
         for t,cs in sorted(columns.items()) if t not in by_table]
     p={"schema":1,"status":"private_source_captured","boundary":before,
