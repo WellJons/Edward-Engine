@@ -89,3 +89,90 @@ class MilitaryTests(unittest.TestCase):
         finally:
             if other: close(other)
             close(s)
+
+
+    def test_readiness_uses_elapsed_time_local_stock_and_private_morale(self):
+        import json
+        from scripts.native_session_rehearsal import initial,snapshot,close,factory
+        from integrations.adventure_checkpoint import restore
+        from integrations.adventure_talemate_scene import _entry
+        from integrations.adventure_military import stage_aftermath,stage_readiness
+        from integrations.adventure_turn_review import advance_world_step
+        s=initial([])
+        after=None
+        restored=None
+        try:
+            sim,res,_,_,_=s
+            w=sim.ledger
+            loc=w.player_location_id
+            fac="ferrymen"
+            name="test_company"
+            asset="formation_"+name
+            depot_asset="test_depot"
+            w.story.factions[fac].assets.extend([asset,depot_asset])
+            w.set_world_fact("edward.military.formation."+name,fac+":"+loc)
+            holder="site:"+loc+":"+asset
+            depot="site:"+loc+":"+depot_asset
+            for k,v in (("personnel_fit",30),("food",5),("medicine",1)):
+                res.ledger.deposit(holder,k,v,reason="fixture roster")
+            for k,v in (("food",20),("medicine",10)):
+                res.ledger.deposit(depot,k,v,reason="fixture local depot")
+            event=w.append_narrative_entry(kind="scene_resolution",actor=w.player_name,
+                text="Fixture: reviewed losses.",location_id=loc)
+            base=snapshot(s)
+            loss_kw=dict(source_id=event["id"],source_hash=digest(_entry(event)),formation=name,
+                faction=fac,losses={"wounded":8,"dead":2,"missing":1},spent={},
+                reviewer="fixture: aggregate losses",scope="synthetic")
+            loss=stage_aftermath(base,**loss_kw)["packet"]
+            after=restore(loss["world"],factory=lambda:factory([]),scope="synthetic")
+            a,ar,_,_,_=after
+            aw=a.ledger
+            def readiness_source():
+                e=aw.append_narrative_entry(kind="scene_resolution",actor=aw.player_name,
+                    text="Fixture: reviewed delivery, care and collective morale.",location_id=loc)
+                return dict(source_id=e["id"],source_hash=digest(_entry(e)))
+            kw=dict(formation=name,faction=fac,recovered=3,care_spent={"food":4,"medicine":2},
+                supply_asset=depot_asset,replenished={"food":10,"medicine":3},
+                morale="shaken",reviewer="fixture: independently reviewed local result",scope="synthetic")
+            now=readiness_source()
+            with self.assertRaisesRegex(ValueError,"elapsed time"):
+                stage_readiness(snapshot(after),**kw,**now)
+            step=advance_world_step(a,minutes=120,scope="synthetic")
+            self.assertEqual(step["human_steps"],0)
+            later=readiness_source()
+            ready_base=snapshot(after)
+            for bad in (kw|{"recovered":9},kw|{"replenished":{"food":21}},
+                        kw|{"supply_asset":"unknown"},kw|{"morale":"obedient"},
+                        kw|{"care_spent":{"food":4}},kw|{"scope":"canonical"}):
+                with self.assertRaises(ValueError):
+                    stage_readiness(ready_base,**bad,**later)
+            ready=stage_readiness(ready_base,**kw,**later)["packet"]
+            self.assertFalse(ready["publication_allowed"])
+            self.assertEqual(ready["receipt"]["after"],{"fit":22,"wounded":5,"dead":2,"missing":1})
+            self.assertEqual(ar.ledger.stock(holder,"personnel_wounded"),8)
+            self.assertEqual(ar.ledger.stock(depot,"food"),20)
+            self.assertEqual(ready_base["packet"]["physical"],ready["world"]["packet"]["physical"])
+            self.assertEqual(ready_base["packet"]["minute"],ready["world"]["packet"]["minute"])
+            restored=restore(ready["world"],factory=lambda:factory([]),scope="synthetic")
+            rw=restored[0].ledger
+            rr=restored[1].ledger
+            self.assertEqual(rr.stock(holder,"personnel_dead"),2)
+            self.assertEqual(rr.stock(holder,"personnel_missing"),1)
+            self.assertEqual(rr.stock(holder,"food"),11)
+            self.assertEqual(rr.stock(holder,"medicine"),2)
+            self.assertEqual(rr.stock(depot,"food"),10)
+            self.assertEqual(rr.stock(depot,"medicine"),7)
+            self.assertTrue(rr.is_conserved())
+            state=json.loads(rw.to_dict()["world_facts"]["edward.military.condition."+name])
+            self.assertEqual(state["morale"],"shaken")
+            self.assertEqual(state["receipt_hash"],digest(ready["receipt"]))
+            self.assertFalse(any("military_readiness_review" in str(v) or "shaken" in str(v)
+                                 for v in restored[0].observation_queue.get_all().values()))
+            with self.assertRaisesRegex(ValueError,"already accounted"):
+                stage_readiness(ready["world"],**kw,**later)
+            with self.assertRaisesRegex(ValueError,"already accounted"):
+                stage_aftermath(ready["world"],**(loss_kw|later))
+        finally:
+            if restored: close(restored)
+            if after: close(after)
+            close(s)
