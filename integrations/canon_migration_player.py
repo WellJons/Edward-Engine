@@ -42,7 +42,7 @@ def player_source(capture):
         "status":"private_player_source","inventory_complete":False,"canonical_activation_allowed":False})
 
 def review_player_resume(capture,plan,source,*,inventory,status,observation,evidence,reviewer,scope,
-                         history_inventory=None,history_review=None):
+                         history_inventory=None,history_review=None,live_supplement=None):
     """Require explicit inventory completeness and source references.
 
     This is trusted human/director review, not an automatic semantic
@@ -62,14 +62,18 @@ def review_player_resume(capture,plan,source,*,inventory,status,observation,evid
     current=(p["boundary"]["source_id"],p["boundary"]["source_hash"])
     card=(p["card_source"]["source_id"],p["card_source"]["source_hash"])
     approved={}
-    if history_inventory is not None or history_review is not None:
+    if history_inventory is not None or history_review is not None or live_supplement is not None:
         from integrations.canon_migration_history import review_history
         if history_inventory is None or history_review is None:
             raise ValueError("Both historical review receipts required")
         hr=history_review["packet"]
         if history_review!=review_history(capture,history_inventory,viewer=p["name"],
-                decisions=hr["decisions"],reviewer=hr["reviewer"]):
+                decisions=hr["decisions"],reviewer=hr["reviewer"],live_supplement=live_supplement):
             raise ValueError("Changed historical source decisions")
+        if live_supplement is not None:
+            for row in live_supplement["packet"]["documents"]:
+                d=row["document"]
+                versions[(d["source_id"],row["source_hash"])]=d["excerpt"]
         for r in hr["passages"]:
             approved.setdefault((r["source_id"],r["source_hash"]),[]).append(r["text"])
     for kind in ("inventory","status","observation"):
