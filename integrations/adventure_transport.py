@@ -33,7 +33,7 @@ class NoticeBinding:
     A report is an attributed claim, not proof it is true. Latency alone
     does not establish a physical courier or route.
     """
-    def __init__(self, world, channels, *, scope):
+    def __init__(self, world, channels, *, scope, simulation=None, recipient_entities=None):
         if scope != "synthetic":
             raise ValueError("Canonical transport not enabled")
         from examples.adventure.world_ledger import WorldLedger
@@ -61,11 +61,34 @@ class NoticeBinding:
         self._bus = topics.TopicBus(clock=lambda: self._scheduler.tick,
                                     default_retention=topics.Retention.NONE)
         self._subscribers = {}
+        self._recipient_entities = dict(recipient_entities or {})
+        self._observation_queue = None
+        if self._recipient_entities:
+            from examples.adventure.adventure_prefab import AdventureSimulation
+            if not isinstance(simulation, AdventureSimulation) or simulation.ledger is not world:
+                raise ValueError("Expected original Adventure observation queue")
+            allowed = {c.recipient for c in self._channels.values()}
+            names = set(self._recipient_entities.values())
+            if (not set(self._recipient_entities) <= allowed
+                or len(names) != len(self._recipient_entities)
+                or any(not isinstance(n,str) or not n.strip() or n.strip().lower()=="all"
+                       or (n != world.player_name and
+                           (world.get_npc(n) is None or world.get_npc(n).name != n))
+                       for n in names)):
+                raise ValueError("Invalid private recipient mapping")
+            self._observation_queue = simulation.observation_queue
         def render(message):
             report = json.loads(message.payload)
             return json.dumps({"from":message.source, "sent_minute":int(message.time),
                                "message_id":message.seq, "claim":report["claim"],
                                "evidence":report["evidence"]}, ensure_ascii=False)
+        def deliver(message, recipient):
+            # Native Transport emits only after arrival; only this recipient
+            # receives a native MakeObservation queue entry.
+            target = self._recipient_entities.get(recipient)
+            if target is not None:
+                self._observation_queue.add(
+                    target, "Received report (claim, not established fact): "+render(message), ())
         for recipient in sorted({c.recipient for c in self._channels.values()}):
             def spec(message, recipient=recipient):
                 c = self._channels[(message.source,recipient)]
@@ -74,9 +97,10 @@ class NoticeBinding:
             self._subscribers[recipient] = self._bus.make_subscriber(
                 self._topic(recipient), subscriber_name=recipient,
                 initial_value="", pre_act_label="Received reports (claims, not verified facts)",
-                transform=lambda stream, spec=spec: stream.pipe(
+                transform=lambda stream, spec=spec, recipient=recipient: stream.pipe(
                     ops.filter(lambda _: not self._bus.is_restoring),
                     operators.transport(spec, scheduler=self._scheduler, per_message=True),
+                    ops.do_action(lambda message: deliver(message,recipient)),
                     operators.rolling_digest(32,render=render)))
         self._clock_subscription = world.bus.observable("world.clock").subscribe(self._on_clock)
 
@@ -121,12 +145,13 @@ class NoticeBinding:
             self._sync()
             return {"schema":1,"scope":"synthetic","minute":self.world.clock_minutes,
                     "channels":[asdict(c) for _,c in sorted(self._channels.items())],
+                    "recipient_entities":dict(self._recipient_entities),
                     "bus":self._bus.get_state(),
                     "scheduler":self._scheduler.get_state(),
                     "subscribers":{r:s.get_state() for r,s in self._subscribers.items()}}
 
     @classmethod
-    def restore(cls, world, packet, *, scope):
+    def restore(cls, world, packet, *, scope, simulation=None):
         """Restore into a fresh quiescent world already at the saved minute.
 
         Native TopicSubscriber restores Transport's pending messages; native
@@ -138,7 +163,8 @@ class NoticeBinding:
             or packet.get("minute")!=world.clock_minutes
             or packet["scheduler"]["tick"]!=world.clock_minutes):
             raise ValueError("Mismatched notice checkpoint")
-        bound=cls(world,[Channel(**c) for c in packet["channels"]],scope=scope)
+        bound=cls(world,[Channel(**c) for c in packet["channels"]],scope=scope,
+                  simulation=simulation,recipient_entities=packet.get("recipient_entities",{}))
         try:
             if set(packet["subscribers"])!=set(bound._subscribers):
                 raise ValueError("Mismatched notice recipients")

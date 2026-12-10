@@ -125,7 +125,7 @@ def restore(checkpoint, *, factory, scope):
         attached.append(res)
         routes=RouteBinding(world,[Route(**r) for r in packet["routes"]],scope=scope)
         attached.append(routes)
-        notices=NoticeBinding.restore(world,packet["notices"],scope=scope)
+        notices=NoticeBinding.restore(world,packet["notices"],scope=scope,simulation=sim)
         attached.append(notices)
         macro=MacroBinding.restore(world,packet["macro"],scope=scope)
         attached.append(macro)
