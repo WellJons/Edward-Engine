@@ -333,7 +333,7 @@ def own_physical_report(world,actor):
                              "reason":verdict.get("reason")}
         stock={key:bound.resources.ledger.stock(profile["holder"],key)
                for key in sorted(resource_keys)}
-        wounds=[{"blocks":list(i.blocks),"prevents_movement":i.prevents_movement}
+        wounds=[{"blocks":[a for a in i.blocks if a in abilities],"prevents_movement":i.prevents_movement}
                 for i in bound.injuries(actor)]
         # Deliberately omit evidence, source IDs, hidden injury cause and
         # exact future recovery deadlines. No other actor's profile/stock.
@@ -359,6 +359,7 @@ def make_own_physical_component(world,actor):
 @dataclass(frozen=True)
 class NpcPhysicalProposal:
     """A native actor's choice, not a hit, wound or observation."""
+    id:str
     actor:str
     target:str|None
     allowed:tuple[str,...]
@@ -387,7 +388,7 @@ def _choice_boundary(bound,actor,target,allowed):
     return eligible,place,bound.world.clock_minutes,digest
 
 
-def propose_npc_physical_attempt(sim,*,actor,target,allowed,scope):
+def propose_npc_physical_attempt(sim,*,id,actor,target,allowed,scope):
     """Native choice on a stopped synthetic encounter, no world mutation.
 
     Trusted encounter caller supplies actual observed target and allowable
@@ -401,7 +402,7 @@ def propose_npc_physical_attempt(sim,*,actor,target,allowed,scope):
     from concordia.typing.entity import choice_action_spec
     if not isinstance(sim,AdventureSimulation):
         raise TypeError("Expected original Adventure simulation")
-    if (not _text(actor) or not isinstance(allowed,(tuple,list))
+    if (not _identity(id) or not _text(actor) or not isinstance(allowed,(tuple,list))
         or len(allowed)>20 or any(not _text(a) for a in allowed)
         or len(set(allowed))!=len(allowed)):
         raise ValueError("Expected distinct trusted encounter techniques")
@@ -411,6 +412,8 @@ def propose_npc_physical_attempt(sim,*,actor,target,allowed,scope):
         bound=getattr(getattr(world,"_edward_route_binding",None),"physical",None)
         if not isinstance(bound,PhysicalBinding):
             raise ValueError("No active physical binding")
+        if id in bound._attempts:
+            raise ValueError("Existing attempt requires exact replay, not new NPC deliberation")
         boundary=_choice_boundary(bound,actor,target,allowed)
         eligible,place,minute,digest=boundary
         npc=sim.roster.get_live_entity(actor)
@@ -437,7 +440,7 @@ def propose_npc_physical_attempt(sim,*,actor,target,allowed,scope):
             or sim.roster.get_live_entity(actor) is not npc
             or _choice_boundary(bound,actor,target,allowed)!=boundary):
             raise ValueError("Stale physical choice; restore stopped boundary")
-        return NpcPhysicalProposal(actor,target,allowed,eligible,selected,place,minute,digest,bound)
+        return NpcPhysicalProposal(id,actor,target,allowed,eligible,selected,place,minute,digest,bound)
 
 
 def execute_npc_physical_proposal(bound,proposal,*,id,evidence):
@@ -450,8 +453,8 @@ def execute_npc_physical_proposal(bound,proposal,*,id,evidence):
         raise TypeError("Expected reviewed synthetic physical proposal")
     if proposal.binding is not bound:
         raise ValueError("Proposal belongs to a different physical session")
-    if not _identity(id) or not _text(evidence):
-        raise ValueError("Attempt identity and evidence required")
+    if id!=proposal.id or not _identity(id) or not _text(evidence):
+        raise ValueError("Exact proposal identity and evidence required")
     with bound.world.lock:
         bound._active()
         if proposal.actor==bound.world.player_name:
