@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from integrations import adventure_political as political_rules
 from collections.abc import Mapping
 
 _ID=re.compile(r"[a-z0-9_-]{1,60}")
@@ -64,7 +65,7 @@ def _fact_transitions(beat,location):
             elif not _ship_shape(effect["edward_ship"]):
                 return False
             continue
-        if "edward_road_order" in effect or "edward_diplomatic_stance" in effect or "edward_control_handover" in effect or "edward_control_displacement" in effect:
+        if any(k in effect for k in ("edward_road_order","edward_diplomatic_stance","edward_control_handover","edward_control_displacement",*political_rules.KEYS)):
             political+=1
             if political>1 or beat.trigger!="warm":
                 return False
@@ -76,7 +77,7 @@ def _fact_transitions(beat,location):
         pair=effect["set_fact"]
         if (not isinstance(pair,(list,tuple)) or len(pair)!=2
             or not all(isinstance(s,str) and s.strip()==s and 0<len(s)<=120 for s in pair)
-            or not _FACT.fullmatch(pair[0]) or pair[0].startswith(("edward.offscreen.mandate.","edward.offscreen.control."))
+            or not _FACT.fullmatch(pair[0]) or pair[0].startswith(("edward.offscreen.mandate.","edward.offscreen.control.","edward.offscreen.successor.","edward.offscreen.agreement."))
             or pair[0] not in expected
             or pair[0] in changed or pair[1]==expected[pair[0]]):
             return False
@@ -178,6 +179,8 @@ def _claim_receipt(world,beat_id,faction,asset,claimant,location):
 
 
 def _political_shape(effect,location,beat):
+    if next(iter(effect)) in political_rules.KEYS:
+        return political_rules.shape(effect,location,beat)
     if "edward_control_displacement" in effect:
         value=effect["edward_control_displacement"]
         if (not isinstance(value,(list,tuple)) or len(value)!=6
@@ -238,10 +241,12 @@ def _political_shape(effect,location,beat):
 
 def _political_plan(world,beat,source,location):
     effects=[e for e in beat.effects
-        if any(k in e for k in ("edward_road_order","edward_diplomatic_stance","edward_control_handover","edward_control_displacement"))]
+        if any(k in e for k in ("edward_road_order","edward_diplomatic_stance","edward_control_handover","edward_control_displacement",*political_rules.KEYS))]
     if not effects:
         return None
     effect=effects[0]
+    if next(iter(effect)) in political_rules.KEYS:
+        return political_rules.plan(world,beat,effect,source,location)
     if "edward_control_displacement" in effect:
         faction,asset,incumbent,claimant,incoming,injury=effect["edward_control_displacement"]
         if (source!=claimant or not _authority_actor(world,[faction,asset,claimant],location,claimant)
@@ -291,7 +296,9 @@ def _political_plan(world,beat,source,location):
             "before":before,"after":after,"reason":reason}
 
 
-def _apply_political(world,plan):
+def _apply_political(world,plan,beat):
+    if plan["kind"] in ("succession","agreement_offer","agreement_answer"):
+        return political_rules.apply(world,plan,beat)
     if plan["kind"] in ("control_handover","control_displacement"):
         faction,asset=plan["faction"],plan["asset"]
         world.set_world_fact(_control_key(faction,asset),plan["after"])
@@ -562,7 +569,7 @@ def _commit(director,beat,*,source,location,kind):
     # An unexpected error invalidates the entire disposable world candidate;
     # caller must restore last approved boundary, never retry partial state.
     if political is not None:
-        _apply_political(world,political)
+        _apply_political(world,political,beat)
     director.fire_storylet(dataclasses.replace(beat,effects=facts),source=source,is_warm=True)
     after=world.to_dict().get("world_facts",{})
     data={"beat":beat.id,"minute":world.clock_minutes,"changes":[
