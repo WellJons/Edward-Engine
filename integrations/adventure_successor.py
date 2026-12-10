@@ -24,6 +24,7 @@ def prepare_handoff(world,*,selection,scope):
     """
     from examples.adventure.roster_manager import DEFAULT_ROSTER_COMPONENT_KEY
     from concordia.components.agent.memory import DEFAULT_MEMORY_COMPONENT_KEY
+    from concordia.components.game_master.make_observation import DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY
     from integrations.adventure_emotions import EMOTIONAL_KEYS
     if scope!="synthetic":
         raise ValueError("Synthetic successor handoff only")
@@ -55,6 +56,11 @@ def prepare_handoff(world,*,selection,scope):
         raise ValueError("Successor needs committed native memory at stopped boundary")
     if any(k not in components for k in EMOTIONAL_KEYS):
         raise ValueError("Incomplete native successor psychological state")
+    archived=roster.get("archived_memories",{}).get(actor,[]) if npc["tier"]=="cold" else []
+    pending=gm[0][DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY]["queue"].get(actor,[])
+    if any(not isinstance(items,list) or any(not isinstance(x,str) for x in items)
+        for items in (archived,pending)):
+        raise ValueError("Invalid native successor archive or pending observations")
     physical=p.get("physical") or {}
     own_profile=physical.get("profiles",{}).get(actor)
     own_injuries=[i for i in physical.get("injuries",[]) if i["actor"]==actor]
@@ -68,7 +74,8 @@ def prepare_handoff(world,*,selection,scope):
         "sub_minds","active_voice_options","last_winning_voice")}
     return _seal({"scope":scope,"world":world["sha256"],"selection":selection["sha256"],
         "previous_player":p["player"],"actor":actor,"minute":p["minute"],
-        "identity":identity,"memory":memory,"emotional_state":{k:components[k] for k in EMOTIONAL_KEYS},
+        "identity":identity,"memory":memory,"archived_memories":archived,
+        "pending_observations":pending,"emotional_state":{k:components[k] for k in EMOTIONAL_KEYS},
         "own_physical_profile":own_profile,"own_injuries":own_injuries,
         "historical_controller_receipts":controller_history,
         "status":"private_handoff_prepared","controller_migrated":False,"publication_allowed":False})
@@ -84,6 +91,7 @@ def build_detached_human(world,handoff,*,selection,input_reader,scope,embedder=N
     from concordia.components.agent.memory import DEFAULT_MEMORY_COMPONENT_KEY
     from concordia.contrib.pubsub.topics import TopicBus
     from examples.adventure.adventure_prefab import build_player_entity,default_embedder
+    from examples.adventure.roster_manager import extract_entity_memories,add_memory_direct
     if scope!="synthetic" or not callable(input_reader):
         raise ValueError("Explicit detached human input component required")
     if handoff!=prepare_handoff(world,selection=selection,scope=scope):
@@ -97,6 +105,13 @@ def build_detached_human(world,handoff,*,selection,input_reader,scope,embedder=N
         memory.set_state(copy.deepcopy(p["memory"]))
         if digest(memory.get_state())!=digest(p["memory"]):
             raise ValueError("Native successor memory transfer differs")
+        # Match native cold rehydration archive merge, but do not generate
+        # a catch-up scene or prematurely deliver queued observations.
+        existing=set(extract_entity_memories(human))
+        for text in p["archived_memories"]:
+            if text not in existing:
+                add_memory_direct(human,text)
+                existing.add(text)
         return human,bus
     except Exception:
         bus.close()
