@@ -417,3 +417,66 @@ class MilitaryTests(unittest.TestCase):
             self.assertEqual(stopped["packet"]["status"],"player_decision")
         finally:
             close(s)
+
+
+    def test_reviewed_world_sequence_stops_on_player_boundary_and_rejects_stale_review(self):
+        from scripts.native_session_rehearsal import initial,snapshot,close
+        from integrations.adventure_emotions import queue_reviewed_turning_point
+        from integrations.adventure_talemate_scene import _entry
+        from integrations.adventure_agenda import run_reviewed_sequence
+        s=initial([])
+        try:
+            w=s[0].ledger
+            e=w.append_narrative_entry(kind="scene_resolution",actor=w.player_name,
+                text="Fixture: unexpected light over the ferry.",location_id=w.player_location_id)
+            for actor in ("Tarin","Mera"):
+                queue_reviewed_turning_point(s[0],event_id=e["id"],source_hash=digest(_entry(e)),
+                    viewer=actor,kind="extraordinary",evidence="fixture: direct witness",scope="synthetic")
+            base=snapshot(s)
+            calls=[]
+            def review(current,candidate):
+                kind=candidate["packet"]["kind"]
+                calls.append((kind,current["sha256"]))
+                return {"candidate_hash":candidate["hash"],
+                    "decision":"no_development" if kind=="psychology_proposal" else "accept",
+                    "boundary":"continue_world" if len(calls)<3 else "player_decision",
+                    "evidence":"fixture: independent outcome review","visible":{}}
+            result=run_reviewed_sequence(base,boundary="continue_world",reviewer="fixture reviewer",
+                review=review,limit=5,scope="synthetic")["packet"]
+            self.assertEqual([x[0] for x in calls],
+                ["psychology_proposal","psychology_proposal","local_initiative"])
+            self.assertEqual(result["status"],"player_decision")
+            self.assertEqual(len(result["steps"]),3)
+            self.assertEqual(result["steps"][0]["base"],base["sha256"])
+            for a,b in zip(result["steps"],result["steps"][1:]):
+                self.assertEqual(a["world"],b["base"])
+            self.assertEqual(result["world"]["sha256"],result["steps"][-1]["world"])
+            self.assertFalse(result["publication_allowed"])
+            self.assertEqual(snapshot(s)["packet"]["minute"],base["packet"]["minute"])
+            self.assertEqual(result["visible"],[])
+            stopped=run_reviewed_sequence(base,boundary="player_decision",reviewer="fixture reviewer",
+                review=lambda *_:self.fail("Called reviewer at player boundary"),limit=5,scope="synthetic")["packet"]
+            self.assertEqual(stopped["world"],base)
+            self.assertEqual(stopped["steps"],[])
+            def rejected(current,candidate):
+                return {"candidate_hash":candidate["hash"],"decision":"reject",
+                    "boundary":"continue_world","evidence":"fixture rejection","visible":{}}
+            rejected_result=run_reviewed_sequence(base,boundary="continue_world",reviewer="fixture reviewer",
+                review=rejected,limit=5,scope="synthetic")["packet"]
+            self.assertEqual(rejected_result["status"],"review_rejected")
+            self.assertEqual(rejected_result["world"],base)
+            self.assertEqual(rejected_result["steps"],[])
+            def stale(current,candidate):
+                return rejected(current,candidate)|{"candidate_hash":"stale"}
+            with self.assertRaises(ValueError):
+                run_reviewed_sequence(base,boundary="continue_world",reviewer="fixture reviewer",
+                    review=stale,limit=5,scope="synthetic")
+            def deferred_psychology(current,candidate):
+                return rejected(current,candidate)|{"decision":"accept"}
+            pending=run_reviewed_sequence(base,boundary="continue_world",reviewer="fixture reviewer",
+                review=deferred_psychology,limit=5,scope="synthetic")["packet"]
+            self.assertEqual(pending["status"],"psychology_proposal_pending")
+            self.assertEqual(pending["world"],base)
+            self.assertIsNotNone(pending["pending"])
+        finally:
+            close(s)
