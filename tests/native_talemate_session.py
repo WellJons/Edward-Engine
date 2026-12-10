@@ -36,7 +36,9 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     archive_reviewed_source(scene,first,scope="synthetic")
     old=pair_checkpoint(data["first_world"],first,scene,scope="synthetic")
     resumed=persistence_scene_factory()
+    old_before=copy.deepcopy(old)
     await restore_native_scene(old,scene=resumed,scope="synthetic")
+    assert old==old_before
     old_ids=[m.id for m in resumed.history]
     append_reviewed_source(resumed,[first],second,world_checkpoint=data["world"],scope="synthetic")
     assert [m.id for m in resumed.history[:len(old_ids)]]==old_ids
@@ -59,7 +61,10 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
         with pytest.raises(ValueError):
             validate_session(bad)
     fresh=persistence_scene_factory()
+    pair_before=copy.deepcopy(pair)
     await restore_native_session(pair,scene=fresh,scope="synthetic")
+    assert pair==pair_before
+    assert validate_session(json.loads(json.dumps(pair,allow_nan=False)))["world"]==data["world"]
     assert [m.id for m in fresh.history]==[m.id for m in resumed.history]
     assert fresh.ts==resumed.ts
     for m in fresh.history:
