@@ -16,6 +16,8 @@ on:
       - scripts/native_session_rehearsal.py
       - scripts/native_session_restore.py
       - scripts/native_session.py
+      - integrations/adventure_turn_review.py
+      - scripts/native_turn.py
       - tests/native_talemate_session.py
       - scripts/external_engines.py
       - integrations/adventure_journeys.py
