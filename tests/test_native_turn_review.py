@@ -706,7 +706,7 @@ class NativeTurnReviewTests(unittest.TestCase):
                 [{"set_fact":[new_order,"ordered"]},
                  {"edward_road_order":[faction,loc,dest,False,True]}])
             def offer(s,name):
-                return s[0].ledger.director.choose_warm_move(s[0].ledger.get_npc(name))
+                return self._political_offer(s,name)
             def execute(s,name,move,id):
                 return s[2].resolve_warm(s[0].ledger.director,name,move,"EXECUTE "+id,loc)
             def offered(move,id):
@@ -798,8 +798,7 @@ class NativeTurnReviewTests(unittest.TestCase):
                     {"edward_control_displacement":[faction,asset,"Oren","Tarin",aid,iid]}])
             world.story.storylets[beat.id]=beat
             def offer(s):
-                w=s[0].ledger
-                return w.director.choose_warm_move(w.get_npc("Tarin"))
+                return self._political_offer(s,"Tarin")
             def offered(s):
                 return beat.id in [x[0] for x in getattr(offer(s),"offered",())]
             self.assertFalse(offered(session))
