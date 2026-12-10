@@ -116,6 +116,8 @@ def restore(checkpoint, *, factory, scope):
         saved_world=native["game_masters"][sim.game_master.name]["components"]["context_components"][DEFAULT_WORLD_LEDGER_COMPONENT_KEY]
         if saved_world["clock_minutes"]!=packet["minute"] or saved_world["player_name"]!=packet["player"]:
             raise ValueError("Native local checkpoint identity/time differs")
+        if saved_world.get("knowledge_policy") != sim.ledger.to_dict().get("knowledge_policy"):
+            raise ValueError("Incompatible native knowledge policy; explicit migration required")
         sim.load_from_checkpoint(native)
         # Native EntityAgent.set_state logs and skips unknown component keys
         # and catches component errors. Verify the actual restored roster

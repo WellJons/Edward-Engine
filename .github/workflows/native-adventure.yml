@@ -77,6 +77,18 @@ jobs:
           PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
           PYTHONHASHSEED: "0"
         run: python -m unittest discover -s tests -p test_adventure_emotions.py -v
+      - name: Apply exact pinned Adventure directed-observation patch
+        working-directory: vendor/concordia
+        run: |
+          git apply --check --unidiff-zero ../../patches/concordia-directed-observations.patch
+          git apply --unidiff-zero ../../patches/concordia-directed-observations.patch
+      - name: Patched native directed observations and player boundary
+        env:
+          EDWARD_REQUIRE_NATIVE_CONCORDIA: "1"
+          EDWARD_REQUIRE_DIRECTED_OBSERVATIONS: "1"
+          PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
+          PYTHONHASHSEED: "0"
+        run: python -m unittest discover -s tests -p test_adventure_directed_observations.py -v
       - name: Preserve diagnostic reports
         if: always()
         uses: actions/upload-artifact@v4

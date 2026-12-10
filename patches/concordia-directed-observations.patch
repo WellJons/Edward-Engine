@@ -1,0 +1,221 @@
+diff --git a/examples/adventure/world_ledger.py b/examples/adventure/world_ledger.py
+--- a/examples/adventure/world_ledger.py
++++ b/examples/adventure/world_ledger.py
+@@ -2201,1 +2201,1 @@
+-    """Records an off-screen rumor/event and publishes to `world.rumors`."""
++    """Records an off-screen report in the director-only journal."""
+@@ -2220,1 +2220,1 @@
+-      self._bus.publish('world.rumors', stamped, source=source)
++      # Off-screen reports remain director-only until actually delivered.
+@@ -2805,5 +2805,1 @@
+-      rumors_block = (
+-          '\n'.join(f'- {r}' for r in self._rumors[-3:])
+-          if self._rumors
+-          else 'None.'
+-      )
++      rumors_block = 'No automatic distant knowledge. Use received observations only.'
+@@ -2874,2 +2870,3 @@
+-      return {
+-          'premise': self._premise,
++      return {
++          'knowledge_policy': 'directed-observation-v1',
++          'premise': self._premise,
+@@ -2897,2 +2894,4 @@
+-    """Restores the WorldLedger from a dictionary produced by `to_dict()`."""
+-    with self._lock:
++    """Restores the WorldLedger from a dictionary produced by `to_dict()`."""
++    if state.get('knowledge_policy') != 'directed-observation-v1':
++      raise ValueError('Unsafe legacy knowledge checkpoint; explicit migration required')
++    with self._lock:
+diff --git a/examples/adventure/roster_manager.py b/examples/adventure/roster_manager.py
+--- a/examples/adventure/roster_manager.py
++++ b/examples/adventure/roster_manager.py
+@@ -374,1 +374,1 @@
+-          (f'scene.{loc_id}', 'world.rumors'),
++          (f'scene.{loc_id}',),
+@@ -386,1 +386,1 @@
+-          (f'scene.{location_id}', 'world.rumors'),
++          (f'scene.{location_id}',),
+@@ -570,5 +570,1 @@
+-      recent_local = (
+-          loc_node.recent_events[-2:]
+-          if loc_node and loc_node.recent_events
+-          else []
+-      )
++      # Historical room events are not evidence of witnessing them.
+@@ -580,9 +576,1 @@
+-      if recent_local:
+-        catchup_parts.append('Recent local activity: ' + ' '.join(recent_local))
+-      director = self._ledger.director
+-      if director is not None and (
+-          target_tier == world_ledger.NpcTier.HOT or self._ledger.tick == 0
+-      ):
+-        rehydrate_note = director.rehydration_observation(name)
+-        if rehydrate_note:
+-          catchup_parts.append(rehydrate_note)
++      # No inferred travel history or past observations on rehydration.
+@@ -613,1 +600,0 @@
+-      was_warm = rec.tier == world_ledger.NpcTier.WARM
+@@ -617,9 +604,1 @@
+-      if was_warm and self._ledger.director is not None:
+-        had_spoken = any(
+-            e.get('kind') == 'npc_resolution' and e.get('actor') == name
+-            for e in self._ledger.get_narrative_log()
+-        )
+-        if had_spoken:
+-          rehydrate_note = self._ledger.director.rehydration_observation(name)
+-          if rehydrate_note:
+-            entity.observe(rehydrate_note)
++      # Promotion changes execution tier, not knowledge.
+diff --git a/examples/adventure/adventure_specific_components.py b/examples/adventure/adventure_specific_components.py
+--- a/examples/adventure/adventure_specific_components.py
++++ b/examples/adventure/adventure_specific_components.py
+@@ -763,1 +763,1 @@
+-              prefixes=(f'scene.{rec.location_id}', 'world.rumors')
++              prefixes=(f'scene.{rec.location_id}',)
+@@ -1017,27 +1017,2 @@
+-        last_full_npc_text = ''
+-        last_npc_tick = 0
+-        is_reentry_turn = False
+-        saw_movement = False
+-        latest_player_action = ''
+-        log_entries = self._ledger.get_narrative_log()
+-        for idx in range(len(log_entries) - 1, -1, -1):
+-          entry = log_entries[idx]
+-          if (
+-              not latest_player_action
+-              and entry.get('kind') == 'player_action'
+-              and str(entry.get('text', '')).strip()
+-          ):
+-            latest_player_action = str(entry.get('text', '')).strip()
+-          if entry.get('kind') in ('movement', 'arrival'):
+-            saw_movement = True
+-          if (
+-              entry.get('actor') == actor_label
+-              and entry.get('kind') == 'npc_resolution'
+-          ):
+-            last_full_npc_text = str(entry.get('text', '')).strip()
+-            last_npc_tick = int(entry.get('tick', 0))
+-            is_reentry_turn = saw_movement
+-            break
+-        clean_player_action = re.sub(
+-            r'^\[[^\]]+\]\s*', '', latest_player_action
+-        ).strip()
++        # NPC-specific observations arrive through MakeObservation.
++        log_entries = self._ledger.get_narrative_log()
+@@ -1055,24 +1030,6 @@
+-        if is_reentry_turn and last_full_npc_text:
+-          elapsed_ticks = max(1, int(self._ledger.tick) - last_npc_tick)
+-          continuity_note = (
+-              f' {self._ledger.player_name} just returned after {elapsed_ticks}'
+-              ' ticks away; react to what changed since your last exchange'
+-              f' ("{truncate_at_word_boundary(last_full_npc_text, 160)}") and'
+-              ' any new evidence they carry without repeating your earlier'
+-              ' line.'
+-          )
+-        elif prior_summary:
+-          continuity_note = (
+-              f' Do not repeat your earlier move ({prior_summary}); let your'
+-              ' winning inner voice escalate or pivot.'
+-          )
+-        if clean_player_action:
+-          player_prompt_clause = (
+-              ' First, respond directly in dialogue and physical action to what'
+-              f' {self._ledger.player_name} just did or asked'
+-              f' ("{truncate_at_word_boundary(clean_player_action, 140)}"),'
+-              ' explicitly naming or addressing the specific object, question,'
+-              ' or physical move they used.'
+-          )
+-        else:
+-          player_prompt_clause = ''
++        if prior_summary:
++          continuity_note = (
++              f' Do not repeat your earlier move ({prior_summary}); let your'
++              ' winning inner voice escalate or pivot.'
++          )
++        player_prompt_clause = ' React only to your own received observations.'
+@@ -1836,6 +1793,4 @@
+-        rule_5_str = (
+-            '5. If the player specifically interacts with an off-screen trace'
+-            ' or doorway altered by `Off-Screen World Rumors`, reflect that'
+-            ' physical alteration in `narrative_event` and'
+-            ' `"add_affordances"`.\n'
+-        )
++        rule_5_str = (
++            '5. Unknown distant events must not be narrated as witnessed. '
++            'Use only actual local effects or received observations.\n'
++        )
+@@ -1851,10 +1806,4 @@
+-        rule_5_str = (
+-            '5. If `Off-Screen World Rumors` or `[Spillover from adjacent'
+-            ' ...]` events appear in the context, actively manifest their'
+-            ' physical consequence in this room so it alters physical'
+-            ' traversal, jams or reroutes a doorway/chute/conduit, or forces'
+-            ' the actor to physically navigate around the off-screen'
+-            ' modification in `narrative_event` and `"add_affordances"`'
+-            ' (never relegate off-screen events solely to background'
+-            ' dialogue).\n'
+-        )
++        rule_5_str = (
++            '5. Unknown distant events must not be narrated as witnessed. '
++            'Use only actual local effects or received observations.\n'
++        )
+@@ -1861,8 +1810,4 @@
+-        pivot_clause = (
+-            ' When an eligible beat in `Director Notes` describes an initial'
+-            ' mechanical failure, broken tool, or physical setback followed'
+-            ' by an improvised mechanical pivot, you MUST dramatize BOTH the'
+-            ' initial failure/cost AND the full mechanical pivot from that'
+-            ' beat in `narrative_event` even if the player only attempted'
+-            ' the initial direct action.'
+-        )
++        pivot_clause = (
++            ' Do not invent a new voluntary action or strategy for the player. '
++            'Stop before a new decision is needed.'
++        )
+@@ -3611,23 +3556,22 @@
+-    latest_event = (
+-        loc_node.recent_events[-1]
+-        if loc_node is not None and loc_node.recent_events
+-        else ''
+-    )
+-    if self._ledger is None:
+-      return latest_event, '', []
+-    latest_player_action = ''
+-    last_npc_res = ''
+-    prior_npc_moves: list[str] = []
+-    log_entries = self._ledger.get_narrative_log()
+-    for entry in log_entries:
+-      if (
+-          entry.get('actor') == self._npc_name
+-          and entry.get('kind') == 'npc_resolution'
+-          and str(entry.get('text', '')).strip()
+-      ):
+-        last_npc_res = str(entry.get('text', '')).strip()
+-      elif (
+-          entry.get('kind') == 'player_action'
+-          and str(entry.get('text', '')).strip()
+-      ):
+-        latest_player_action = str(entry.get('text', '')).strip()
++    del loc_node
++    if self._ledger is None:
++      return '', '', []
++    # Reuse actual individual observation memory, not a global player log.
++    from concordia.components.agent import observation
++    memories = roster_manager.extract_entity_memories(self.get_entity())
++    tag = observation.OBSERVATION_TAG + ' '
++    seen = [m[len(tag):] for m in memories if m.startswith(tag)]
++    latest_event = seen[-1] if seen else ''
++    prefix = self._ledger.player_name + ': '
++    latest_player_action = next(
++        (m[len(prefix):] for m in reversed(seen) if m.startswith(prefix)), ''
++    )
++    prior_npc_moves: list[str] = []
++    last_npc_res = ''
++    for entry in self._ledger.get_narrative_log():
++      if (
++          entry.get('actor') == self._npc_name
++          and entry.get('kind') == 'npc_resolution'
++          and str(entry.get('text', '')).strip()
++      ):
++        last_npc_res = str(entry.get('text', '')).strip()
