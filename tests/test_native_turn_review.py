@@ -555,3 +555,97 @@ class NativeTurnReviewTests(unittest.TestCase):
                 str(sim.observation_queue.get_all().get(world.player_name,[])))
         finally:
             close(session)
+
+
+    def test_native_political_mandate_revocation_and_unilateral_stance(self):
+        import json
+        import time
+        from concordia.components.game_master.switch_act import DEFAULT_RESOLUTION_COMPONENT_KEY
+        from examples.adventure.story_state import Storylet
+        from examples.adventure.world_ledger import NpcTier
+        from scripts.native_session_rehearsal import initial,close,snapshot,factory
+        from integrations.adventure_checkpoint import restore
+        session=initial([])
+        fork=None
+        try:
+            sim,resources,routes,notices,macro=session
+            world=sim.ledger
+            origin,dest="watch_house","storehouse"
+            routes.set_open(origin,dest,False)
+            sim.roster.rehydrate_from_cold("Oren",target_tier=NpcTier.WARM)
+            fac=world.story.factions["ferrymen"]
+            opponent=world.story.factions["watch"]
+            asset="road_watch_house_storehouse"
+            fac.assets.extend([asset,"diplomacy"])
+            road_key="edward.offscreen.mandate.ferrymen."+asset
+            diplomacy_key="edward.offscreen.mandate.ferrymen.diplomacy"
+            road_result="edward.offscreen.road_decision"
+            diplomacy_result="edward.offscreen.stance_decision"
+            world.set_world_fact(road_result,"open")
+            world.set_world_fact(diplomacy_result,"open")
+            road=Storylet(id="political_reopen",trigger="warm",once=True,
+                tags=["edward-offscreen"],beat="Consider reopening the authorized route.",
+                preconditions=[{"npc_present":"Oren"},{"location_is":origin},
+                    {"mandate_is":["ferrymen",asset,"Oren"]},{"fact_is":[road_result,"open"]}],
+                effects=[{"set_fact":[road_result,"ordered"]},
+                    {"edward_road_order":["ferrymen",origin,dest,False,True]}])
+            stance=Storylet(id="political_stance",trigger="warm",once=True,
+                tags=["edward-offscreen"],beat="Consider a unilateral protest.",
+                preconditions=[{"npc_present":"Oren"},{"location_is":origin},
+                    {"mandate_is":["ferrymen","diplomacy","Oren"]},
+                    {"fact_is":[diplomacy_result,"open"]}],
+                effects=[{"set_fact":[diplomacy_result,"ordered"]},
+                    {"edward_diplomatic_stance":["ferrymen","watch",-1,-5,
+                                               "PRIVATE_POLITICAL_PROTEST_931"]}])
+            world.story.storylets.update({road.id:road,stance.id:stance})
+            director=world.director
+            resolver=sim.game_master.get_component(DEFAULT_RESOLUTION_COMPONENT_KEY)
+            def offer():
+                return director.choose_warm_move(world.get_npc("Oren"))
+            def execute(move,id):
+                return resolver._resolve_warm_turn("Oren","EXECUTE "+id,move,
+                    origin,time.perf_counter())
+            # Membership and a controlled asset alone are insufficient.
+            self.assertIsNone(offer().storylet)
+            world.set_world_fact(road_key,"Oren")
+            move=offer()
+            self.assertEqual(move.storylet.id,road.id)
+            world.set_world_fact(road_key,"Revoked")
+            execute(move,road.id)
+            self.assertFalse(routes.routes[(origin,dest)].open)
+            self.assertEqual(world.story.fired.get(road.id,0),0)
+            world.set_world_fact(diplomacy_key,"Oren")
+            move=offer()
+            self.assertEqual(move.storylet.id,stance.id)
+            execute(move,stance.id)
+            self.assertEqual(fac.standing["watch"],-5)
+            self.assertEqual(opponent.standing["ferrymen"],-1)
+            self.assertNotIn("PRIVATE_POLITICAL_PROTEST_931",str(opponent.recent_actions))
+            self.assertNotIn("turf_war_ferrymen_watch",world.to_dict()["world_facts"])
+            self.assertNotIn("PRIVATE_POLITICAL_PROTEST_931",director.notes_for_scene())
+            self.assertNotIn("PRIVATE_POLITICAL_PROTEST_931",
+                str(sim.observation_queue.get_all().get(world.player_name,[])))
+            self.assertIn("PRIVATE_POLITICAL_PROTEST_931",
+                str(sim.observation_queue.get_all().get("Oren",[])))
+            # Authority and faction state use the existing native checkpoint.
+            world.set_world_fact(road_key,"Oren")
+            saved=snapshot(session)
+            fork=restore(json.loads(json.dumps(saved)),factory=lambda:factory([]),scope="synthetic")
+            fs,_,fr,_,_=fork
+            fw=fs.ledger
+            self.assertEqual(fw.story.factions["ferrymen"].standing["watch"],-5)
+            self.assertEqual(fw.story.factions["watch"].standing["ferrymen"],-1)
+            move=fw.director.choose_warm_move(fw.get_npc("Oren"))
+            self.assertEqual(move.storylet.id,road.id)
+            fr.resolve_warm(fw.director,"Oren",move,"EXECUTE "+road.id,origin)
+            self.assertTrue(fr.routes[(origin,dest)].open)
+            self.assertFalse(routes.routes[(origin,dest)].open)
+            self.assertEqual(fw.story.fired[road.id],1)
+            # Foreground model output cannot grant its own mandate.
+            rejection=fr.review_foreground({"world_facts":{road_key:fw.player_name}},
+                                          fw.player_name,None)
+            self.assertIn("reviewed resolution",rejection)
+            self.assertEqual(fw.to_dict()["world_facts"][road_key],"Oren")
+        finally:
+            if fork: close(fork)
+            close(session)
