@@ -393,6 +393,17 @@ class MilitaryTests(unittest.TestCase):
             selected=stage_next(base,boundary="continue_world",reviewer="fixture review",scope="synthetic")["packet"]
             self.assertEqual(selected["kind"],"psychology_proposal")
             self.assertEqual(selected["result"]["packet"]["actor"],"Mera")
+            from integrations.engine_capabilities import request,resolve,stage_selected_agenda
+            brief=request("world_agenda",scope="synthetic")
+            selection=resolve(brief,{"request_hash":brief["hash"],"choice":"world-agenda",
+                "reason":"Use the existing private bounded agenda adapter."})
+            routed=stage_selected_agenda(brief,selection,base=base,world_hash=base["sha256"],
+                boundary="continue_world",reviewer="fixture review",scope="synthetic")["packet"]
+            self.assertEqual(routed["result"],{"packet":selected,"hash":digest(selected)})
+            self.assertFalse(routed["live_enabled"])
+            with self.assertRaises(ValueError):
+                stage_selected_agenda(brief,selection,base=base,world_hash="wrong",
+                    boundary="continue_world",reviewer="fixture review",scope="synthetic")
             self.assertFalse(selected["publication_allowed"])
             result=stage_no_development(base,agenda,choice=choices[0]["id"],
                 reviewer="fixture independent review",reason="No lasting change from this event.",
