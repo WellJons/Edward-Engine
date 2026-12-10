@@ -1,0 +1,33 @@
+# Native combined world and scene snapshot
+
+Original Talemate Scene.serialize/json, load_scene_from_data,
+insert_message_at, set_source_perspectives, scene-time and native revision
+documentation were inspected. Native revisions restore scene-local state
+but not external shared world files. The existing joint Adventure checkpoint
+already owns local/macro/resources/transport serialization.
+
+The synthetic pair checks the world snapshot boundary, exact reviewed
+source entry content in the original native ledger, native Talemate history,
+player view and the scene clock. The original Talemate source archive stores
+the exact reviewed source (not a model-generated draft), with original
+message/perspective APIs. The private market disclosure from the same world
+boundary is retained separately in Talemate knowledge; not put into the
+player's passage. The whole envelope is director-only and integrity-checked.
+External shared context, linked agent settings, and node files are refused.
+The first archive uses the saved world minute as a scene-time anchor;
+it is not a canonical calendar or per-message time reconstruction.
+
+CI generates a real original Adventure turn, native macro publication,
+delayed private delivery, shipment still in transit, closed route and native
+world checkpoint. The original Talemate environment then imports the reviewed
+source and the delivered report, pairs the snapshots, rejects modified
+boundary or action, and loads the original scene format. No model-generated
+prose is approved by this test.
+
+Limitations: paired snapshot, not an atomic multi-store transaction; world
+restore must be performed separately through its existing verified factory.
+No native Talemate revision database, external vector memory index, shared
+world, assets or ongoing time-passage integration. Not a general timeline
+or automatic semantic verification. Caller must be trusted, both engines
+quiescent, and restore into new isolated sessions. Hash is not authentication.
+Only synthetic data and fixture models; canon unchanged.

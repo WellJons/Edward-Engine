@@ -1,0 +1,65 @@
+"""Same native Adventure world/scene boundary and original Talemate loader."""
+import copy
+import json
+import os
+from pathlib import Path
+import pytest
+
+from conftest import persistence_scene_factory
+from talemate.character import Character
+from talemate.knowledge.perspectives import source_reference,select_character_view
+from integrations.adventure_talemate_checkpoint import (
+    archive_reviewed_source,pair_checkpoint,restore_native_scene,validate_pair,
+)
+from integrations.adventure_talemate_knowledge import import_disclosure
+from integrations.adventure_checkpoint import _digest
+
+
+def read(key):
+    return json.loads(Path(os.environ[key]).read_text(encoding="utf-8"))
+
+
+@pytest.mark.asyncio
+async def test_joint_native_checkpoint(persistence_scene_factory):
+    world=read("EDWARD_WORLD_CHECKPOINT")
+    turn=read("EDWARD_SCENE_HANDOFF")
+    notice=read("EDWARD_SCENE_NOTICE")
+    p=turn["packet"]
+    scene=persistence_scene_factory()
+    scene.knowledge_eligibility="perception"
+    scene.name="Diagnostic combined checkpoint"
+    scene.project_name="diagnostic_combined"
+    scene.character_data={n:Character(name=n,is_player=(n==p["viewer"]))
+                          for n in (p["viewer"],"Tarin","Mera")}
+    assert archive_reviewed_source(scene,turn,scope="synthetic")==1+len(p["consequences"])
+    private=import_disclosure(notice,scene=scene,scope="synthetic",expected_run_id=p["run_id"])
+    saved=pair_checkpoint(world,turn,scene,scope="synthetic")
+    serialized=json.dumps(saved,allow_nan=False)
+    assert "OFFSCREEN_PRIVATE_871" in serialized
+    assert "OFFSCREEN_PRIVATE_871" not in json.dumps(saved["packet"]["native_scene"])
+    assert validate_pair(saved)["world"]==world
+    assert scene.ts==world["packet"]["minute"]*60
+    # Wrong boundary and changed source are rejected before restore.
+    corrupt=copy.deepcopy(saved)
+    corrupt["packet"]["native_scene"]["ts"]+=60
+    corrupt["sha256"]=_digest(corrupt["packet"])
+    with pytest.raises(ValueError):
+        validate_pair(corrupt)
+    corrupt=copy.deepcopy(saved)
+    corrupt["packet"]["native_scene"]["history"][0]["message"]="Unchosen action."
+    corrupt["sha256"]=_digest(corrupt["packet"])
+    with pytest.raises(ValueError):
+        validate_pair(corrupt)
+    fresh=persistence_scene_factory()
+    await restore_native_scene(json.loads(serialized),scene=fresh,scope="synthetic")
+    assert [m.message for m in fresh.history]==[p["action"]["text"],*[e["text"] for e in p["consequences"]]]
+    assert fresh.ts==scene.ts
+    for message in fresh.history:
+        ref=source_reference(fresh,"message",message.id)
+        assert select_character_view(fresh,ref,p["viewer"]).text==message.message
+        assert select_character_view(fresh,ref,"Mera").status=="omitted"
+    ref=source_reference(fresh,"disclosure",private.id)
+    assert select_character_view(fresh,ref,"Tarin").text==private.text
+    assert select_character_view(fresh,ref,p["viewer"]).status=="unavailable"
+    assert import_disclosure(notice,scene=fresh,scope="synthetic",expected_run_id=p["run_id"]).id==private.id
+    assert len(fresh.knowledge.disclosures)==1

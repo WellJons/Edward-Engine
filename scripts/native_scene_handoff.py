@@ -23,6 +23,7 @@ def generate():
         model=runner.RichLocalMockModel(),player_name="Diagnostic traveler",
         player_act_component=HumanActComponent(input_reader=reader),
         enable_async_npc_plan=False,bible=bible)
+    resources=routes=notices=macro=None
     try:
         # The original director has an eligible authored beat that depends
         # on the NPCs being present. It is not a public narration source.
@@ -50,25 +51,62 @@ def generate():
                                      reviewed_hashes=rejected,scope="synthetic")
             except ValueError: pass
             else: raise AssertionError("Unsafe export accepted")
+        # Separate, native saved-world boundary: a shipment is still in
+        # transit, and one private market report has been delivered.
+        from concordia.contrib.components.game_master.stock_flow_ledger import Link
+        from integrations.adventure_resources import ResourceBinding
+        from integrations.adventure_routes import Route,RouteBinding
+        from integrations.adventure_macro import MacroBinding
+        from integrations.adventure_transport import Channel,NoticeBinding
+        from integrations.adventure_talemate_knowledge import export_received_report
+        from integrations.adventure_checkpoint import capture
+        world=sim.ledger
+        resources=ResourceBinding(world,scope="synthetic",minutes_per_tick=60)
+        routes=RouteBinding(world,[Route("river_station","watch_house",15)],scope="synthetic")
+        macro=MacroBinding(world,minutes_per_cycle=60,scope="synthetic")
+        sender="integration-test-market-scribe"
+        recipient="integration-test-town-merchant"
+        notices=NoticeBinding(world,[Channel(sender,recipient,30)],scope="synthetic",
+                              simulation=sim,recipient_entities={recipient:"Tarin"})
+        resources.ledger.deposit("fixture:mill","grain",5)
+        resources.ledger.add_link(Link("road","fixture:mill","fixture:town","grain",capacity=2,latency=2))
+        resources.apply_resolved({"kind":"ship","link":"road","amount":2,"evidence":"fixture:dispatch"})
+        routes.set_open("river_station","watch_house",False)
+        world.advance_clock(60)
+        macro.sync()
+        message_id=macro.public_market_report(notices,sender=sender,recipient=recipient)
+        world.advance_clock(30)
+        macro.sync()
+        assert resources.ledger.in_transit("grain")==2
+        notice=export_received_report(notices,run_id=RUN,recipient=recipient,
+                                      message_id=message_id,scope="synthetic")
         state=digest(sim.ledger.to_dict())
         envelope=export_reviewed_turn(sim,run_id=RUN,action_id=action["id"],
                                       reviewed_hashes=approved,scope="synthetic")
         assert digest(sim.ledger.to_dict())==state
         assert "OFFSCREEN_PRIVATE_871" not in json.dumps(envelope)
         assert "repair_disagreement" not in json.dumps(envelope)
-        return envelope
+        checkpoint=capture(sim,resources=resources,routes=routes,notices=notices,
+                           macro=macro,scope="synthetic")
+        assert checkpoint["packet"]["minute"]==envelope["packet"]["minute"]
+        return envelope,checkpoint,notice
     finally:
+        for binding in (macro,notices,routes,resources):
+            if binding: binding.close()
         sim.stop()
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--out",required=True)
+    parser.add_argument("--checkpoint",required=True)
+    parser.add_argument("--notice",required=True)
     args=parser.parse_args()
     with contextlib.redirect_stdout(io.StringIO()):
-        data=generate()
-    p=Path(args.out)
-    p.parent.mkdir(parents=True,exist_ok=True)
-    p.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False),encoding="utf-8")
+        data,checkpoint,notice=generate()
+    for path,packet in ((args.out,data),(args.checkpoint,checkpoint),(args.notice,notice)):
+        p=Path(path)
+        p.parent.mkdir(parents=True,exist_ok=True)
+        p.write_text(json.dumps(packet,ensure_ascii=False,allow_nan=False),encoding="utf-8")
     print("Native reviewed player turn exported.")
 
 if __name__=="__main__":
