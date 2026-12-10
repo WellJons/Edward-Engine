@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 from edward_director import connect
-from integrations.postgres_migration_source import capture,validate_capture
+from integrations.postgres_migration_source import capture,validate_capture,_status
 from scripts.native_turn import write_new
 
 def main():
@@ -23,6 +23,13 @@ def main():
         try:
             result=capture(conn,expected=expected,canon_world=args.canon_world)
             p=validate_capture(result)
+        finally:
+            conn.rollback()
+        # A second transaction sees the actual latest runtime, unlike the
+        # internally stable repeatable-read snapshot. Refuse stale exports.
+        try:
+            conn.execute("SET TRANSACTION READ ONLY")
+            _status(conn.execute("SELECT engine.live_story_status(%s)",(expected["world"],)).fetchone()[0],expected)
         finally:
             conn.rollback()
     write_new(target,result)
