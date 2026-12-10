@@ -113,4 +113,6 @@ jobs:
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_courier.py
 
       - name: Run unified native session qualification command
-        run: python -m scripts.native_session --concordia-python "$(command -v python)"
+        run: |
+          python -m scripts.native_session --concordia-python "$(command -v python)"
+          python -m scripts.native_session --rollover --concordia-python "$(command -v python)"
