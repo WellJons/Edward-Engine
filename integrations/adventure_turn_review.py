@@ -182,7 +182,7 @@ def next_local_initiative(sim,*,scope):
     return min(candidates,key=priority).name
 
 
-def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,scope):
+def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,military_initiative=False,scope):
     """Run one native world decision without consuming a human input.
 
     Trusted director selects the next actual NPC or time boundary. Use the
@@ -195,7 +195,8 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,scop
     from concordia.components.game_master import make_observation
     from concordia.typing import entity
     if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
-        or type(local_initiative) is not bool
+        or type(local_initiative) is not bool or type(military_initiative) is not bool
+        or (military_initiative and actor is None)
         or sum((actor is not None,minutes is not None,local_initiative))!=1 or sim.is_turn_busy()):
         raise ValueError("Expected one stopped synthetic world step")
     w=sim.ledger
@@ -244,6 +245,13 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,scop
                     "change your risk assessment, belief, plans and relationships; respond according to your "
                     "own history, not generic praise, mandatory fear, or compulsory agreement. "
                     "Do not invent anyone else's action, thoughts, reaction, or a confirmed physical outcome.")
+        if military_initiative:
+            prompt+=(" You have a command responsibility. Using only your actual observations and "
+                     "received historical reports, independently choose whether to seek clarification, "
+                     "speak to others, issue a provisional instruction, or defer a decision. "
+                     "Consider your own goals, uncertainty, obligations and the people affected. "
+                     "Do not assert that a proposed order is already executed, invent troop strength, "
+                     "or decide the player's action. A stale report is not current world truth.")
         # Native directed observations, not the private world checkpoint.
         comp=sim.game_master.get_component(make_observation.DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY)
         spec=entity.ActionSpec(call_to_action=make_observation.DEFAULT_CALL_TO_MAKE_OBSERVATION.format(name=actor),
