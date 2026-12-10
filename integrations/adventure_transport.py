@@ -107,9 +107,17 @@ class NoticeBinding:
                 transform=lambda stream, spec=spec, recipient=recipient: stream.pipe(
                     ops.filter(lambda _: not self._bus.is_restoring),
                     operators.transport(spec, scheduler=self._scheduler, per_message=True),
+                    ops.filter(lambda _: self._recipient_alive(recipient)),
                     ops.do_action(lambda message: deliver(message,recipient)),
                     operators.rolling_digest(32,render=render)))
         self._clock_subscription = world.bus.observable("world.clock").subscribe(self._on_clock)
+
+    def _recipient_alive(self,recipient):
+        target=self._recipient_entities.get(recipient)
+        if target is None or target==self.world.player_name:
+            return True
+        rec=self.world.get_npc(target)
+        return rec is not None and rec.tier.value!="dead"
 
     @staticmethod
     def _topic(recipient):
