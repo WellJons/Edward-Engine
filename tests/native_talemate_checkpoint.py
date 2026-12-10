@@ -79,3 +79,30 @@ async def test_joint_native_checkpoint(persistence_scene_factory):
     # Concordia process after actual Talemate scene restoration passed.
     if os.getenv("EDWARD_PAIRED_OUTPUT"):
         Path(os.environ["EDWARD_PAIRED_OUTPUT"]).write_text(serialized,encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_reviewed_legacy_history_is_native_private_reference_archive(persistence_scene_factory):
+    from test_canon_migration_history import inputs
+    from integrations.canon_migration_history import inventory,review_history
+    from integrations.adventure_migration_history import import_history
+    capture,decisions,_=inputs()
+    inv=inventory(capture)
+    reviewed=review_history(capture,inv,viewer="Traveler",decisions=decisions,reviewer="fixture")
+    scene=persistence_scene_factory()
+    scene.knowledge_eligibility="perception"
+    scene.character_data={"Traveler":Character(name="Traveler",is_player=True),
+                          "Sailor":Character(name="Sailor",is_player=False)}
+    report=import_history(capture,inv,reviewed,scene=scene,scope="synthetic")
+    assert report["count"]==1 and not report["canonical_activation_allowed"]
+    msg=scene.history[0]
+    assert msg.message=="The traveler heard a promise."
+    assert msg.meta["edward_legacy_source"]["source_hash"]=="new"
+    ref=source_reference(scene,"message",msg.id)
+    assert select_character_view(scene,ref,"Traveler").text==msg.message
+    assert select_character_view(scene,ref,"Sailor").status=="omitted"
+    assert "REVOKED_VERSION_968" not in scene.json
+    assert "OFFSCREEN_SECRET_968" not in scene.json
+    assert scene.ts==scene.start_ts==0
+    with pytest.raises(ValueError):
+        import_history(capture,inv,reviewed,scene=scene,scope="synthetic")
