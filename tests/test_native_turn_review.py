@@ -195,13 +195,16 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertEqual(world.get_npc("Mera").relationships,rel_before)
             self.assertEqual(world.get_rumors(),rumors_before)
             self.assertNotIn(marker,world.build_scene_context())
-            self.assertNotIn(marker,str(sim.observation_queue.get_all()))
+            own_queue=sim.observation_queue.get_all()
+            self.assertIn(marker,str(own_queue.get("Oren",[])))
+            for name in (world.player_name,"Tarin","Mera"):
+                self.assertNotIn(marker,str(own_queue.get(name,[])))
             # The existing trusted directed transport can report the event
             # later; delivery is a claim, not automatic shared world knowledge.
             notices.send(sender="integration-test-session-s",recipient="integration-test-session-r",
                 claim=marker,evidence=f"fixture:offscreen:{event['id']}")
             world.advance_clock(29)
-            self.assertNotIn(marker,str(sim.observation_queue.get_all()))
+            self.assertNotIn(marker,str(sim.observation_queue.get_all().get('Tarin',[])))
             world.advance_clock(1)
             self.assertIn(marker,str(sim.observation_queue.get_all().get("Tarin",[])))
             self.assertNotIn(marker,str(sim.observation_queue.get_all().get(world.player_name,[])))
