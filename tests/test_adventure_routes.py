@@ -134,3 +134,27 @@ class NativeRouteTests(unittest.TestCase):
         finally:
             bound.close()
             sim.stop()
+
+
+    def test_empty_reviewed_routes_keep_native_local_play_guarded(self):
+        world=self.world()
+        bound=RouteBinding(world,[],scope="synthetic")
+        try:
+            self.assertEqual(bound.snapshot_routes(),[])
+            before=world.to_dict()
+            with self.assertRaises(RouteViolation):
+                world.apply_delta({"move_to":"north","advance_minutes":300},
+                    acting_entity="Traveler",narrative_event="Unreviewed travel")
+            with self.assertRaises(RouteViolation):
+                world.authorize_player_move("Walk north.","north")
+            with self.assertRaises(RouteViolation):
+                world.move_entity("Traveler","hill")
+            self.assertEqual(world.to_dict(),before)
+            world.apply_delta({"advance_minutes":5},acting_entity="Traveler",
+                narrative_event="The traveler observes the room.")
+            self.assertEqual(world.player_location_id,"station")
+            self.assertEqual(world.clock_minutes,before["clock_minutes"]+5)
+            self.assertEqual(bound.snapshot_routes(),[])
+        finally:
+            bound.close()
+            world.bus.close()
