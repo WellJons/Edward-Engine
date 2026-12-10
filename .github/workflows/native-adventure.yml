@@ -71,6 +71,12 @@ jobs:
           PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
           PYTHONHASHSEED: "0"
         run: python -m unittest discover -s tests -p test_adventure_notice_observation.py -v
+      - name: Native emotional NPC lifecycle in Adventure
+        env:
+          EDWARD_REQUIRE_NATIVE_CONCORDIA: "1"
+          PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
+          PYTHONHASHSEED: "0"
+        run: python -m unittest discover -s tests -p test_adventure_emotions.py -v
       - name: Preserve diagnostic reports
         if: always()
         uses: actions/upload-artifact@v4
