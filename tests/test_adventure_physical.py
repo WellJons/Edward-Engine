@@ -673,7 +673,13 @@ class PhysicalTests(unittest.TestCase):
         p=routes.physical
         w=sim.ledger
         other=None
+        notices.close()
+        notices=NoticeBinding(w,[Channel("integration-test-s","integration-test-r",60)],
+            scope="synthetic",simulation=sim,recipient_entities={"integration-test-r":"Tarin"})
+        session=(sim,res,routes,notices,macro)
         try:
+            notices.send(sender="integration-test-s",recipient="integration-test-r",
+                claim="POSTHUMOUS_PENDING_MESSAGE_981",evidence="fixture:sent-before-death")
             npc=sim.roster.get_live_entity("Tarin")
             npc.observe("FINAL_PRIVATE_MEMORY_179")
             self.assertIn("FINAL_PRIVATE_MEMORY_179",str(roster_manager.extract_entity_memories(npc)))
@@ -752,6 +758,8 @@ class PhysicalTests(unittest.TestCase):
             rm.sync()
             self.assertEqual(fresh.ledger.get_npc("Tarin").tier,NpcTier.DEAD)
             self.assertIsNone(fresh.roster.get_live_entity("Tarin"))
+            self.assertNotIn("POSTHUMOUS_PENDING_MESSAGE_981",rn.received("integration-test-r"))
+            self.assertNotIn("POSTHUMOUS_PENDING_MESSAGE_981",str(fresh.observation_queue.get_all()))
             capture(fresh,resources=rs,routes=rr,notices=rn,macro=rm,scope="synthetic")
         finally:
             if other: self.close(other)
