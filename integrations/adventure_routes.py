@@ -86,8 +86,11 @@ class RouteBinding:
                 raise RouteViolation("Route binding unavailable")
             old = self._routes[(origin, destination)]
             self._routes[(origin, destination)] = Route(origin,destination,old.minutes,is_open)
-            if self.journeys is not None and old.open != is_open:
-                self.journeys.route_changed(origin,destination,is_open)
+            if old.open != is_open:
+                if self.journeys is not None:
+                    self.journeys.route_changed(origin,destination,is_open)
+                from integrations.adventure_formation_travel import route_changed
+                route_changed(self.world,origin,destination,is_open)
 
     def _origin(self, actor):
         if actor == self.world.player_name:
