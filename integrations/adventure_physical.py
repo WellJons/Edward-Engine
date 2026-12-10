@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass,asdict,replace
 import math
 import json
+import hashlib
 import copy
 from integrations.adventure_routes import RouteBinding,RouteViolation
 from integrations.adventure_resources import ResourceBinding
@@ -352,3 +353,118 @@ def make_own_physical_component(world,actor):
     from concordia.components.agent.report_function import ReportFunction
     return ReportFunction(function=lambda:own_physical_report(world,actor),
                           pre_act_label="Own physical condition")
+
+
+
+@dataclass(frozen=True)
+class NpcPhysicalProposal:
+    """A native actor's choice, not a hit, wound or observation."""
+    actor:str
+    target:str|None
+    allowed:tuple[str,...]
+    eligible:tuple[str,...]
+    selected:str|None
+    place:str
+    minute:int
+    condition_sha256:str
+
+
+def _choice_boundary(bound,actor,target,allowed):
+    """Call under the original world lock; only the actor's own state."""
+    bound._active()
+    if actor==bound.world.player_name or actor not in bound._profiles:
+        raise ValueError("Expected profiled world-controlled NPC")
+    if target is not None and (not bound._exists(target) or target==actor):
+        raise ValueError("Invalid encounter target")
+    place=bound.routes._origin(actor)
+    if place.startswith("edward_transit_") or (
+        target is not None and bound.routes._origin(target)!=place):
+        raise ValueError("Encounter requires actual shared place")
+    eligible=tuple(a for a in allowed
+                   if bound.eligibility(actor,a,"world")["status"]=="eligible")
+    digest=hashlib.sha256(own_physical_report(bound.world,actor).encode("utf-8")).hexdigest()
+    return eligible,place,bound.world.clock_minutes,digest
+
+
+def propose_npc_physical_attempt(sim,*,actor,target,allowed,scope):
+    """Native choice on a stopped synthetic encounter, no world mutation.
+
+    Trusted encounter caller supplies actual observed target and allowable
+    techniques; the original actor selects or declines. Caller must keep
+    the simulation stopped (as for checkpoint capture). A candidate may
+    not discover targets, authorize the player or establish an outcome.
+    """
+    if scope!="synthetic":
+        raise ValueError("Canonical physical choice not enabled")
+    from examples.adventure.adventure_prefab import AdventureSimulation
+    from concordia.typing.entity import choice_action_spec
+    if not isinstance(sim,AdventureSimulation):
+        raise TypeError("Expected original Adventure simulation")
+    if (not _text(actor) or not isinstance(allowed,(tuple,list))
+        or len(allowed)>20 or any(not _text(a) for a in allowed)
+        or len(set(allowed))!=len(allowed)):
+        raise ValueError("Expected distinct trusted encounter techniques")
+    allowed=tuple(sorted(allowed))
+    world=sim.ledger
+    with world.lock:
+        bound=getattr(getattr(world,"_edward_route_binding",None),"physical",None)
+        if not isinstance(bound,PhysicalBinding):
+            raise ValueError("No active physical binding")
+        boundary=_choice_boundary(bound,actor,target,allowed)
+        eligible,place,minute,digest=boundary
+        npc=sim.roster.get_live_entity(actor)
+        if npc is None or npc.name!=actor or PHYSICAL_REPORT_KEY not in npc.get_all_context_components():
+            raise ValueError("Expected actual live NPC with own-state component")
+    selected=None
+    if eligible:
+        options={"Attempt technique: "+a:a for a in eligible}
+        options["Decline all listed techniques."]=None
+        # Original ConcatActComponent chooses from exact options. Never
+        # parse free narrative as an effect, or infer the user's permission.
+        scene="The confirmed encounter target is "+target+"." if target else "No external target is assigned."
+        spec=choice_action_spec(
+            call_to_action=("PHYSICAL_ENCOUNTER_CHOICE: "+scene+" Based on your own goals, condition and "
+                            "observations, choose one attempted technique or decline. "
+                            "Eligibility does not guarantee success. Do not decide another person's action."),
+            options=tuple(options),tag="diagnostic-physical-choice")
+        result=npc.act(spec)
+        if result not in options:
+            raise ValueError("Native actor returned an unknown encounter choice")
+        selected=options[result]
+    with world.lock:
+        if (getattr(getattr(world,"_edward_route_binding",None),"physical",None) is not bound
+            or sim.roster.get_live_entity(actor) is not npc
+            or _choice_boundary(bound,actor,target,allowed)!=boundary):
+            raise ValueError("Stale physical choice; restore stopped boundary")
+        return NpcPhysicalProposal(actor,target,allowed,eligible,selected,place,minute,digest)
+
+
+def execute_npc_physical_proposal(bound,proposal,*,id,evidence):
+    """Trusted resolver bridge: use the existing attempt and native Recipe.
+
+    A decline is not a world event and consumes no stock or time. A chosen
+    attempt has the existing exact replay contract. No automatic damage.
+    """
+    if not isinstance(bound,PhysicalBinding) or not isinstance(proposal,NpcPhysicalProposal):
+        raise TypeError("Expected reviewed synthetic physical proposal")
+    if not _identity(id) or not _text(evidence):
+        raise ValueError("Attempt identity and evidence required")
+    with bound.world.lock:
+        bound._active()
+        if proposal.actor==bound.world.player_name:
+            raise ValueError("NPC choice cannot control the player")
+        selected=proposal.selected
+        if selected is not None and selected not in proposal.eligible:
+            raise ValueError("Choice not in eligible techniques")
+        if selected is None and id in bound._attempts:
+            raise ValueError("Decline conflicts with existing attempt")
+        args=dict(id=id,actor=proposal.actor,ability=selected,target=proposal.target,
+                  controller="world",action="Attempt technique: "+str(selected),evidence=evidence)
+        if selected is not None and id in bound._attempts:
+            return bound.attempt(**args)
+        if _choice_boundary(bound,proposal.actor,proposal.target,proposal.allowed)!=(
+            proposal.eligible,proposal.place,proposal.minute,proposal.condition_sha256):
+            raise ValueError("Stale physical proposal; no stock spent")
+        if selected is None:
+            return None
+        return bound.attempt(**args)
