@@ -1,7 +1,7 @@
 """Native Talemate renderer in its own Python environment (synthetic only).
 
 Input is the reviewed viewer-visible turn, never the full world or private
-NPC memory. No game loop, persistence, retrieval, remote client or real
+NPC memory. No game loop, persistent memory, remote client or real
 scene configuration. The result remains a draft.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from integrations.concordia_local import local_endpoint,_tag
 from integrations.adventure_narrative_context import checked_context,populate_history
 
 
-async def render_isolated(turn,*,client,workspace,context=None):
+async def render_isolated(turn,*,client,workspace,context=None,embedding_function=None):
     from talemate import instance
     from talemate.tale_mate import Scene,Player
     from talemate.character import Character
@@ -39,6 +39,7 @@ async def render_isolated(turn,*,client,workspace,context=None):
         prior=packet["prior"]
     from talemate.knowledge.context import project_character_history
     history_scene=None
+    recalled=[]
     # The upstream context_history delegates to a summarizer, and the
     # narrator has a RAG mixin. There is deliberately no other source in
     # this worker. Disable these paths rather than mock a private database.
@@ -51,7 +52,14 @@ async def render_isolated(turn,*,client,workspace,context=None):
                 return []
             # Native token accounting and audience-aware selection. Keep the
             # current passage room available; never query unrelated memory.
-            return project_character_history(history_scene,p['viewer'],budget=min(budget,4096))
+            from talemate.util import count_tokens
+            recall_lines=["Earlier witnessed events (past, not new actions):"]+[x["text"] for x in recalled] if recalled else []
+            recall_cost=count_tokens(recall_lines) if recall_lines else 0
+            if recall_cost>budget//3:
+                recall_lines=[]
+                recall_cost=0
+            recent=project_character_history(history_scene,p['viewer'],budget=min(budget-recall_cost,4096))
+            return recall_lines+recent
     class ViewerNarrator(NarratorAgent):
         async def rag_build(self,*args,**kwargs):
             return []
@@ -93,6 +101,9 @@ async def render_isolated(turn,*,client,workspace,context=None):
         # Worker is single-use, no other active scene or generation.
         instance.AGENTS.clear()
         instance.AGENTS.update(narrator=narrator,editor=editor,conversation=conversation,summarizer=summarizer)
+        if history_scene is not None and embedding_function is not None:
+            from integrations.adventure_narrative_recall import recall
+            recalled=await recall(history_scene,turn,workspace=workspace,embedding_function=embedding_function)
         builtins=Path(prompt_base.__file__).parent/"templates"
         with ActiveScene(scene), PrependTemplateDirectories([str(builtins/"narrator"),str(builtins/"common")]):
             result=await draft_turn(turn,narrator=narrator,isolated_scene=scene,scope="synthetic")
@@ -100,18 +111,25 @@ async def render_isolated(turn,*,client,workspace,context=None):
             raise RuntimeError("Renderer attempted to persist or advance scene")
         if context is not None:
             result['history_hash']=digest(prior)
+            if embedding_function is not None:
+                result['recalled_sources']=[{k:v for k,v in x.items() if k!='text'} for x in recalled]
         return result
     finally:
         instance.AGENTS.clear()
         instance.AGENTS.update(previous)
 
 
-async def render_local(turn,*,model,max_context=8192,context=None):
+async def render_local(turn,*,model,max_context=8192,context=None,embedding_model=None,embedding_function=None):
     from talemate.config import state
     from talemate.config.schema import Config
     from talemate.client.ollama import OllamaClient,ClientConfig
     if type(max_context) is not int or not 2048<=max_context<=32768:
         raise ValueError("Invalid local diagnostic context size")
+    if embedding_model is not None:
+        if embedding_function is not None:
+            raise ValueError('Choose one embedding backend')
+        from integrations.adventure_narrative_recall import local_embedding
+        embedding_function=local_embedding(embedding_model)
     model=_tag(model)
     endpoint=local_endpoint()
     name="edward-diagnostic-narrator"
@@ -129,7 +147,7 @@ async def render_local(turn,*,model,max_context=8192,context=None):
                 max_token_length=max_context,api_handles_prompt_template=True,
                 retry_empty_response=0,retry_rate_limit=0)
             client=OllamaClient(name=name)
-            return await render_isolated(turn,client=client,workspace=Path(directory),context=context)
+            return await render_isolated(turn,client=client,workspace=Path(directory),context=context,embedding_function=embedding_function)
         finally:
             state.CONFIG,state.CONFIG_FILE=old_config,old_file
 
@@ -137,6 +155,7 @@ async def render_local(turn,*,model,max_context=8192,context=None):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model",required=True)
+    parser.add_argument("--embedding-model",help="Installed local Ollama embedding for optional semantic recall")
     parser.add_argument("--input",required=True,help="Reviewed turn JSON only")
     parser.add_argument("--out",required=True)
     parser.add_argument("--max-context",type=int,default=8192)
@@ -150,7 +169,7 @@ def main():
     checked_turn(turn)
     with contextlib.redirect_stdout(sys.stderr):
         result=asyncio.run(asyncio.wait_for(render_local(turn,model=args.model,
-            max_context=args.max_context,context=context),timeout=args.timeout))
+            max_context=args.max_context,context=context,embedding_model=args.embedding_model),timeout=args.timeout))
     path=Path(args.out)
     path.parent.mkdir(parents=True,exist_ok=True)
     with path.open("x",encoding="utf-8") as file:
