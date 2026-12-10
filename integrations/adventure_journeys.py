@@ -104,6 +104,8 @@ class JourneyBinding:
                 or rec.location_id==self.world.player_location_id
                 or (self.routes._active is not None and self.routes._active[0]==actor)):
                 return False
+            if self.routes.physical is not None and self.routes.physical.movement_blocked(actor):
+                return False
             try:
                 target=self.routes._target(rec.location_id,target_name)
             except RouteViolation:

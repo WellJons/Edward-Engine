@@ -57,7 +57,10 @@ def capture(sim, *, resources, routes, notices, macro, scope):
                  "resources":res,"routes":routes.snapshot_routes(),
                  "notices":notices.snapshot(),"macro":macro_state,
                  "journeys":routes.journeys.snapshot() if routes.journeys else None,
-                 "couriers":routes.journeys.couriers.snapshot() if routes.journeys and routes.journeys.couriers else None}
+                 "couriers":routes.journeys.couriers.snapshot() if routes.journeys and routes.journeys.couriers else None,
+                 "physical":routes.physical.snapshot() if routes.physical else None}
+        if routes.physical and routes.physical.resources is not resources:
+            raise ValueError("Physical profile and saved stock ledger differ")
         if routes.journeys and routes.journeys.couriers and routes.journeys.couriers.notices is not notices:
             raise ValueError("Courier and saved notice bindings differ")
         from integrations.adventure_journeys import transit_actors
@@ -159,6 +162,9 @@ def restore(checkpoint, *, factory, scope):
         attached.append(res)
         routes=RouteBinding(world,[Route(**r) for r in packet["routes"]],scope=scope)
         attached.append(routes)
+        if packet.get("physical") is not None:
+            from integrations.adventure_physical import PhysicalBinding
+            PhysicalBinding.restore(routes,res,packet["physical"],scope=scope)
         from integrations.adventure_journeys import JourneyBinding,transit_actors
         if packet.get("journeys") is not None:
             JourneyBinding.restore(routes,packet["journeys"],scope=scope,resources=res)

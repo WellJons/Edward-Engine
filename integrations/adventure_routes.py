@@ -47,6 +47,7 @@ class RouteBinding:
         self._last_rejection = None
         self._closed = False
         self.journeys = None
+        self.physical = None
         with world.lock:
             for route in routes:
                 if (not isinstance(route, Route) or route.origin == route.destination
@@ -128,6 +129,8 @@ class RouteBinding:
         candidate = delta.get("move_to")
         if candidate is None or candidate == "":
             return None
+        if self.physical is not None and self.physical.movement_blocked(actor):
+            raise RouteViolation("Reviewed physical injury prevents movement")
         if self.journeys and self.journeys.couriers and self.journeys.couriers.holds(actor):
             raise RouteViolation("Courier must complete or end the entrusted mission")
         target = self._target(origin, candidate)
@@ -151,6 +154,8 @@ class RouteBinding:
             if self._closed or self._active is not None or self._player_permit is not None:
                 raise RouteViolation("Another route authorization is active")
             origin=self._origin(self.world.player_name)
+            if self.physical is not None and self.physical.movement_blocked(self.world.player_name):
+                raise RouteViolation("Reviewed physical injury prevents movement")
             target=self._target(origin,destination)
             route=self._routes.get((origin,target))
             if route is None or not route.open:
@@ -187,6 +192,8 @@ class RouteBinding:
         with self.world.lock:
             try:
                 route=self._inspect_delta(delta,actor)
+                if self.physical is not None and delta.get("player_status"):
+                    raise RouteViolation("Physical state requires separately reviewed evidence")
                 if actor==self.world.player_name and route is not None and route.destination!=approved_target:
                     raise RouteViolation("Movement not authorized by the player")
                 if (actor!=self.world.player_name and self._origin(actor)!=self.world.player_location_id
@@ -246,6 +253,8 @@ class RouteBinding:
                 raise RouteViolation("Cannot remove an active movement guard")
             if self.journeys is not None:
                 self.journeys.close()
+            if self.physical is not None:
+                self.physical.close()
             self.world.apply_delta = self._original_delta
             self.world.move_entity = self._original_move
             self.world._edward_route_binding = None
