@@ -1298,7 +1298,13 @@ class NativeTurnReviewTests(unittest.TestCase):
     def test_native_treaty_courier_choice_and_remote_reaction_are_independent(self):
         self.exercise_native_treaty_courier()
 
-    def exercise_native_treaty_courier(self):
+    def test_native_treaty_sender_can_conceal_terms_and_relay_claim(self):
+        self.exercise_native_treaty_courier(mode="withhold_terms")
+
+    def test_native_treaty_sender_can_lie_and_recipient_relay_without_global_truth_change(self):
+        self.exercise_native_treaty_courier(mode="false_rejection")
+
+    def exercise_native_treaty_courier(self,*,mode="accurate"):
         """Same real source used by the independent Talemate process."""
         import json
         import time
@@ -1317,7 +1323,8 @@ class NativeTurnReviewTests(unittest.TestCase):
             choice="DEFER NOW"
             def sample_text(self,prompt,**kwargs):
                 if ("EXECUTE entrust_treaty_report" in prompt
-                    or "EXECUTE acknowledge_treaty_report" in prompt):
+                    or "EXECUTE acknowledge_treaty_report" in prompt
+                    or "EXECUTE relay_treaty_report" in prompt):
                     return self.choice
                 return super().sample_text(prompt,**kwargs)
         model=ChoiceModel()
@@ -1364,11 +1371,18 @@ class NativeTurnReviewTests(unittest.TestCase):
             res.ledger.deposit("npc:oren","food",1)
             terms,key,h=self._install_local_agreement(s,"treaty")
             dispatch={"answer":"accept_offer","id":mid,"sender":sender,"courier":"Oren",
-                      "recipient":recipient,"destination":"storehouse","lifetime":480}
+                      "recipient":recipient,"destination":"storehouse","lifetime":480,"mode":mode}
             self._political_beat(w,"entrust_treaty_report","Mera",[{"npc_present":"Oren"}],
                 {"edward_treaty_dispatch":dispatch},["edward-treaty-dispatch"])
+            if mode!="accurate":
+                self._political_beat(w,"entrust_truthful_alternative","Mera",[{"npc_present":"Oren"}],
+                    {"edward_treaty_dispatch":dispatch|{"mode":"accurate"}},["edward-treaty-dispatch"])
             self._political_beat(w,"acknowledge_treaty_report","Lio",[],
                 {"edward_treaty_reaction":mid},["edward-treaty-reaction"],location="storehouse")
+            self._political_beat(w,"relay_treaty_report","Lio",[{"npc_present":"Oren"}],
+                {"edward_report_relay":{"mission":mid,"target":"Oren"}},["edward-report-relay"],location="storehouse")
+            self._political_beat(w,"unauthorized_relay","Oren",[{"npc_present":"Lio"}],
+                {"edward_report_relay":{"mission":mid,"target":"Lio"}},["edward-report-relay"],location="storehouse")
             send_fact="edward.offscreen.event.entrust_treaty_report"
             response_fact="edward.offscreen.event.acknowledge_treaty_report"
             self.assertFalse(offered(choose(s,"Mera"),"entrust_treaty_report"))
@@ -1380,6 +1394,9 @@ class NativeTurnReviewTests(unittest.TestCase):
             routes.set_open("watch_house","storehouse",True)
             move=choose(s,"Mera")
             self.assertTrue(offered(move,"entrust_treaty_report"))
+            if mode!="accurate":
+                self.assertTrue(offered(move,"entrust_truthful_alternative"))
+                self.assertIn("withhold its terms" if mode=="withhold_terms" else "Knowingly claim",move.call_to_action)
             decide(s,"Mera","DEFER NOW",move)
             self.assertIsNone(couriers.mission(mid))
             self.assertEqual(w.to_dict()["world_facts"][send_fact],"open")
@@ -1392,6 +1409,13 @@ class NativeTurnReviewTests(unittest.TestCase):
             mission=couriers.mission(mid)
             self.assertIsNotNone(mission)
             self.assertEqual(mission.status,"traveling")
+            if mode=="accurate":
+                self.assertIn(terms["terms"],mission.claim)
+            else:
+                self.assertNotIn(terms["terms"],mission.claim)
+                self.assertIn("having rejected" if mode=="false_rejection" else "having accepted",mission.claim)
+                self.assertEqual(w.story.fired.get("entrust_truthful_alternative",0),0)
+            self.assertEqual(w.to_dict()["world_facts"][key],"signed:"+h)
             self.assertEqual(res.ledger.stock("npc:oren","food"),3)
             self.assertEqual(w.get_npc("Oren").location_id,transit_id("Oren"))
             self.assertEqual(w.story.fired["entrust_treaty_report"],1)
@@ -1426,7 +1450,9 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertEqual(packet["report"]["claim"],mission.claim)
             self.assertEqual(packet["report"]["contact"]["author"],"Mera")
             self.assertEqual(packet["report"]["contact"]["courier"],"Oren")
-            self.assertIn(terms["terms"],str(fresh.observation_queue.get_all().get("Lio",[])))
+            self.assertIn(mission.claim,str(fresh.observation_queue.get_all().get("Lio",[])))
+            if mode!="accurate":
+                self.assertNotIn(terms["terms"],str(fresh.observation_queue.get_all().get("Lio",[])))
             self.assertNotIn(terms["terms"],str(fresh.observation_queue.get_all().get(fw.player_name,[])))
             self.assertEqual(fw.to_dict()["world_facts"][response_fact],"open")
             # A real delivered packet alone cannot forge the authored
@@ -1436,13 +1462,33 @@ class NativeTurnReviewTests(unittest.TestCase):
             fw.story.fired["entrust_treaty_report"]=1
             move=choose(fork,"Lio")
             self.assertTrue(offered(move,"acknowledge_treaty_report"))
-            self.assertIn(terms["terms"],move.call_to_action)
+            self.assertIn(mission.claim,move.call_to_action)
+            if mode!="accurate":
+                self.assertNotIn(terms["terms"],move.call_to_action)
+                self.assertNotIn("Knowingly claim",move.call_to_action)
             self.assertIn("not verified current status",move.call_to_action)
             decide(fork,"Lio","DEFER NOW",move)
             self.assertEqual(fw.to_dict()["world_facts"][response_fact],"open")
             decide(fork,"Lio","EXECUTE acknowledge_treaty_report")
             self.assertEqual(fw.to_dict()["world_facts"][response_fact],"resolved")
             self.assertEqual(fw.story.fired["acknowledge_treaty_report"],1)
+            # Native directed speech goes only to the actual local addressee.
+            self.assertFalse(offered(choose(fork,"Oren"),"unauthorized_relay"))
+            move=choose(fork,"Lio")
+            self.assertTrue(offered(move,"relay_treaty_report"))
+            self.assertNotIn(mission.claim,str(fresh.observation_queue.get_all().get("Oren",[])))
+            decide(fork,"Lio","DEFER NOW",move)
+            self.assertNotIn(mission.claim,str(fresh.observation_queue.get_all().get("Oren",[])))
+            decide(fork,"Lio","EXECUTE relay_treaty_report")
+            queue=fresh.observation_queue.get_all()
+            self.assertIn(mission.claim,str(queue.get("Oren",[])))
+            self.assertIn("second-hand report attributed to Mera",str(queue.get("Oren",[])))
+            for name in ("Tarin",fw.player_name):
+                self.assertNotIn(mission.claim,str(queue.get(name,[])))
+            if mode!="accurate":
+                self.assertNotIn(terms["terms"],str(queue.get("Oren",[])))
+            self.assertEqual(fw.story.fired["relay_treaty_report"],1)
+            self.assertFalse(offered(choose(fork,"Lio"),"relay_treaty_report"))
             self.assertEqual(fw.to_dict()["world_facts"][key],"repudiated:"+h)
             self.assertEqual(stock.ledger.stock("npc:oren","food"),3)
             self.assertEqual(couriers.mission(mid).status,"traveling")
