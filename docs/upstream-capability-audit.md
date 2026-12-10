@@ -639,3 +639,55 @@ selection, explicit excluded rollback versions, and mappings that do not
 invent quantities or promote claims to facts. No source runtime or
 canonical record changed. No live DB writes, main, local installation
 or site modifications.
+
+
+## 2026-12-11 — old-engine private capture and native restore progress
+
+34941239 native Adventure 48632758986 and documentation head
+19703975 / 48632845576 still failed the strict macro roundtrip at
+Gaia.World news.operator_state[0].window.length. 264e68d0 restores
+only native pure local operator states (rolling_digest, with_age,
+deadband, combine_labelled) after bus replay, alongside the saved
+subscriber value. It does not call transport hooks a second time.
+Native Adventure 48633333325 advanced past the macro tests and the
+first native successor migration; the successor test then stopped
+at seal_transition on a second capture. The pinned generic native
+make_checkpoint_data increments checkpoint_counter on every capture,
+without time or gameplay. 3cc58f0e excludes only this counter in addition
+to UI component_info from macro semantic comparison; 2f9c37af reports
+the exact changed transition field; 537ce88f tests repeated captures
+on both source and restored worlds. Full successor turn remains
+unqualified until native CI completes. No removal of inventory,
+scheduler, knowledge or world-state comparisons.
+
+a4532ec7, ae8f974a, e17a23b5, b4edfc52 add private source capture and CLI
+using the existing local database connection. The host supplies the exact
+reviewed stopped boundary (world, revision, minute, scene, source id,
+source hash and endpoint), and the separate canonical graph identity.
+Read-only repeatable-read captures world-scoped base tables, selected
+canonical import batches and their source-linked population records;
+registry rows and global definitions are classified separately. Sections
+retain deterministic ordering, row counts, column metadata and row
+hashes, plus a sealed envelope. Any unclassified table remains explicit.
+A fresh read-only transaction rechecks the source boundary before output;
+this is a point-in-time capture, not a write lock against future turns.
+CLI refuses output inside the repository or overwriting an existing file.
+Raw capture must remain private and outside GitHub, CI, provider prompts
+and player-facing history. It is not a native checkpoint or automatic
+conversion. Source-linked records outside selected imports must be
+reviewed if necessary; no claim that every row in the database is copied.
+
+84269d57 / 0339ab89 add source identity preflight: one living player,
+exact actor/character-state coverage, claim access and relationship
+references independently checked. No claims are promoted to facts,
+nor are personal memories exposed in summary. 693f7206 and 5cd5f467
+test boundary, deterministic hashes, invalid references, and the lack
+of raw claim text in the report. Engine/External passed e17a23b5 and
+537ce88f; latest checks pending.
+
+Read-only database schema and referential-count audit were performed.
+Private results and capture plan reside in the existing technical
+Notion page. Full local capture CLI has not yet been executed against
+the actual source database; no raw world snapshot was exported.
+No real model inference, canonical migration/activation, DB writes,
+main, local PC or site modifications.
