@@ -23,6 +23,10 @@ async def test_native_progression_stays_private_and_does_not_grant_power(scene,m
         assert character.name==subject
         assert character.base_attributes["ability: "+("watch" if kind=="practice" else "walk")].startswith("established")
         assert "immortality" in instructions
+        if kind=="practice":
+            assert character.base_attributes["own traits"]
+            assert character.base_attributes["own goal"]
+            assert "belief:" in instructions
         assert ("nearby vibrations" if kind=="practice" else "mode of flight") in scene.history[0].message
         if kind=="transformation":
             assert "Persistent fever." in instructions
