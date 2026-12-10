@@ -27,7 +27,7 @@ PRIVATE="REMOTE_PRIVATE_SESSION_478"
 REJECTED="UNREVIEWED_MOVEMENT_478"
 
 
-def factory(actions):
+def factory(actions,*,model=None,embedder=None):
     from examples.adventure import runner,story_state
     from concordia.components.agent.human_act_component import HumanActComponent
     from integrations.adventure_emotions import make_emotional_adventure
@@ -66,7 +66,8 @@ def factory(actions):
         if not actions:
             raise AssertionError("Unexpected extra human input")
         return actions.pop(0)
-    sim=make_emotional_adventure(model=Model(),
+    sim=make_emotional_adventure(model=Model() if model is None else model,
+        embedder=embedder,
         player_act_component=HumanActComponent(input_reader=reader),
         bible=bible,scope="synthetic",physical_context=True)
     sim.ledger.expand_location("watch_house",description="Watch house",
@@ -75,8 +76,8 @@ def factory(actions):
     return sim
 
 
-def initial(actions):
-    sim=factory(actions)
+def initial(actions,*,model=None,embedder=None):
+    sim=factory(actions,model=model,embedder=embedder)
     w=sim.ledger
     resources=ResourceBinding(w,scope="synthetic",minutes_per_tick=60)
     routes=RouteBinding(w,[Route("river_station","watch_house",15),
