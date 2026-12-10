@@ -235,6 +235,10 @@ class RouteBinding:
                 raise RouteViolation("Movement does not match the authorized delta")
             return self._original_move(entity_name,target)
 
+    def stock_condition(self,key,value,location):
+        from integrations.adventure_offscreen import stock_condition
+        return stock_condition(self.world,key,value,location)
+
     def advance_timed(self,director):
         from integrations.adventure_offscreen import advance_timed
         if director._ledger is not self.world or self._closed:
