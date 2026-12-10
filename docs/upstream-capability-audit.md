@@ -320,3 +320,49 @@ The full latest CI is pending; fixture proposals are deterministic.
 Automatic selection of moments for psychological review, real-model
 qualification, actual formation movement, civilian effects and successor
 migration are still open. No live world, main, PC, database or UI changes.
+
+
+## 2026-12-11 — aggregate formation travel and native civilian effects
+
+Previous report-salience regression 4767e866 passed Native Adventure
+48624272832, Engine and External. Full psychological cross-engine
+qualification d8ac605f: Engine 48624540550 and External 48624540414
+passed; native workflows still running at this entry.
+
+71d4bcd5 introduces two reviewed aggregate travel boundaries, using the
+existing directed RouteBinding and native world minutes. Departure needs
+an exact current resolved consequence by the assigned living local
+faction commander, a known open edge, reviewed food/provisions and an
+established aggregate roster. Native Recipe consumes the reviewed
+provisions and native transfers move all aggregate stock to a transit
+holder; neither origin nor destination then holds the formation. Dead
+and missing counts travel only as accounting records, not as evidence
+that bodies were transported. Named actors are never moved by this
+adapter. Formation identity is unavailable to ordinary site aftermath
+while in transit. Arrival is an explicit reviewed candidate after the
+due time; it does not invent an arrival, an eyewitness or a player action.
+ecfafad2 reuses RouteBinding.set_open to pause and resume remaining
+travel time. Current design conservatively treats any unreviewed trip as
+still in transit, even if its earliest due time passed; no new scheduler
+or automatic arrival callback. The reviewed stock quantities are fixed
+for the leg; no automatic travel casualties, consumption during delays,
+transport modes or named-actor coordination. 84f9f6b8 adds actual native
+restore, conservation, blocked route and subsequent local loss tests.
+
+The pinned Deep Time Civilization.strike API already supports native
+population loss and multi-cycle agricultural disruption; _feed and
+step already implement food shortage, population evolution and blight
+expiry. No duplicate simulation is needed. 2f388eec wraps the original
+strike and ledger.withdraw for independently reviewed fictional civilian
+consequences at a current native source and explicit local-to-polity
+mapping. No estimated casualties, automatic mapping or deduction from
+military stocks. Existing active blight cannot be silently overwritten.
+The next normal macro cycle owns subsequent outcomes. 88ce13db reserves
+civilian mapping/receipt facts from ordinary model delta writes.
+fe3c161e tests a nonfatal harvest/stock consequence, unrelated polity and
+local stock isolation, duplicate rejection and the next native cycle.
+
+Latest native CI pending. Fixture macro cycles remain dimensionless
+generations, not canon days; geography, population units and military/
+civilian separation must be validated before any canon mapping.
+No changes to main, live database, PC installation, UI or canon.
