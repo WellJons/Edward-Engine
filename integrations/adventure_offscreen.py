@@ -31,7 +31,10 @@ def _allowed(beat,npc):
         or {"npc_present":npc.name} not in beat.preconditions
         or {"location_is":npc.location_id} not in beat.preconditions):
         return False
-    return _fact_transitions(beat,npc.location_id)
+    return _fact_transitions(beat,npc.location_id) and all(
+        next(iter(c)) in ("location_is","npc_present","npc_absent","npc_tier",
+            "fact_is","fired_count_lt","clock_minute_gte","clock_minute_lt",
+            "stock_at_least","stock_below") for c in beat.preconditions)
 
 
 def _fact_transitions(beat,location):
@@ -90,6 +93,8 @@ def stock_condition(world,key,value,location):
         return False
     with world.lock:
         resources._sync()
+        if value[0] not in resources.ledger.holders():
+            return False  # unknown holdings are not established shortages
         quantity=resources.ledger.stock(value[0],value[1])
         return quantity>=value[2] if key=='stock_at_least' else quantity<value[2]
 
@@ -206,6 +211,8 @@ def _timed_location(world,beat):
     if (beat.trigger!="doom" or not beat.once or "edward-timed" not in beat.tags
         or not _ID.fullmatch(beat.id) or not beat.effects or len(beat.effects)>8
         ):
+        return None
+    if any(not isinstance(c,Mapping) or len(c)!=1 for c in beat.preconditions):
         return None
     conditions={k:[c[k] for c in beat.preconditions if k in c]
                 for k in ("location_is","clock_minute_gte","clock_minute_lt")}
