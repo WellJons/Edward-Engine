@@ -233,18 +233,18 @@ class PhysicalTests(unittest.TestCase):
             a.get_act_component()._randomize_choices=False
             b.get_act_component()._randomize_choices=False
             with self.assertRaises(ValueError):
-                propose_npc_physical_attempt(sim,actor="Tarin",target="Oren",
+                propose_npc_physical_attempt(sim,id="integration-test-remote-proposal",actor="Tarin",target="Oren",
                     allowed=["TARIN_PRIVATE_TECHNIQUE"],scope="synthetic")
             with self.assertRaises(ValueError):
-                propose_npc_physical_attempt(sim,actor=w.player_name,target="Tarin",
+                propose_npc_physical_attempt(sim,id="integration-test-player-proposal",actor=w.player_name,target="Tarin",
                     allowed=["fire"],scope="synthetic")
-            decline=propose_npc_physical_attempt(sim,actor="Mera",target="Tarin",
+            decline=propose_npc_physical_attempt(sim,id="integration-test-decline",actor="Mera",target="Tarin",
                 allowed=["TARIN_PRIVATE_TECHNIQUE"],scope="synthetic")
             self.assertIsNone(decline.selected)
             self.assertIsNone(execute_npc_physical_proposal(p,decline,
                 id="integration-test-decline",evidence="fixture:decline"))
             self.assertEqual(res.ledger.stock("body:mera","stamina"),7)
-            stale=propose_npc_physical_attempt(sim,actor="Mera",target="Tarin",
+            stale=propose_npc_physical_attempt(sim,id="integration-test-stale",actor="Mera",target="Tarin",
                 allowed=["MERA_PRIVATE_TECHNIQUE"],scope="synthetic")
             self.assertEqual(stale.selected,"MERA_PRIVATE_TECHNIQUE")
             res.ledger.deposit("body:mera","stamina",1)
@@ -252,7 +252,7 @@ class PhysicalTests(unittest.TestCase):
                 execute_npc_physical_proposal(p,stale,id="integration-test-stale",
                     evidence="fixture:stale")
             self.assertEqual(res.ledger.stock("body:mera","stamina"),8)
-            proposal=propose_npc_physical_attempt(sim,actor="Tarin",target="Mera",
+            proposal=propose_npc_physical_attempt(sim,id="integration-test-self-spend",actor="Tarin",target="Mera",
                 allowed=["TARIN_PRIVATE_TECHNIQUE","unknown_power","MERA_PRIVATE_TECHNIQUE"],
                 scope="synthetic")
             self.assertEqual(proposal.eligible,("TARIN_PRIVATE_TECHNIQUE",))
@@ -264,6 +264,8 @@ class PhysicalTests(unittest.TestCase):
             self.assertEqual(attempt.target,"Mera")
             self.assertEqual(execute_npc_physical_proposal(p,proposal,
                 id="integration-test-self-spend",evidence="fixture:self-spend"),attempt)
+            with self.assertRaisesRegex(ValueError,"Exact proposal identity"):
+                execute_npc_physical_proposal(p,proposal,id="integration-test-other-id",evidence="fixture:self-spend")
             self.assertEqual(w.clock_minutes,now)
             self.assertEqual(p.injuries("Mera"),())
             after=own_physical_report(w,"Tarin")
@@ -275,11 +277,12 @@ class PhysicalTests(unittest.TestCase):
                 ability="fire",target="Tarin",controller="player",action="Use fire.",
                 evidence="fixture:private-cause")
             p.record_injury(id="integration-test-self-wound",attempt=attempt.id,
-                description="Private director description",blocks=["TARIN_PRIVATE_TECHNIQUE"],
+                description="Private director description",blocks=["TARIN_PRIVATE_TECHNIQUE","unknown_power"],
                 prevents_movement=True,evidence="fixture:private-wound",min_recovery_minutes=60)
             injured=own_physical_report(w,"Tarin")
             self.assertIn("injury_blocks_ability",injured)
             self.assertIn('"movement_blocked": true',injured)
+            self.assertNotIn("unknown_power",injured)
             self.assertNotIn("Private director description",injured)
             self.assertNotIn("fixture:private",injured)
             sim.roster.hibernate_to_cold("Tarin")
