@@ -222,7 +222,7 @@ def stage_ability(world,brief,proposal,*,uid,profile,basis,source_id,reviewer,pr
     source=next((e for e in b["sources"] if e["id"]==source_id),None)
     if (source is None or type(source_id) is not int or source["actor"]!=b["actor"]
         or source["kind"]!=("scene_resolution" if b["is_player"] else "npc_resolution")
-        or b["actor"] not in world["packet"]["physical"]["profiles"]):
+        or b["actor"] not in (world["packet"].get("physical") or {}).get("profiles",{})):
         raise ValueError("Acquisition requires actual reviewed own consequence and physical profile")
     if not isinstance(profile,dict) or "source" in profile:
         raise ValueError("Director must provide explicit physical profile; source is derived")
