@@ -841,3 +841,61 @@ capture or active canonical checkpoint was produced. Canonical
 placement, native actor/faction construction, cumulative historical
 perspective, actual model and rehearsal remain outstanding. No live
 DB, canon, main, local PC or site modifications.
+
+
+## 2026-12-11 — integrated migration plan and detached native assembly
+
+All four required workflows for f609660f passed: Engine 48638011236,
+External 48638011325, Native Adventure 48638011338, Native Talemate
+48638011396. This qualifies the synthetic prior-condition import and
+original physical eligibility/persistence, not canonical data activation.
+Documentation head 359a7594 passed its three triggered workflows.
+
+e262c429 combines the exact existing capture, actor identity/knowledge,
+geography, routes and physical mapping receipts. Each projection is
+rederived against the same source. Every actor receives a disposition:
+human boundary, explicitly reviewed detached NPC, retained deceased,
+unresolved location or awaiting review. No unknown position is assigned
+a location. Exact card hash binds original role, personal goal and
+speech/temperament fields. Existing per-actor claim and material review
+functions select actual recollections, directed relationship notes and
+separate characterization; physical profiles and prior conditions must
+match the same actor/source, and holders cannot collide. 164c49ab tracks
+unmapped capability codes, physical fields, unselected claim candidates,
+withheld knowledge and unresolved world layers explicitly. Missing
+native data is not evidence that a canonical capability/condition is
+absent.
+
+43af2ccd builds one detached native WorldLedger, reviewed map/guard,
+cold NpcRecord roster, reviewed formative memories/relationships,
+original ResourceBinding and PhysicalBinding, including imported prior
+conditions. No resources deposited or legacy stock numbers interpreted
+as canon. No NPC inference, scheduler, public story, time advance or
+human action. Synthesized default inner voices are diagnostic only.
+It is intentionally not an active AdventureSimulation checkpoint;
+the private source/plan retain excluded actors and other layers.
+Player physical state/inventory and political/macro initialization remain
+unmapped. Unknown resource quantities must not be interpreted as actual
+zero holdings; the detached stock ledger is simply unseeded.
+
+1884af20 / 1f953afa test complete actor disposition coverage, same-source
+validation, knowledge isolation, actor/placement collisions and explicit
+unconverted fields. 0b9f49d2 tests actual native assembled roster,
+Cyrillic names, personal memory seeds, physical restrictions and
+empty-route guard together. Engine and External passed 0b9f49d2 and
+164c49ab at inspection; latest native assembly qualification pending.
+
+55c8f9cb provides scripts.prepare_migration_plan consuming the existing
+sealed private source and mapping files plus explicit reviewed placement
+records. 2ab0618b provides scripts.rehearse_migration_assembly producing
+a new private detached structural receipt, never a playable save.
+Both refuse inputs/outputs inside the checkout and existing outputs;
+stdout is a summary without raw canonical prose.
+
+Read-only legacy card schema audit confirmed the role, goal and
+speech/character fields exist as text for each active source card.
+Actual canonical field review, local capture, placement approvals,
+complete native simulation factory (including removal of native
+starter inventory/opening defaults), player state, world politics,
+calendar, historical archive, real model and playable rehearsal remain
+outstanding. No source database, canon, main, local PC or site changes.
