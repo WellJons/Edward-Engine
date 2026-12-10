@@ -82,16 +82,41 @@ def shape(effect,location,beat):
             and {"npc_present":v[1]["recipient"]} in beat.preconditions)
 
 
-def _parties(world,t,location):
+def _present(world,actor,location):
+    # Warm/Cold is an implementation scheduling tier, not consciousness
+    # or absence. Only the decision maker must be live Warm; its passive
+    # counterparty may be Cold at the same actual site.
+    npc=world.get_npc(actor)
+    if (npc is None or npc.name!=actor or npc.tier.value=="dead"
+        or npc.location_id!=location or location==world.player_location_id
+        or location.startswith("edward_transit_") or world.get_location(location) is None):
+        return None
+    return npc
+
+
+def _present_mandate(world,faction,asset,actor,location):
     o=_offscreen()
+    npc=_present(world,actor,location)
+    fac=world.story.factions.get(faction)
+    if (npc is None or npc.faction!=faction or fac is None or asset not in fac.assets
+        or world.to_dict()["world_facts"].get(o._mandate_key(faction,asset))!=actor):
+        return False
+    if asset.startswith("road_"):
+        routes=world._edward_route_binding
+        actual={"road_"+a+"_"+b for a,b in routes.routes if a==location}
+        return asset in actual and o._effective_controller(world,faction,asset)==actor
+    return True
+
+
+def _parties(world,t,location):
     a,b=t["proposer"],t["recipient"]
-    if (world.clock_minutes>=t["expires"] or o._local_actor(world,a,location) is None
-        or o._local_actor(world,b,location) is None):
+    if (world.clock_minutes>=t["expires"] or _present(world,a,location) is None
+        or _present(world,b,location) is None):
         return False
     if t["kind"]=="treaty":
-        return (o.mandate_is(world,[t["proposer_faction"],"diplomacy",a],location,a)
-                and o.mandate_is(world,[t["recipient_faction"],"diplomacy",b],location,b))
-    return o.mandate_is(world,[t["faction"],t["asset"],b],location,b)
+        return (_present_mandate(world,t["proposer_faction"],"diplomacy",a,location)
+                and _present_mandate(world,t["recipient_faction"],"diplomacy",b,location))
+    return _present_mandate(world,t["faction"],t["asset"],b,location)
 
 
 def _offer_receipt(world,offer_id,t,location):
@@ -162,6 +187,8 @@ def choice_text(beat):
 def plan(world,beat,effect,source,location):
     o=_offscreen()
     key=next(iter(effect))
+    if o._local_actor(world,source,location) is None:
+        return False
     facts=world.to_dict()["world_facts"]
     if key=="edward_succession":
         faction,asset,previous,successor,death_id=effect[key]
@@ -191,7 +218,7 @@ def plan(world,beat,effect,source,location):
         offer_id,t,answer_id,actor=effect[key]
         # Offer expiry limits acceptance, not repudiation after signing.
         if (source!=actor or facts.get(_key(t["id"]))!="signed:"+digest(t)
-            or not all(o._local_actor(world,t[k],location) for k in ("proposer","recipient"))
+            or not all(_present(world,t[k],location) for k in ("proposer","recipient"))
             or not _offer_receipt(world,offer_id,t,location)
             or not _answer_receipt(world,answer_id,offer_id,t,location)):
             return False
@@ -270,7 +297,7 @@ def local_report(world,actor,result,location):
         t["recipient"],t["proposer"])
     if kind=="agreement_repudiation" and p["actor"]==t["proposer"]:
         sender,recipient=t["proposer"],t["recipient"]
-    if sender!=actor or _offscreen()._local_actor(world,recipient,location) is None:
+    if sender!=actor or _present(world,recipient,location) is None:
         return None
     if kind=="agreement_offer":
         message=f"{sender} proposes: {terms_text(t)} (offer {t['id']}, expires at minute {t['expires']})."
