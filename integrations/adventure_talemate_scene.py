@@ -149,7 +149,7 @@ def review_draft(envelope,draft,*,reviewed_hash,evidence,scope):
     p=checked_turn(envelope)
     keys={"scope","run_id","revision","context_hash","player_action","blocks",
           "status","world_changed","history_committed"}
-    if (not isinstance(draft,dict) or set(draft) not in (keys,keys|{"history_hash"})
+    if (not isinstance(draft,dict) or not keys<=set(draft) or set(draft)-keys-{"history_hash","recalled_sources"}
         or ("history_hash" in draft and (not isinstance(draft["history_hash"],str)
             or not re.fullmatch(r"[a-f0-9]{64}",draft["history_hash"])))
         or digest(draft)!=reviewed_hash
@@ -160,6 +160,15 @@ def review_draft(envelope,draft,*,reviewed_hash,evidence,scope):
         or draft["history_committed"] is not False
         or not isinstance(draft["blocks"],list) or len(draft["blocks"])!=len(p["consequences"])):
         raise ValueError("Changed or unrelated native narrative draft")
+    if "recalled_sources" in draft:
+        sources=draft["recalled_sources"]
+        if ("history_hash" not in draft or not isinstance(sources,list) or len(sources)>8
+            or any(not isinstance(s,dict) or set(s)!={"entry_id","source_hash"}
+                   or type(s["entry_id"]) is not int or not 1<=s["entry_id"]<p["action"]["id"]
+                   or not isinstance(s["source_hash"],str) or not re.fullmatch(r"[a-f0-9]{64}",s["source_hash"])
+                   for s in sources)
+            or len({s["entry_id"] for s in sources})!=len(sources)):
+            raise ValueError("Invalid recalled source references")
     for e,b in zip(p["consequences"],draft["blocks"]):
         if (not isinstance(b,dict) or set(b)!={"id","kind","text","verbatim"}
             or b["id"]!=e["id"] or b["kind"]!=e["kind"]
@@ -190,6 +199,11 @@ def approved_readout(pair,receipt):
         raise ValueError("Narrative approval does not match latest saved turn")
     if "history_hash" in r["draft"] and r["draft"]["history_hash"]!=digest(data["turns"][:-1]):
         raise ValueError("Narrative history does not match approved prior turns")
+    if "recalled_sources" in r["draft"]:
+        known={e["id"]:digest(e) for t in data["turns"][:-1]
+               for e in [t["packet"]["action"],*t["packet"]["consequences"]]}
+        if any(known.get(s["entry_id"])!=s["source_hash"] for s in r["draft"]["recalled_sources"]):
+            raise ValueError("Recall source absent from approved history")
     return {"scope":"synthetic","status":"approved_readout","pair_sha256":pair["sha256"],
             "revision":turn["packet"]["revision"],"player_action":r["draft"]["player_action"],
             "blocks":copy.deepcopy(r["draft"]["blocks"])}
