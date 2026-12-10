@@ -138,11 +138,16 @@ def turn(session,action,actions,*,reject=False):
     return envelope
 
 
-def generate():
+def generate(*,rollover=False):
     actions=[FIRST]
     s=initial(actions)
     try:
         first=turn(s,FIRST,actions)
+        if rollover:
+            # Fill the original native journal, not a fabricated JSON log.
+            # All filler entries are private director diagnostics.
+            for i in range(1990):
+                s[0].ledger.append_narrative_entry(kind='diagnostic_private',actor='Fixture',text=f'PRIVATE_ARCHIVE_FILLER_{i}')
         checkpoint=snapshot(s)
     finally:
         close(s)
@@ -163,6 +168,9 @@ def generate():
     s=restore(checkpoint,factory=lambda:factory(actions),scope="synthetic")
     try:
         assert s[0].player_steps_completed==first["packet"]["revision"]
+        if rollover:
+            for i in range(100):
+                s[0].ledger.append_narrative_entry(kind="diagnostic_private",actor="Fixture",text=f"PRIVATE_ARCHIVE_ROLLOVER_{i}")
         second=turn(s,SECOND,actions)
         final=snapshot(s)
         assert second["packet"]["revision"]==first["packet"]["revision"]+1
@@ -170,6 +178,9 @@ def generate():
         assert s[1].ledger.stock("body:player","food")==4
         assert INVALID not in str(s[0].ledger.get_narrative_log())
         assert REJECTED not in str(s[0].ledger.get_narrative_log())
+        if rollover:
+            log=s[0].ledger.get_narrative_log()
+            assert len(log)==2000 and log[0]["id"]>first["packet"]["action"]["id"]
         return {"first_world":checkpoint,"first_turn":first,
                 "world":final,"turns":[first,second]}
     finally:
@@ -179,9 +190,10 @@ def generate():
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out",required=True)
+    parser.add_argument("--rollover",action="store_true")
     args=parser.parse_args()
     with contextlib.redirect_stdout(io.StringIO()):
-        data=generate()
+        data=generate(rollover=args.rollover)
     p=Path(args.out)
     p.parent.mkdir(parents=True,exist_ok=True)
     p.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False),encoding="utf-8")
