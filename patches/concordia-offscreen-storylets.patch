@@ -23,16 +23,33 @@ diff --git a/examples/adventure/adventure_specific_components.py b/examples/adve
 diff --git a/examples/adventure/story_director.py b/examples/adventure/story_director.py
 --- a/examples/adventure/story_director.py
 +++ b/examples/adventure/story_director.py
-@@ -5154,1 +5154,4 @@
+@@ -327,1 +327,7 @@
+-    if key == 'clock_between':
++    if key in ('clock_minute_gte', 'clock_minute_lt'):
++      if getattr(ledger, '_edward_route_binding', None) is None:
++        return False
++      return type(val) is int and val >= 0 and (
++          ledger.clock_minutes >= val if key == 'clock_minute_gte'
++          else ledger.clock_minutes < val)
++    if key == 'clock_between':
+@@ -5154,1 +5160,4 @@
 -      ledger = self._ledger
 +      ledger = self._ledger
 +      binding = getattr(ledger, '_edward_route_binding', None)
 +      if binding is not None:
 +        return binding.choose_warm(self, npc)
-@@ -5362,1 +5365,5 @@
+@@ -5362,1 +5371,5 @@
 -      ledger = self._ledger
 +      ledger = self._ledger
 +      binding = getattr(ledger, '_edward_route_binding', None)
 +      if binding is not None:
 +        binding.resolve_warm(self, npc.name, move, clean_action, dest_id)
 +        return ''
+@@ -5869,2 +5882,5 @@
+-  def on_clock(self) -> list[str]:
+-    """Checks for doom stage transitions and fires matching `doom` storylets."""
++  def on_clock(self) -> list[str]:
++    """Checks for doom stage transitions and fires matching `doom` storylets."""
++    binding = getattr(self._ledger, '_edward_route_binding', None)
++    if binding is not None:
++      return binding.advance_timed(self)
