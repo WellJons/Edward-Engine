@@ -1060,3 +1060,52 @@ population, geographic macro map and calendar rates remain unqualified;
 the new calibration is a test-only facility, not permission to invent
 those values. No real inference, DB writes, canonical changes, main,
 PC or site modifications.
+
+
+## 2026-12-11 — supplemental history qualified; source encounter perception
+
+All four CI workflows for 6840935d passed (Engine 48646712374,
+External 48646712409, Adventure 48646712356, Talemate 48646712436).
+The existing live historical supplement can be reviewed without changing
+the immutable old database capture.
+
+e31405c8 / ff014394 introduce source-bound fixed encounter review of
+actor identity, original speech mode, coarse and detailed placement,
+explicit player-facing label, established name knowledge and local
+perception. All placed NPCs need explicit review. d3c24deb binds a
+real reviewed draft to exact source actor and grounding source/hash,
+without pretending that unexported row hashes have been computed.
+84eea1a3 adds explicit speaker-specific translation bridges; absent
+companions may still be mentioned if actually known, but explicitly
+undisclosed identities remain protected. No automatic language acquisition
+or identity reveal.
+
+d5390071 / 9f633c04 / 26602c92 add an independently reviewed local
+native journal projection, with exact base/candidate origin, journal
+continuity, unchanged placement, visible vs omitted resolution entries,
+untranslated vs direct/nonverbal/translation channels, explicit prior
+utterance and reviewed speaker-specific translator. The first local
+turn can start with an empty journal. The narrator receives only the
+reviewed passages, not the native actor IDs or raw journal. A conservative
+literal identity guard is supplementary to semantic review, not a proof
+of privacy. This is a fixed-boundary review facility, NOT an automatic
+room-level native observation ACL or guaranteed linguistic inference;
+native agent input and raw observation queues still need qualification
+before real gameplay. Do not send unreviewed output to a player.
+
+0744eaa5 / 9ca11b15 test source and projection contracts including
+unauthorized translation, hidden names, offscreen positions and stale
+source drafts. Engine and External passed 9ca11b15. ae5dc6db / bfb7ea7c
+exercise the same projection against an actual native autonomous
+fixture action; latest native regression still pending. b0bf3821
+adds scripts.prepare_migration_encounter to bind reviewed local files.
+
+Actual source review: the seven local NPCs of the stopped scene were
+reviewed against exact DB grounding metadata, the live scene and the
+relevant personal language cards. The private updated local draft
+Edward_migration_review_294_v2.zip contains encounter_draft.json, earlier
+boundary and supplemental history files. It is not a full database
+capture or active simulation. No hidden real name is placed in the
+player-facing draft. The local translation bridge is conservative and
+does not assert complete ancient-language translation. No source/canon,
+DB, main, local PC or site changes.
