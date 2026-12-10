@@ -234,9 +234,9 @@ class MacroBinding:
             bound.epoch=epoch
             simulation.load_checkpoint(bound._sim,native)
             # Original generic restore can replay a shared retained bus while
-            # loading later components. Reapply exact subscriber state only
-            # once all world/bus/scheduler restores have completed. Never
-            # manufacture a new message or use the latest topic as a belief.
+            # loading later components. Reapply only the saved cached value
+            # after all bus/scheduler restores have completed. Do not rerun
+            # transport hooks: they own existing scheduled deliveries.
             _restore_saved_subscribers(bound._sim,native)
             if bound.cycle!=cycle or bound.due_cycle()!=cycle:
                 raise ValueError("Native macro checkpoint cycle mismatch")
@@ -312,8 +312,13 @@ def _restore_saved_subscribers(sim,native):
             for key,state in saved["components"]["context_components"].items():
                 component=actor.get_component(key)
                 if isinstance(component,(TopicSubscriber,Subscriber)):
-                    # Native setter only restores this subscriber's retained
-                    # value/operator state; it does not dispatch a new event.
-                    component.set_state(state)
-                    if json.dumps(component.get_state(),sort_keys=True,default=str)!=json.dumps(state,sort_keys=True,default=str):
-                        raise ValueError("Native macro subscriber did not restore exactly: "+actor.name+"."+key)
+                    # The subclass setter also restores transport operators
+                    # and their shared scheduler; a second invocation can
+                    # reschedule unrelated deliveries. Use the original base
+                    # setter for the cached perception only. The full macro
+                    # comparison still checks all serializable operator state.
+                    if not isinstance(state.get("current_value"),str):
+                        raise ValueError("Expected saved native subscriber perception")
+                    Subscriber.set_state(component,{"current_value":state["current_value"]})
+                    if component.get_current_value()!=state["current_value"]:
+                        raise ValueError("Native macro perception did not restore: "+actor.name+"."+key)
