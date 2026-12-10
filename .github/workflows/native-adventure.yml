@@ -151,7 +151,9 @@ jobs:
           PYTHONHASHSEED: "0"
         run: python -m scripts.native_session_rehearsal --out external-runtime/adventure/native-session.json
       - name: Verify native local-model qualification with fixture backend
-        run: python -m scripts.native_model_probe --fixture --concordia-python "$(command -v python)"
+        run: |
+          python -m scripts.native_model_probe --fixture --concordia-python "$(command -v python)"
+          python -m scripts.native_model_probe --fixture --long-recall --concordia-python "$(command -v python)"
       - name: Native individual turn review boundary
         env:
           EDWARD_REQUIRE_NATIVE_TURN_REVIEW: "1"
