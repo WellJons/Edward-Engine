@@ -111,6 +111,7 @@ def discover(base,*,boundary,scope,factory=None):
                     if (source is None or digest(_entry(source))!=r["source_hash"]
                         or e["actor"]!=actor or actor==w.player_name or npc is None
                         or deceased(w,actor) or (actor,r["source_id"]) in reviewed
+                        or "edward.psychology.disposition."+digest({"actor":actor,"source":r["source_id"]}) in facts
                         or sim.roster.get_live_entity(actor) is None):
                         continue
                     options.append(_option("psychology_proposal",{"actor":actor,
@@ -178,3 +179,58 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     return _seal({"scope":scope,"base":base["sha256"],"agenda_hash":agenda["hash"],
         "choice":choice,"kind":kind,"result":result,"status":"candidate_needs_director_review",
         "publication_allowed":False})
+
+
+def stage_next(base,*,boundary,reviewer,scope,factory=None):
+    """Select the first eligible item in the bounded private agenda.
+
+    The native world controls what is actually eligible. This default is
+    deliberately simple: due reviewed travel, delivered command reports,
+    personal development opportunities, then local initiative. A trusted
+    director can instead select another offered ID. Never loop automatically
+    past a meaningful player boundary, and never approve one's own result.
+    """
+    agenda=discover(base,boundary=boundary,scope=scope,factory=factory)
+    p=agenda["packet"]
+    if p["status"]!="ready":
+        return _seal({"scope":scope,"base":base["sha256"],"status":p["status"],
+            "agenda_hash":agenda["hash"],"publication_allowed":False})
+    return stage(base,agenda,choice=p["options"][0]["id"],reviewer=reviewer,
+        scope=scope,factory=factory)
+
+def stage_no_development(base,agenda,*,choice,reason,reviewer,scope,factory=None):
+    """Record an independently reviewed no-change on one exact witness.
+
+    This is not a permanent ban on development. New personally experienced
+    consequences create new opportunities. No invented mood, relationship,
+    player intent or physical change is written.
+    """
+    from scripts.native_session_rehearsal import snapshot,close
+    if (scope!="synthetic" or not isinstance(reason,str) or not reason.strip()
+        or len(reason)>1000 or not isinstance(reviewer,str) or not reviewer.strip()
+        or len(reviewer)>256):
+        raise ValueError("Explicit independent no-change review required")
+    if agenda!=discover(base,boundary="continue_world",scope=scope,factory=factory):
+        raise ValueError("Stale or changed private agenda")
+    matches=[o for o in agenda["packet"]["options"] if o["id"]==choice
+        and o["kind"]=="psychology_proposal"]
+    if len(matches)!=1:
+        raise ValueError("Expected one exact personal development opportunity")
+    args=matches[0]["args"]
+    session=_session(base,factory)
+    try:
+        w=session[0].ledger
+        with w.lock:
+            key="edward.psychology.disposition."+digest({"actor":args["actor"],"source":args["source_id"]})
+            if key in w.to_dict()["world_facts"]:
+                raise ValueError("Personal opportunity already reviewed")
+            receipt={**args,"minute":w.clock_minutes,"status":"no_durable_change",
+                "reason":reason,"reviewer":reviewer}
+            w.set_world_fact(key,digest(receipt))
+            w.append_narrative_entry(kind="psychology_disposition",actor=args["actor"],
+                text=json.dumps(receipt,sort_keys=True,ensure_ascii=False),
+                location_id=w.get_npc(args["actor"]).location_id)
+        return _seal({"scope":scope,"base":base["sha256"],"world":snapshot(session),
+            "receipt":receipt,"status":"candidate_needs_director_review","publication_allowed":False})
+    finally:
+        close(session)
