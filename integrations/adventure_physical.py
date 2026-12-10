@@ -442,6 +442,12 @@ class PhysicalBinding:
             self._active()
             return self._reactions.get(incoming)
 
+    def personal_holder(self,actor):
+        with self.world.lock:
+            self._active()
+            profile=self._profiles.get(actor)
+            return profile['holder'] if profile and not deceased(self.world,actor) else None
+
     def displacement_evidence(self,*,incoming,injury,claimant,incumbent,location):
         """Return existing reviewed contact/incapacity, never infer authority.
 
