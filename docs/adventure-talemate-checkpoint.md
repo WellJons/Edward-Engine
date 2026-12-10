@@ -543,3 +543,62 @@ actor-visible authored guidance must be audited before canonical use.
 Native on_clock/doom automatic outcomes and remaining clue/faction
 inference are separate next audit targets. No real local model or
 canonical live session tested; main, live database and user PC untouched.
+
+
+## Independent timed world consequences (2026-12-10)
+
+Expanded native Warm action qualification 48561340778 is confirmed
+successful, including actual native NPC act with controlled generation,
+private actor-only result and delayed directed notice.
+
+Upstream audit: Adventure WorldLedger.advance_clock publishes the
+native world clock then calls StoryDirector.on_clock. StoryState.DoomConfig,
+doom_fraction, stage_for_fraction, and the original on_clock implement a
+single short adventure countdown; native on_clock can broadcast authored
+stage/clue text in the player's room and terminate the run. The ordinary
+director notes and late-act on_delta also encourage a compulsory finale.
+Do not use these as the history-wide clock for a long saga.
+
+The existing guarded offscreen patch now extends native
+StoryDirector.evaluate_condition with absolute integer
+clock_minute_gte / clock_minute_lt conditions, and delegates its existing
+on_clock seam to RouteBinding.advance_timed. No independent scheduler or
+second state authority. The native StoryState storylets/fired IDs and
+WorldLedger facts already serialize in the existing checkpoint. The
+original unbound behavior is retained.
+
+A trusted diagnostic timed storylet uses trigger=doom, once=true,
+tag=edward-timed, exact location_is, one absolute clock_minute_gte
+and optional exclusive clock_minute_lt, plus a bounded set_fact transition
+on existing edward.offscreen.* keys with matching prior fact_is.
+Other conditions are limited to local actor, native fired count and
+facts; no hidden-clue or player progression effects. Reject arbitrary
+end_run, revelation, resource transfer, player decisions or global map
+effects. At an actual world clock boundary, consider due unfired
+opportunities (max 256), ordered by deadline, descending weight and ID.
+Recheck native eligibility in the real location immediately before
+native fire_storylet. Record exact before/after state and actual world
+minute in a private timed_resolution journal entry. No automatically
+visible narration or actor knowledge is inferred. Native notes omit
+the global countdown and its authored atmosphere; guarded auto-final
+selection is disabled at the targeted notes/on_delta seams. Other
+native clue/faction inference and manual trusted terminal effects
+still require audit; this is not a universal proof against premature
+story endings.
+
+Time semantics: if the clock jumps past a deadline, evaluate the facts
+at the actual resulting boundary, not a fictional earlier instant.
+An expired window is not retroactively played. This is deliberately
+not a continuous exact-minute scheduler or historical catch-up for
+unknown intermediate facts. Independent irreversible physical effects
+and actual resources remain subject to the appropriate reviewed native
+bindings. No arbitrary LLM-generated world facts or canon added.
+
+Native regression at 0fd36803 checks two dependent deadlines at +10/+20,
+a fulfilled/cancelled cause, skipped expired window, rejected terminal
+effect, disabled hard global countdown, private journal placement and
+no automatic observation, native checkpoint restore before deadline
+and after execution, and unchanged original fork. CI 48563478621 and
+expanded native cross-engine CI 48563464015 pending at writing; general
+engine checks 48563463873 passed. Real LLM, extensive world timeline and
+canon migration not tested. No PC/live DB/main changes.
