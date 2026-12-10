@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 from core.turns import digest
 from integrations.adventure_checkpoint import _digest,restore,validate
+from integrations.adventure_macro import compare_saved_macro
 from integrations.adventure_successor import stage_ledger_projection
 from integrations.adventure_turn_review import _native_ledger
 
@@ -116,9 +117,12 @@ def migrate(world,projection,*,selection,handoff,inventory,status,reviewer,scope
         for k in ("clock_minutes","tick","locations","world_facts","story","narrative_log","player_inventory","player_status","player_location_id"):
             if new[k]!=p["ledger"][k]:
                 raise ValueError("Native migration changed projected "+k)
-        for k in ("resources","routes","notices","macro","journeys","couriers"):
+        for k in ("resources","routes","notices","journeys","couriers"):
             if saved["packet"][k]!=old[k]:
                 raise ValueError("Native migration changed unrelated "+k)
+        changed=compare_saved_macro(old["macro"],saved["packet"]["macro"])
+        if changed:
+            raise ValueError("Native migration changed unrelated "+changed)
         if saved["packet"]["physical"]!=p["physical"]:
             raise ValueError("Native migration changed historical physical records")
         return session
@@ -152,7 +156,8 @@ def seal_transition(world,migrated,projection,*,selection,handoff,inventory,stat
         or old_log!=new_log or new["physical"]!=p["physical"]
         or any(ledger[k]!=p["ledger"][k] for k in ("clock_minutes","tick","locations",
             "world_facts","story","player_location_id","player_inventory","player_status"))
-        or any(old[k]!=new[k] for k in ("resources","routes","notices","macro","journeys","couriers"))):
+        or any(old[k]!=new[k] for k in ("resources","routes","notices","journeys","couriers"))
+        or compare_saved_macro(old["macro"],new["macro"])):
         raise ValueError("Native successor boundary differs from exact reviewed projection")
     validate_history(new["physical"],new["player"],ledger["world_facts"].get(KEY))
     archive=None
