@@ -34,3 +34,22 @@ class NativeTurnReviewTests(unittest.TestCase):
             validate_candidate(bad,None)
         with self.assertRaisesRegex(ValueError,"Native proposal rejected"):
             propose(INVALID)
+
+
+    def test_native_repeated_text_is_distinct_across_ticks_and_actors(self):
+        from scripts.native_session_rehearsal import initial,close
+        session=initial([])
+        try:
+            world=session[0].ledger
+            a=world.record_player_action("Inspect the same gate.")
+            again=world.record_player_action("Inspect the same gate.")
+            self.assertEqual(a["id"],again["id"])  # native same-tick submission/resolution
+            world.advance_clock(5)
+            b=world.record_player_action("Inspect the same gate.")
+            self.assertGreater(b["id"],a["id"])
+            x=world.append_narrative_entry(kind="npc_resolution",actor="Tarin",text="I agree.")
+            y=world.append_narrative_entry(kind="npc_resolution",actor="Mera",text="I agree.")
+            self.assertGreater(y["id"],x["id"])
+            self.assertEqual(y["actor"],"Mera")
+        finally:
+            close(session)
