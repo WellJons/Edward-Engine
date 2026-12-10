@@ -358,6 +358,10 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertEqual([e["beat"] for e in events],["resource_delivery","resource_shortage"])
             self.assertEqual(events[0]["transfer"]["amount"],4)
             self.assertEqual(events[0]["transfer"]["source_after"],1)
+            flows=[f for f in ledger.flows() if f.kind=="transfer"
+                and f.reason.startswith("storylet:resource_delivery:")]
+            self.assertEqual(len(flows),1)
+            self.assertEqual(flows[0].amount,4)
             self.assertEqual(stock.stock(source,"grain"),5)
             self.assertNotIn("resource_shortage",str(fork[0].observation_queue.get_all()))
             saved2=snapshot(fork)
@@ -372,4 +376,35 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertEqual(sum(e["kind"]=="timed_resolution" for e in w.get_narrative_log()),2)
         finally:
             if fork: close(fork)
+            close(session)
+
+
+    def test_native_failed_resource_resolution_cannot_publish_partial_branch(self):
+        from unittest.mock import patch
+        from examples.adventure.story_state import Storylet
+        from scripts.native_session_rehearsal import initial,close,snapshot
+        session=initial([])
+        try:
+            world,resources=session[0].ledger,session[1]
+            source,target="site:watch_house:granary","site:watch_house:reserve"
+            resources.ledger.deposit(source,"grain",5)
+            resources.ledger.deposit(target,"grain",1)
+            key="edward.offscreen.failed_transfer"
+            world.set_world_fact(key,"open")
+            beat=Storylet(id="resource_failure",trigger="doom",once=True,
+                tags=["edward-timed"],beat="Private local commitment.",
+                preconditions=[{"location_is":"watch_house"},
+                    {"clock_minute_gte":world.clock_minutes+1},{"fact_is":[key,"open"]}],
+                effects=[{"set_fact":[key,"fulfilled"]},
+                         {"edward_transfer":[source,target,"grain",4]}])
+            world.story.storylets[beat.id]=beat
+            with patch.object(world.director,"fire_storylet",side_effect=RuntimeError("test failure")):
+                with self.assertRaises(RuntimeError):
+                    world.advance_clock(1)
+            self.assertEqual(resources.ledger.stock(source,"grain"),1)
+            self.assertEqual(world.to_dict()["world_facts"][key],"open")
+            self.assertIsNotNone(session[2].last_rejection)
+            with self.assertRaisesRegex(ValueError,"Unresolved rejected proposal"):
+                snapshot(session)
+        finally:
             close(session)
