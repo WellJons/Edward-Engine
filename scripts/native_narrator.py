@@ -29,6 +29,7 @@ async def render_isolated(turn,*,client,workspace,context=None):
     from talemate.agents.narrator import NarratorAgent
     from talemate.agents.editor import EditorAgent
     from talemate.agents.conversation import ConversationAgent
+    from talemate.agents.summarize import SummarizeAgent
     p=checked_turn(turn)
     prior=[]
     if context is not None:
@@ -85,11 +86,13 @@ async def render_isolated(turn,*,client,workspace,context=None):
     editor.actions["fix_exposition"].enabled=False
     conversation=ConversationAgent(client=client)
     conversation.scene=scene
+    summarizer=SummarizeAgent(client=None)
+    summarizer.scene=scene
     previous=instance.AGENTS.copy()
     try:
         # Worker is single-use, no other active scene or generation.
         instance.AGENTS.clear()
-        instance.AGENTS.update(narrator=narrator,editor=editor,conversation=conversation)
+        instance.AGENTS.update(narrator=narrator,editor=editor,conversation=conversation,summarizer=summarizer)
         builtins=Path(prompt_base.__file__).parent/"templates"
         with ActiveScene(scene), PrependTemplateDirectories([str(builtins/"narrator"),str(builtins/"common")]):
             result=await draft_turn(turn,narrator=narrator,isolated_scene=scene,scope="synthetic")
