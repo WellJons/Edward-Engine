@@ -103,10 +103,10 @@ def rehearse(*,concordia,talemate,timeout=300):
         with ExitStack() as stack:
             for filename in ("native_talemate_scene.py","native_talemate_session.py"):
                 stack.enter_context(temporary_fixture(ROOT/"tests"/filename,
-                    vendor/"tests"/"prompts"/("test_edward_"+filename)))
+                    vendor/"tests"/"prompts"/("test_edward_"+filename.replace("native_talemate_","native_",1))))
             durations["narration"]=run_stage("2/3 Native Talemate history and narration",talemate,
                 ["-m","pytest","-n0","-q","--junitxml",junit,
-                 "tests/prompts/test_edward_native_talemate_session.py"],
+                 "tests/prompts/test_edward_native_session.py"],
                 cwd=vendor,env=tenv,timeout=timeout)
         verify_junit(junit)
         pair=json.loads(paired.read_text(encoding="utf-8"))
