@@ -845,3 +845,258 @@ class NativeTurnReviewTests(unittest.TestCase):
         finally:
             for fork in reversed(forks): close(fork)
             close(session)
+
+
+    def _local_political_fixture(self,*,treaty=False):
+        from examples.adventure.world_ledger import NpcTier
+        from integrations.adventure_physical import PhysicalBinding
+        from scripts.native_session_rehearsal import initial,close
+        session=initial([])
+        try:
+            sim,resources,routes,_,_=session
+            w=sim.ledger
+            loc,dest="watch_house","storehouse"
+            routes.set_open(loc,dest,False)
+            names=("Tarin","Mera") if treaty else ("Tarin","Oren")
+            for name in names:
+                if w.get_npc(name).location_id!=loc:
+                    w.apply_delta({"move_to":"north","advance_minutes":15},acting_entity=name,narrative_event="")
+            sim.roster.rebalance_tiers()
+            for name in names:
+                sim.roster.rehydrate_from_cold(name,target_tier=NpcTier.WARM)
+                self.assertEqual(w.get_npc(name).location_id,loc)
+                self.assertEqual(w.get_npc(name).tier,NpcTier.WARM)
+            routes.physical.close()
+            PhysicalBinding(routes,resources,{
+                name:{"holder":"body:"+name.lower(),"abilities":{
+                    "diagnostic_contact":{"status":"established","source":"fixture:reviewed",
+                        "limits":"Synthetic local contact only","cost":{}}}}
+                for name in names},scope="synthetic")
+            return session
+        except Exception:
+            close(session)
+            raise
+
+    def _political_offer(self,s,actor):
+        w=s[0].ledger
+        return w.director.choose_warm_move(w.get_npc(actor))
+
+    def _political_execute(self,s,actor,id,move=None,*,native=False):
+        w=s[0].ledger
+        if move is None:
+            move=self._political_offer(s,actor)
+        if native:
+            import time
+            from concordia.components.game_master.switch_act import DEFAULT_RESOLUTION_COMPONENT_KEY
+            resolver=s[0].game_master.get_component(DEFAULT_RESOLUTION_COMPONENT_KEY)
+            return resolver._resolve_warm_turn(actor,"EXECUTE "+id,move,"watch_house",time.perf_counter())
+        return s[2].resolve_warm(w.director,actor,move,"EXECUTE "+id,"watch_house")
+
+    def _political_has(self,s,actor,id):
+        return id in [x[0] for x in getattr(self._political_offer(s,actor),"offered",())]
+
+    def _political_beat(self,w,id,actor,conditions,effect,tags):
+        from examples.adventure.story_state import Storylet
+        fact="edward.offscreen.event."+id
+        w.set_world_fact(fact,"open")
+        beat=Storylet(id=id,trigger="warm",once=True,beat="Private local choice "+id,
+            tags=["edward-offscreen",*tags],
+            preconditions=[{"npc_present":actor},{"location_is":"watch_house"},
+                {"fact_is":[fact,"open"]},*conditions],
+            effects=[{"set_fact":[fact,"resolved"]},effect])
+        w.story.storylets[id]=beat
+        return beat
+
+    def test_native_succession_requires_death_recognition_and_established_successor(self):
+        import json
+        from integrations.adventure_checkpoint import restore
+        from integrations.adventure_political import review_death_notice
+        from scripts.native_session_rehearsal import close,snapshot,factory
+        s=self._local_political_fixture()
+        forks=[]
+        try:
+            sim,_,routes,_,_=s
+            w=sim.ledger
+            faction,asset="ferrymen","road_watch_house_storehouse"
+            w.story.factions[faction].assets.append(asset)
+            title="edward.offscreen.mandate."+faction+"."+asset
+            control="edward.offscreen.control."+faction+"."+asset
+            successor="edward.offscreen.successor."+faction+"."+asset
+            w.set_world_fact(title,"Oren")
+            w.set_world_fact(successor,"Tarin")
+            did="integration-test-succession-death"
+            self._political_beat(w,"succeed_road","Tarin",
+                [{"fact_is":[successor,"Tarin"]}],
+                {"edward_succession":[faction,asset,"Oren","Tarin",did]},
+                ["edward-reviewed-succession"])
+            self.assertFalse(self._political_has(s,"Tarin","succeed_road"))
+            p=routes.physical
+            a=p.attempt(id="integration-test-succession-contact",actor="Tarin",
+                ability="diagnostic_contact",target="Oren",controller="world",
+                action="Attempt diagnostic contact.",evidence="fixture:attempt")
+            p.respond(incoming=a.id,id="integration-test-succession-response",actor="Oren",
+                ability=None,controller="world",action="No response.",cue="Observed attempt.",
+                evidence="fixture:response")
+            p.review_interaction(a.id,result="contact",evidence="fixture:contact")
+            i=p.record_injury(id="integration-test-succession-injury",attempt=a.id,
+                description="Reviewed terminal injury.",blocks=[],prevents_movement=True,
+                evidence="fixture:injury",min_recovery_minutes=1)
+            p.record_death(sim,id=did,incoming=a.id,injury=i.id,
+                evidence="fixture:death",scope="synthetic")
+            self.assertFalse(self._political_has(s,"Tarin","succeed_road"))
+            self.assertEqual(w.to_dict()["world_facts"][title],"Oren")
+            review_death_notice(sim,deceased="Oren",viewer="Tarin",
+                                evidence="fixture:recognized-death",scope="synthetic")
+            self.assertTrue(self._political_has(s,"Tarin","succeed_road"))
+            self.assertIn("Oren has died",str(sim.observation_queue.get_all().get("Tarin",[])))
+            self.assertNotIn("Oren has died",str(sim.observation_queue.get_all().get(w.player_name,[])))
+            saved=snapshot(s)
+            for contested in (True,False):
+                fork=restore(json.loads(json.dumps(saved)),factory=lambda:factory([]),scope="synthetic")
+                forks.append(fork)
+                fw=fork[0].ledger
+                move=self._political_offer(fork,"Tarin")
+                if contested:
+                    fw.set_world_fact(control,"Other controller")
+                    self.assertFalse(self._political_has(fork,"Tarin","succeed_road"))
+                result=self._political_execute(fork,"Tarin","succeed_road",move)
+                if contested:
+                    self.assertEqual(json.loads(result)["status"],"blocked")
+                    self.assertEqual(fw.to_dict()["world_facts"][title],"Oren")
+                else:
+                    self.assertEqual(json.loads(result)["political"]["death_receipt"],did)
+                    self.assertEqual(fw.to_dict()["world_facts"][title],"Tarin")
+                    self.assertEqual(fw.to_dict()["world_facts"][control],"Tarin")
+                    self.assertEqual(fw.story.fired["succeed_road"],1)
+                    self.assertIsNone(fork[0].roster.get_live_entity("Oren"))
+                    self.assertFalse(self._political_has(fork,"Tarin","succeed_road"))
+            self.assertEqual(w.to_dict()["world_facts"][title],"Oren")
+        finally:
+            for fork in reversed(forks): close(fork)
+            close(s)
+
+    def _install_local_agreement(self,s,kind):
+        from core.turns import digest
+        w=s[0].ledger
+        proposer,recipient=("Tarin","Mera") if kind=="treaty" else ("Tarin","Oren")
+        terms={"id":"diagnostic_"+kind,"kind":kind,"proposer":proposer,
+            "recipient":recipient,"location":"watch_house",
+            "expires":w.clock_minutes+20,"terms":"Private diagnostic "+kind+" terms."}
+        if kind=="bribe":
+            asset="road_watch_house_storehouse"
+            w.story.factions["ferrymen"].assets.append(asset)
+            w.set_world_fact("edward.offscreen.mandate.ferrymen."+asset,recipient)
+            terms.update(faction="ferrymen",asset=asset,resource="coin",amount=3)
+            s[1].ledger.deposit("body:tarin","coin",5)
+            s[1].ledger.deposit("body:oren","coin",1)
+        else:
+            for f,actor in (("ferrymen",proposer),("watch",recipient)):
+                w.story.factions[f].assets.append("diplomacy")
+                w.set_world_fact("edward.offscreen.mandate."+f+".diplomacy",actor)
+            terms.update(proposer_faction="ferrymen",recipient_faction="watch")
+        key="edward.offscreen.agreement."+terms["id"]
+        w.set_world_fact(key,"open")
+        self._political_beat(w,"make_offer",proposer,[{"npc_present":recipient}],
+            {"edward_offer":terms},["edward-local-agreement"])
+        for accept in (True,False):
+            self._political_beat(w,"accept_offer" if accept else "decline_offer",recipient,
+                [{"npc_present":proposer}],
+                {"edward_answer":["make_offer",copy.deepcopy(terms),accept]},["edward-local-agreement"])
+        return terms,key,digest(terms)
+
+    def test_native_corrupt_offer_requires_two_choices_and_conserved_private_payment(self):
+        import json
+        from integrations.adventure_checkpoint import restore
+        from scripts.native_session_rehearsal import close,snapshot,factory
+        s=self._local_political_fixture()
+        forks=[]
+        try:
+            sim,res,routes,_,_=s
+            w=sim.ledger
+            terms,key,h=self._install_local_agreement(s,"bribe")
+            self.assertFalse(self._political_has(s,"Oren","accept_offer"))
+            w.set_world_fact(key,"pending:"+h)
+            self.assertFalse(self._political_has(s,"Oren","accept_offer"))
+            w.set_world_fact(key,"open")
+            self._political_execute(s,"Tarin","make_offer",native=True)
+            self.assertEqual(w.to_dict()["world_facts"][key],"pending:"+h)
+            self.assertEqual(res.ledger.stock("body:tarin","coin"),5)
+            self.assertIn("Tarin proposes",str(sim.observation_queue.get_all().get("Oren",[])))
+            self.assertNotIn("diagnostic_bribe",str(sim.observation_queue.get_all().get(w.player_name,[])))
+            saved=snapshot(s)
+            for mode in ("decline","insufficient","accept"):
+                fork=restore(json.loads(json.dumps(saved)),factory=lambda:factory([]),scope="synthetic")
+                forks.append(fork)
+                fw,stock=fork[0].ledger,fork[1].ledger
+                if mode=="insufficient":
+                    stock.transfer("body:tarin","body:oren","coin",4,reason="fixture:separate-payment")
+                    self.assertFalse(self._political_has(fork,"Oren","accept_offer"))
+                    self.assertEqual(fw.to_dict()["world_facts"][key],"pending:"+h)
+                    continue
+                self.assertTrue(self._political_has(fork,"Oren",mode+"_offer"))
+                self._political_execute(fork,"Oren",mode+"_offer",native=True)
+                self.assertEqual(fw.to_dict()["world_facts"][key],
+                                 ("signed:" if mode=="accept" else "declined:")+h)
+                self.assertEqual(stock.stock("body:tarin","coin"),2 if mode=="accept" else 5)
+                self.assertEqual(stock.stock("body:oren","coin"),4 if mode=="accept" else 1)
+                self.assertTrue(stock.is_conserved())
+                self.assertFalse(fork[2].routes[("watch_house","storehouse")].open)
+                self.assertFalse(self._political_has(fork,"Oren","accept_offer"))
+                self.assertNotIn("diagnostic_bribe",str(fork[0].observation_queue.get_all().get(fw.player_name,[])))
+                saved2=snapshot(fork)
+                other=restore(json.loads(json.dumps(saved2)),factory=lambda:factory([]),scope="synthetic")
+                forks.append(other)
+                self.assertEqual(other[1].ledger.stock("body:oren","coin"),4 if mode=="accept" else 1)
+            self.assertEqual(res.ledger.stock("body:tarin","coin"),5)
+        finally:
+            for fork in reversed(forks): close(fork)
+            close(s)
+
+    def test_native_bilateral_agreement_exact_terms_deadline_and_revoked_mandate(self):
+        import json
+        from integrations.adventure_checkpoint import restore
+        from scripts.native_session_rehearsal import close,snapshot,factory
+        s=self._local_political_fixture(treaty=True)
+        forks=[]
+        try:
+            w=s[0].ledger
+            terms,key,h=self._install_local_agreement(s,"treaty")
+            self.assertFalse(self._political_has(s,"Mera","accept_offer"))
+            self._political_execute(s,"Tarin","make_offer",native=True)
+            self.assertEqual(w.to_dict()["world_facts"][key],"pending:"+h)
+            self.assertIn("Tarin proposes",str(s[0].observation_queue.get_all().get("Mera",[])))
+            saved=snapshot(s)
+            for mode in ("changed","expired","revoked","decline","accept"):
+                fork=restore(json.loads(json.dumps(saved)),factory=lambda:factory([]),scope="synthetic")
+                forks.append(fork)
+                fw=fork[0].ledger
+                move=self._political_offer(fork,"Mera")
+                self.assertTrue(self._political_has(fork,"Mera","accept_offer"))
+                if mode=="changed":
+                    fw.story.storylets["accept_offer"].effects[1]["edward_answer"][1]["terms"]="Different terms."
+                elif mode=="expired":
+                    fw.advance_clock(terms["expires"]-fw.clock_minutes)
+                elif mode=="revoked":
+                    fw.set_world_fact("edward.offscreen.mandate.ferrymen.diplomacy","Revoked")
+                if mode in ("changed","expired","revoked"):
+                    self.assertFalse(self._political_has(fork,"Mera","accept_offer"))
+                    self._political_execute(fork,"Mera","accept_offer",move)
+                    self.assertEqual(fw.to_dict()["world_facts"][key],"pending:"+h)
+                    self.assertEqual(fw.story.fired.get("accept_offer",0),0)
+                    continue
+                self._political_execute(fork,"Mera",mode+"_offer",native=True)
+                self.assertEqual(fw.to_dict()["world_facts"][key],
+                                 ("signed:" if mode=="accept" else "declined:")+h)
+                self.assertEqual(fw.story.factions["ferrymen"].standing["watch"],-1)
+                self.assertEqual(fw.story.factions["watch"].standing["ferrymen"],-1)
+                self.assertFalse(self._political_has(fork,"Mera","accept_offer"))
+                self.assertNotIn("diagnostic_treaty",str(fork[0].observation_queue.get_all().get(fw.player_name,[])))
+                saved2=snapshot(fork)
+                other=restore(json.loads(json.dumps(saved2)),factory=lambda:factory([]),scope="synthetic")
+                forks.append(other)
+                self.assertEqual(other[0].ledger.to_dict()["world_facts"][key],
+                                 ("signed:" if mode=="accept" else "declined:")+h)
+            self.assertEqual(w.to_dict()["world_facts"][key],"pending:"+h)
+        finally:
+            for fork in reversed(forks): close(fork)
+            close(s)
