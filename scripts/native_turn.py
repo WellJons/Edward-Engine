@@ -19,21 +19,26 @@ from integrations.adventure_checkpoint import restore,_digest
 from scripts.native_session_rehearsal import initial,factory,close,snapshot
 
 
-def propose(action,*,base=None,model=None,embedder=None,destination=None):
+def propose(action,*,base=None,model_name=None,embedding_model=None,destination=None):
     if not isinstance(action,str) or not action.strip() or len(action)>16000:
         raise ValueError("Explicit nonempty human action required")
-    if (model is None)!=(embedder is None):
+    if (model_name is None)!=(embedding_model is None):
         raise ValueError("Model and embedding must be configured together")
-    # Cross-provider checkpoint restoration requires a bound model/embedding
-    # manifest. The local-model path is deliberately fresh-only for now.
-    if base is not None and model is not None:
-        raise ValueError("Real-model continuation requires matching saved model profile")
+    from integrations.concordia_local import installed_profile,factories
+    profile={"mode":"fixture"} if model_name is None else installed_profile(model_name,embedding_model)
+    model=embedder=None
     actions=[action]
-    if base:
-        old=validate_session(base)
-        if old["world"]["packet"].get("diagnostic_model_mode","fixture")!="fixture":
-            raise ValueError("Cannot restore real-model memory using fixture embeddings")
-        session=restore(copy.deepcopy(old["world"]),factory=lambda:factory(actions),scope="synthetic")
+    old=validate_session(base) if base is not None else None
+    if old is not None:
+        from integrations.adventure_turn_review import model_profile
+        if model_profile(old["world"]["packet"])!=profile:
+            raise ValueError("Saved model/embedding artifacts differ; explicit migration required")
+    if model_name is not None:
+        models,embedders=factories(model_name,embedding_model)
+        model,embedder=models("diagnostic-world"),embedders("diagnostic-world")
+    if old is not None:
+        session=restore(copy.deepcopy(old["world"]),
+            factory=lambda:factory(actions,model=model,embedder=embedder),scope="synthetic")
     else:
         session=initial(actions,model=model,embedder=embedder)
     try:
@@ -49,7 +54,10 @@ def propose(action,*,base=None,model=None,embedder=None,destination=None):
         if routes.last_rejection:
             raise ValueError("Native proposal rejected; retain previous approved save")
         world=snapshot(session)
-        world["packet"]["diagnostic_model_mode"]="fixture" if model is None else "local_ollama"
+        if model_name is not None and installed_profile(model_name,embedding_model)!=profile:
+            raise ValueError("Local model artifacts changed during speculative turn")
+        world["packet"]["diagnostic_model_mode"]=profile["mode"]
+        world["packet"]["diagnostic_model_profile"]=profile
         world["sha256"]=_digest(world["packet"])
         return stage(world,base=base,action=action,scope="synthetic")
     finally:
@@ -93,16 +101,11 @@ def main():
     if args.command=="propose":
         if args.fixture and args.embedding_model:
             parser.error("Fixture mode uses its own deterministic embeddings")
-        model=embedder=None
-        if not args.fixture:
-            if not args.embedding_model:
-                parser.error("Real local model requires embedding model")
-            from integrations.concordia_local import factories
-            models,embedders=factories(args.model,args.embedding_model)
-            model,embedder=models("diagnostic-world"),embedders("diagnostic-world")
+        if not args.fixture and not args.embedding_model:
+            parser.error("Real local model requires embedding model")
         with contextlib.redirect_stdout(sys.stderr):
-            candidate=propose(args.action,base=base,model=model,embedder=embedder,
-                              destination=args.destination)
+            candidate=propose(args.action,base=base,model_name=args.model,
+                              embedding_model=args.embedding_model,destination=args.destination)
         write_new(args.out,candidate)
         p=validate_candidate(candidate,base)
         print(json.dumps({"status":"needs_director_review","candidate":candidate["sha256"],
