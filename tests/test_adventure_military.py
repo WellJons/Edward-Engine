@@ -772,3 +772,58 @@ class MilitaryTests(unittest.TestCase):
             if resumed: close(resumed)
             if successor: close(successor)
             close(source)
+
+
+    def test_native_migration_imports_only_reviewed_actor_recollections(self):
+        from test_canon_migration_mapping import fixture,pack
+        from integrations.canon_migration_mapping import (prepare_mapping,review_actor_claims,
+            material_candidates,review_actor_material)
+        from integrations.adventure_migration_memory import stage_recollections
+        from integrations.adventure_checkpoint import restore
+        from scripts.native_session_rehearsal import initial,snapshot,close,factory
+        from examples.adventure.roster_manager import extract_entity_memories
+        source=initial([])
+        resumed=None
+        try:
+            base=snapshot(source)
+            capture=pack(fixture())
+            names={"human":source[0].ledger.player_name,"n1":"Tarin","n2":"Mera"}
+            mapping=prepare_mapping(capture,identities=names,reviewer="fixture mapping")
+            entry=next(a for a in mapping["packet"]["actors"] if a["actor"]=="n1")
+            claims=review_actor_claims(capture,mapping,actor="n1",
+                reviewed_hashes=[digest(c) for c in entry["known_claim_candidates"]],reviewer="fixture claim review")
+            offered=material_candidates(capture,mapping,actor="n1")
+            material=review_actor_material(capture,mapping,offered,
+                reviewed_hashes=[digest(r) for r in offered["packet"]["candidates"]],
+                reviewer="fixture personal review")
+            binding={"base":base["sha256"],"capture":capture["hash"],"mapping":mapping["hash"],
+                "actor":"n1","native_name":"Tarin","source_location":"harbor",
+                "native_location":source[0].ledger.get_npc("Tarin").location_id,
+                "reviewer":"fixture reviewed exact identity and place"}
+            with self.assertRaises(ValueError):
+                stage_recollections(base,capture,mapping,claims,material,
+                    binding=binding|{"native_name":"Mera"},scope="synthetic")
+            result=stage_recollections(base,capture,mapping,claims,material,
+                binding=binding,scope="synthetic")["packet"]
+            self.assertFalse(result["publication_allowed"])
+            self.assertEqual(len(result["memory_hashes"]),4)
+            self.assertNotIn("ONLY_A_FLASH",str(extract_entity_memories(source[0].roster.get_live_entity("Tarin"))))
+            resumed=restore(result["world"],factory=lambda:factory([]),scope="synthetic")
+            sim=resumed[0]
+            target=str(extract_entity_memories(sim.roster.get_live_entity("Tarin")))
+            for marker in ("ONLY_A_FLASH","TRUE_SEEN","n1_PERSONAL_PROMISE","N1_RELATIONSHIP_MEMORY"):
+                self.assertIn(marker,target)
+            for marker in ("FULL_HIDDEN_CAUSE","UNDL_SECRET","UNKNOWN_SECRET","OTHER_ACTOR_SECRET",
+                           "n2_PERSONAL_PROMISE","n1_OWN_GOAL","own source"):
+                self.assertNotIn(marker,target)
+            for entity in (sim.player_entity,sim.roster.get_live_entity("Mera")):
+                memories=str(extract_entity_memories(entity))
+                self.assertNotIn("ONLY_A_FLASH",memories)
+                self.assertNotIn("n1_PERSONAL_PROMISE",memories)
+            self.assertEqual(sim.ledger.clock_minutes,base["packet"]["minute"])
+            with self.assertRaises(ValueError):
+                stage_recollections(result["world"],capture,mapping,claims,material,
+                    binding=binding|{"base":result["world"]["sha256"]},scope="synthetic")
+        finally:
+            if resumed: close(resumed)
+            close(source)
