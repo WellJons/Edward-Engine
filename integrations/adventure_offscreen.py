@@ -298,7 +298,7 @@ def _political_plan(world,beat,source,location):
 
 def _apply_political(world,plan,beat):
     if plan["kind"] in ("succession","agreement_offer","agreement_answer","agreement_repudiation",
-                        "treaty_dispatch","treaty_reaction"):
+                        "treaty_dispatch","treaty_reaction","report_relay"):
         return political_rules.apply(world,plan,beat)
     if plan["kind"] in ("control_handover","control_displacement"):
         faction,asset=plan["faction"],plan["asset"]

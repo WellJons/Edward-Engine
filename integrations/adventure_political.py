@@ -9,7 +9,7 @@ import json
 from core.turns import digest
 
 KEYS=("edward_succession","edward_offer","edward_answer","edward_repudiate",
-      "edward_treaty_dispatch","edward_treaty_reaction")
+      "edward_treaty_dispatch","edward_treaty_reaction","edward_report_relay")
 
 
 def _offscreen():
@@ -47,18 +47,29 @@ def _terms(value,location):
             and type(value["amount"]) is int and 0<value["amount"]<=10**9)
 
 
+_REPORT_MODES=("accurate","withhold_terms","false_rejection")
+
+
 def shape(effect,location,beat):
     o=_offscreen()
     key=next(iter(effect))
     if key=="edward_treaty_dispatch":
         from integrations.adventure_transport import _identity
         v=effect[key]
-        return (isinstance(v,dict) and set(v)=={"answer","id","sender","courier","recipient","destination","lifetime"}
+        return (isinstance(v,dict) and set(v)-{"mode"}=={"answer","id","sender","courier","recipient","destination","lifetime"}
+                and v.get("mode","accurate") in _REPORT_MODES
                 and o._valid_id(v["answer"]) and all(_identity(v[k]) for k in ("id","sender","recipient"))
                 and _name(v["courier"]) and o._valid_id(v["destination"])
                 and v["destination"]!=location and type(v["lifetime"]) is int
                 and 1<=v["lifetime"]<=43200 and "edward-treaty-dispatch" in beat.tags
                 and {"npc_present":v["courier"]} in beat.preconditions)
+    if key=="edward_report_relay":
+        from integrations.adventure_transport import _identity
+        v=effect[key]
+        return (isinstance(v,dict) and set(v)=={"mission","target"}
+                and _identity(v["mission"]) and _name(v["target"])
+                and "edward-report-relay" in beat.tags
+                and {"npc_present":v["target"]} in beat.preconditions)
     if key=="edward_treaty_reaction":
         from integrations.adventure_transport import _identity
         v=effect[key]
@@ -193,12 +204,17 @@ def terms_text(t):
 
 def choice_text(beat,verified_plan=None):
     for effect in beat.effects:
+        if "edward_report_relay" in effect and verified_plan and verified_plan.get("kind")=="report_relay":
+            return f"{beat.beat} Privately tell {verified_plan['target']} this second-hand claim: {verified_plan['claim']}"
         if "edward_treaty_reaction" in effect and verified_plan and verified_plan.get("kind")=="treaty_reaction":
             return f"{beat.beat} Actual received report (not verified current status): {verified_plan['claim']}"
         if "edward_treaty_dispatch" in effect:
             v=effect["edward_treaty_dispatch"]
-            return (f"{beat.beat} Send a sealed historical report of {v['answer']} "
-                    f"with {v['courier']} to {v['destination']}. " +
+            mode=v.get("mode","accurate")
+            framing={"accurate":"Report your decision accurately",
+                     "withhold_terms":"Report acceptance but withhold its terms",
+                     "false_rejection":"Knowingly claim you rejected the agreement you accepted"}[mode]
+            return (f"{beat.beat} {framing}; send a sealed letter with {v['courier']} to {v['destination']}. " +
                     (verified_plan["dispatch"]["claim"] if verified_plan else ""))
         if "edward_offer" in effect:
             t=effect["edward_offer"]
@@ -245,8 +261,10 @@ def _verified_treaty_dispatch(world,mission):
                      if x["id"]==p.get("source_event") and x["kind"]=="offscreen_resolution"
                      and x["actor"]==mission.author
                      and json.loads(x["text"]).get("beat")==v["answer"]]
-            return (len(matches)==1 and
-                    mission.evidence==f"native-political:{matches[0]['id']}:{digest(matches[0])}")
+            if len(matches)!=1:
+                return False
+            expected=_report_payload(matches[0],v.get("mode","accurate"))
+            return expected=={"claim":mission.claim,"evidence":mission.evidence}
         return False
     return False
 
@@ -271,17 +289,21 @@ def plan(world,beat,effect,source,location):
         if len(matches)!=1:
             return False
         try:
-            report=review_treaty_report(world,event_id=matches[0]["id"],author=source,scope="synthetic")
+            report=review_treaty_report(world,event_id=matches[0]["id"],author=source,scope="synthetic",
+                                        mode=v.get("mode","accurate"))
         except ValueError:
             return False
-        params={k:x for k,x in v.items() if k!="answer"}|report
+        params={k:x for k,x in v.items() if k not in ("answer","mode")}|report
         if not courier.can_start(**params):
             return False
-        return {"kind":"treaty_dispatch","dispatch":params,"source_event":matches[0]["id"]}
-    if key=="edward_treaty_reaction":
+        return {"kind":"treaty_dispatch","dispatch":params,"source_event":matches[0]["id"],
+                "mode":v.get("mode","accurate")}
+    if key in ("edward_treaty_reaction","edward_report_relay"):
         routes=world._edward_route_binding
         courier=routes.journeys.couriers if routes.journeys else None
-        mission=courier.mission(effect[key]) if courier else None
+        v=effect[key]
+        mid=v if key=="edward_treaty_reaction" else v["mission"]
+        mission=courier.mission(mid) if courier else None
         if (mission is None or mission.status!="delivered" or mission.target!=source
             or not _verified_treaty_dispatch(world,mission)):
             return False
@@ -297,6 +319,12 @@ def plan(world,beat,effect,source,location):
             or r["report"]["evidence"]!=mission.evidence
             or r["report"].get("contact",{}).get("dispatch_id")!=mission.id):
             return False
+        if key=="edward_report_relay":
+            target=v["target"]
+            if target==source or _present(world,target,location) is None:
+                return False
+            return {"kind":"report_relay","dispatch_id":mission.id,"receipt":mission.receipt,
+                    "sender":source,"target":target,"claim":mission.claim,"author":mission.author}
         return {"kind":"treaty_reaction","dispatch_id":mission.id,"receipt":mission.receipt,
                 "claim":mission.claim,"evidence":mission.evidence}
     if key=="edward_succession":
@@ -371,7 +399,7 @@ def apply(world,p,beat):
         p["mission_id"]=m.id
         p["started"]=m.started
         return
-    if p["kind"]=="treaty_reaction":
+    if p["kind"] in ("treaty_reaction","report_relay"):
         return  # ordinary scoped fact records the recipient's own choice
     if p["kind"]=="succession":
         world.set_world_fact(o._mandate_key(p["faction"],p["asset"]),p["after"])
@@ -409,6 +437,11 @@ def local_report(world,actor,result,location):
     data=json.loads(result)
     p=data.get("political",{})
     kind=p.get("kind")
+    if kind=="report_relay":
+        if p["sender"]!=actor or _present(world,p["target"],location) is None:
+            return None
+        return p["target"],(f"{actor} relays a second-hand report attributed to {p['author']} "
+                            f"(unverified claim): {p['claim']}")
     if kind not in ("agreement_offer","agreement_answer","agreement_repudiation"):
         return None
     t=p["terms"]
@@ -457,7 +490,23 @@ def review_death_notice(sim,*,deceased,viewer,evidence,scope):
         return key
 
 
-def review_treaty_report(world,*,event_id,author,scope):
+def _report_payload(entry,mode):
+    """Exact outward wording; no private truth label or omitted terms leak."""
+    if mode not in _REPORT_MODES:
+        raise ValueError("Unsupported report mode")
+    t=json.loads(entry["text"])["political"]["terms"]
+    author,loc=entry["actor"],entry["location_id"]
+    if mode=="accurate":
+        claim=f"{author} reports having accepted agreement {t['id']} at {loc}: {terms_text(t)}."
+    elif mode=="withhold_terms":
+        claim=f"{author} reports having accepted agreement {t['id']} at {loc}."
+    else:
+        claim=f"{author} reports having rejected agreement {t['id']} at {loc}."
+    return {"claim":claim+" This reports the past decision, not its current status.",
+            "evidence":f"native-political:{entry['id']}:{digest(entry)}"}
+
+
+def review_treaty_report(world,*,event_id,author,scope,mode="accurate"):
     """Derive a historical diplomatic report from a retained native decision.
 
     Trusted director calls this before using the existing NoticeBinding or
@@ -468,7 +517,7 @@ def review_treaty_report(world,*,event_id,author,scope):
     """
     from examples.adventure.world_ledger import WorldLedger
     if (scope!="synthetic" or not isinstance(world,WorldLedger)
-        or type(event_id) is not int or event_id<1 or not _name(author)):
+        or type(event_id) is not int or event_id<1 or not _name(author) or mode not in _REPORT_MODES):
         raise ValueError("Expected reviewed synthetic treaty report")
     with world.lock:
         npc=world.get_npc(author)
@@ -491,6 +540,4 @@ def review_treaty_report(world,*,event_id,author,scope):
             or not _offer_receipt(world,p["offer"],t,loc)
             or not _answer_receipt(world,beat,p["offer"],t,loc)):
             raise ValueError("No matching accepted bilateral treaty decision")
-        return {"claim":f"{author} reports having accepted agreement {t['id']} at {loc}: "
-                        f"{terms_text(t)}. This reports the past decision, not its current status.",
-                "evidence":f"native-political:{event_id}:{digest(e)}"}
+        return _report_payload(e,mode)
