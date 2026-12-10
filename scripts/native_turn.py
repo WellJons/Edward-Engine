@@ -1,0 +1,120 @@
+"""Individual native diagnostic turns. Director-private; no canonical writes.
+
+Propose runs the original Adventure loop on a disposable branch. Approve
+uses the existing exact journal projection against the sealed checkpoint.
+An approved candidate still needs the original Talemate archive step.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+from pathlib import Path
+import sys
+
+from integrations.adventure_turn_review import stage,approve,validate_candidate
+from integrations.adventure_talemate_checkpoint import validate_session
+from integrations.adventure_checkpoint import restore
+from scripts.native_session_rehearsal import initial,factory,close,snapshot
+
+
+def propose(action,*,base=None,model=None,embedder=None,destination=None):
+    if not isinstance(action,str) or not action.strip() or len(action)>16000:
+        raise ValueError("Explicit nonempty human action required")
+    if (model is None)!=(embedder is None):
+        raise ValueError("Model and embedding must be configured together")
+    # Cross-provider checkpoint restoration requires a bound model/embedding
+    # manifest. The local-model path is deliberately fresh-only for now.
+    if base is not None and model is not None:
+        raise ValueError("Real-model continuation requires matching saved model profile")
+    actions=[action]
+    if base:
+        old=validate_session(base)
+        session=restore(old["world"],factory=lambda:factory(actions),scope="synthetic")
+    else:
+        session=initial(actions,model=model,embedder=embedder)
+    try:
+        sim,_,routes,_,_=session
+        before=sim.player_steps_completed
+        if before>=8:
+            raise ValueError("Bounded diagnostic turn limit reached")
+        if destination is not None:
+            routes.authorize_player_move(action,destination)
+        sim.play(max_steps=before+1,verbose=False)
+        if actions or sim.player_steps_completed!=before+1:
+            raise ValueError("Expected exactly one completed native human turn")
+        if routes.last_rejection:
+            raise ValueError("Native proposal rejected; retain previous approved save")
+        world=snapshot(session)
+        return stage(world,base=base,action=action,scope="synthetic")
+    finally:
+        close(session)
+
+
+def read(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def write_new(path,value):
+    # Exclusive creation; never replace the approved save or another draft.
+    raw=json.dumps(value,ensure_ascii=False,allow_nan=False)
+    path=Path(path)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with path.open("x",encoding="utf-8") as f:
+        f.write(raw)
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    sub=parser.add_subparsers(dest="command",required=True)
+    p=sub.add_parser("propose")
+    p.add_argument("--action",required=True)
+    p.add_argument("--destination")
+    p.add_argument("--base")
+    p.add_argument("--out",required=True)
+    mode=p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--fixture",action="store_true")
+    mode.add_argument("--model")
+    p.add_argument("--embedding-model")
+    a=sub.add_parser("approve")
+    a.add_argument("--candidate",required=True)
+    a.add_argument("--base")
+    a.add_argument("--world-hash",required=True)
+    a.add_argument("--entry",action="append",required=True,help="Exact entry ID:SHA256")
+    a.add_argument("--evidence",required=True)
+    a.add_argument("--out",required=True)
+    args=parser.parse_args()
+    base=read(args.base) if args.base else None
+    if args.command=="propose":
+        if args.fixture and args.embedding_model:
+            parser.error("Fixture mode uses its own deterministic embeddings")
+        model=embedder=None
+        if not args.fixture:
+            if not args.embedding_model:
+                parser.error("Real local model requires embedding model")
+            from integrations.concordia_local import factories
+            models,embedders=factories(args.model,args.embedding_model)
+            model,embedder=models("diagnostic-world"),embedders("diagnostic-world")
+        with contextlib.redirect_stdout(sys.stderr):
+            candidate=propose(args.action,base=base,model=model,embedder=embedder,
+                              destination=args.destination)
+        write_new(args.out,candidate)
+        p=validate_candidate(candidate,base)
+        print(json.dumps({"status":"needs_director_review","candidate":candidate["sha256"],
+                          "world_hash":p["world"]["sha256"],"entries":p["entries"]},
+                         ensure_ascii=False))
+    else:
+        entries={}
+        for item in args.entry:
+            ident,sep,h=item.partition(":")
+            if not sep or not ident.isdecimal() or int(ident) in entries:
+                parser.error("Use unique ID:SHA256 entries")
+            entries[int(ident)]=h
+        result=approve(read(args.candidate),base=base,reviewed_hashes=entries,
+                       world_hash=args.world_hash,evidence=args.evidence,scope="synthetic")
+        write_new(args.out,result)
+        print(json.dumps({"status":"approved_not_archived","approval":result["sha256"]}))
+
+
+if __name__=="__main__":
+    main()
