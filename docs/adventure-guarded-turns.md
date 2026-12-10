@@ -35,3 +35,14 @@ No continuous in-transit actor simulation, ability-specific travel,
 grounded combat, hunger/fatigue or autonomous timed cold travel yet.
 Native background frontier expansion, doom clocks and other direct
 director mutations still require audit. No canonical installation.
+
+## Guarded checkpoint boundary
+
+Pending permissions and rejected proposals cannot enter a saved route packet.
+A rejection is sticky for this diagnostic session: restore the last approved
+checkpoint rather than silently accepting a later result. This is intentionally
+conservative until a reviewed retry transaction exists. A native guarded
+travel turn, closed return route, shipments and private report are captured
+using the original combined checkpoint. The restored world advances on its
+own and must reject crossing the closed return route and reject saving that
+unresolved outcome. The prior session is unaffected.

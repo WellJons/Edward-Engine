@@ -16,7 +16,7 @@ if patched and not native:
 
 @unittest.skipUnless(patched,"Dedicated patched native CI")
 class GuardedTurns(unittest.TestCase):
-    def factory(self,delta,action):
+    def factory(self,delta,action,*,bind=True):
         from examples.adventure import adventure_prefab,runner,story_state
         from concordia.components.agent.human_act_component import HumanActComponent
         class Model(runner.RichLocalMockModel):
@@ -42,9 +42,9 @@ class GuardedTurns(unittest.TestCase):
             enable_async_npc_plan=False,bible=bible)
         # Existing graph, not model-invented route. The destination contains
         # a secret diagnostic marker that may only be observed after arrival.
-        sim.ledger.expand_location("watch_house",description="DESTINATION_ONLY_714")
+        sim.ledger.expand_location("watch_house",description="DESTINATION_ONLY_714",exits={"south":"River Station"})
         bound=RouteBinding(sim.ledger,[Route("river_station","watch_house",15),
-                Route("river_station","storehouse",30)],scope="synthetic")
+                Route("river_station","storehouse",30),Route("watch_house","river_station",15)],scope="synthetic") if bind else None
         return sim,model,bound,actions
 
     def test_native_player_route_is_one_shot_and_elapsed(self):
@@ -105,6 +105,8 @@ class GuardedTurns(unittest.TestCase):
                     self.assertNotIn("PROPOSED_EFFECT_710",str(world.get_narrative_log()))
                     self.assertNotIn("remote_capital",world.all_locations())
                     self.assertIsNone(bound.take_player_move(action))
+                    with self.assertRaisesRegex(RouteViolation,"Unresolved rejected proposal"):
+                        bound.snapshot_routes()
                 finally:
                     bound.close()
                     sim.stop()
@@ -142,4 +144,68 @@ class GuardedTurns(unittest.TestCase):
                 {"remove_inventory":["a writ"],"advance_minutes":1},"Oren",None))
         finally:
             bound.close()
+            sim.stop()
+
+    def test_native_guarded_save_restore_with_pending_resources_and_notice(self):
+        from concordia.contrib.components.game_master.stock_flow_ledger import Link
+        from integrations.adventure_resources import ResourceBinding
+        from integrations.adventure_transport import NoticeBinding,Channel
+        from integrations.adventure_macro import MacroBinding
+        from integrations.adventure_checkpoint import capture,restore
+        action="Walk north."
+        sim,model,bound,actions=self.factory({"move_to":"north","advance_minutes":15},action)
+        stock=inbox=macro=None
+        restored=None
+        try:
+            world=sim.ledger
+            stock=ResourceBinding(world,scope="synthetic",minutes_per_tick=60)
+            stock.ledger.deposit("fixture:mill","grain",5)
+            stock.ledger.add_link(Link("road","fixture:mill","fixture:town","grain",capacity=2,latency=2))
+            stock.apply_resolved({"kind":"ship","link":"road","amount":2,"evidence":"fixture:dispatch"})
+            sender="integration-test-scribe"
+            recipient="integration-test-recipient"
+            inbox=NoticeBinding(world,[Channel(sender,recipient,120)],scope="synthetic",
+                simulation=sim,recipient_entities={recipient:"Tarin"})
+            inbox.send(sender=sender,recipient=recipient,claim="PRIVATE_TRAVEL_REPORT_817",evidence="fixture:event")
+            macro=MacroBinding(world,minutes_per_cycle=60,scope="synthetic")
+            bound.authorize_player_move(action,"north")
+            sim.play(max_steps=1,verbose=False)
+            macro.sync()
+            self.assertEqual(world.player_location_id,"watch_house")
+            self.assertEqual(stock.ledger.in_transit("grain"),2)
+            self.assertEqual(inbox.received(recipient),"")
+            bound.set_open("watch_house","river_station",False)
+            saved= capture(sim,resources=stock,routes=bound,notices=inbox,macro=macro,scope="synthetic")
+            restored=restore(json.loads(json.dumps(saved,allow_nan=False)),
+                factory=lambda:self.factory({"move_to":"south","advance_minutes":15},"Walk south.",bind=False)[0],
+                scope="synthetic")
+            fresh,rs,rb,rn,rm=restored
+            self.assertEqual(fresh.ledger.player_location_id,"watch_house")
+            self.assertEqual(fresh.ledger.clock_minutes,world.clock_minutes)
+            self.assertFalse(rb.routes[("watch_house","river_station")].open)
+            self.assertEqual(rs.ledger.in_transit("grain"),2)
+            self.assertEqual(rn.received(recipient),"")
+            fresh.ledger.advance_clock(120)
+            rm.sync()
+            self.assertEqual(rs.ledger.stock("fixture:town","grain"),2)
+            self.assertIn("PRIVATE_TRAVEL_REPORT_817",rn.received(recipient))
+            self.assertEqual(stock.ledger.in_transit("grain"),2)
+            self.assertEqual(inbox.received(recipient),"")
+            with self.assertRaises(RouteViolation):
+                rb.authorize_player_move("Walk south.","south")
+            before=fresh.ledger.clock_minutes
+            result=fresh.scene_resolver._resolve_foreground_turn(
+                fresh.ledger.player_name,"Walk south.",time.perf_counter())
+            self.assertIn("review required",result)
+            self.assertEqual(fresh.ledger.clock_minutes,before)
+            self.assertEqual(fresh.ledger.player_location_id,"watch_house")
+            with self.assertRaisesRegex(RouteViolation,"Unresolved rejected proposal"):
+                capture(fresh,resources=rs,routes=rb,notices=rn,macro=rm,scope="synthetic")
+        finally:
+            if restored:
+                fresh,rs,rb,rn,rm=restored
+                for binding in (rm,rn,rb,rs): binding.close()
+                fresh.stop()
+            for binding in (macro,inbox,stock,bound):
+                if binding: binding.close()
             sim.stop()

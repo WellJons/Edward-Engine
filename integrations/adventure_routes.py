@@ -223,6 +223,8 @@ class RouteBinding:
 
     def snapshot_routes(self):
         with self.world.lock:
+            if self._last_rejection is not None:
+                raise RouteViolation("Unresolved rejected proposal; restore last approved checkpoint")
             if self._player_permit is not None or self._active is not None:
                 raise RouteViolation("Cannot save an unconsumed player movement permit")
             return [{"origin":r.origin,"destination":r.destination,
