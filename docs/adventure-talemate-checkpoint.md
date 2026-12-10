@@ -385,3 +385,44 @@ simulation or real language model. Native CI 48531561221 is pending.
 General tests 48531390549 passed. The transient index is rebuilt each
 render; indexing latency and long-range context quality require actual
 model/hardware measurement before production use.
+
+
+### Follow-up recall selection and local embedding efficiency
+
+CI 48531984255 failed the long-history old-source assertion; the native
+short history query and prior source digest checks completed before it.
+The test expected the first consequence rather than identifying the
+exact hinge source. Do not equate that assertion with a proven engine
+fault. The pinned native multi_query merge also suppresses
+near-identical vectors by default. Configure mmr_threshold=1.0 to
+avoid suppressing different events merely because they are similar;
+filter weak cosine matches (distance >= 0.8), bookkeeping and oversized
+entries before native merge. The fixture now distinguishes exact hinge,
+related ferry cues and orthogonal routine notes, and verifies the exact
+source ID selected by text rather than array position. This threshold
+is provisional, not calibrated for real models.
+
+The isolated narrator uses native project_character_history entries
+(type="dialogue") and message IDs to omit recall already present in the
+recent window. Select individual older episodes within one third of
+the prompt budget, capped at 768 tokens, rather than dropping the
+entire recall section when one result does not fit. The draft's
+recalled_sources now records only older sources supplied to the
+context_history call, not all retrieval candidates. The union across
+calls is validated against the reviewed prior source hashes. No claim
+that the model used those facts appropriately. Short-history test
+expects no duplicate old section; exact valid and forged historical
+source reference checks remain separate.
+
+Local embedding adapter uses the existing Ollama client and checks
+installed artifact digests before and after each request to the
+adapter, including cache hits. Batch up to 32 unique exact strings,
+bounded in-process LRU of 512 texts, reject missing, nonfinite, zero
+or mismatched-dimension vectors and refuse silent input truncation.
+The cache disappears with the worker, does not persist knowledge or
+collapse event identities, and is not an incremental cross-turn
+index. Fixture tests cover 35 inputs, repeated strings, cache hits
+and model replacement. Actual inference and latency not measured.
+General engine tests 48538432881 passed. Latest full native cross-engine
+CI 48538687879 is pending at this writing; do not claim long recall
+is qualified before the run succeeds.
