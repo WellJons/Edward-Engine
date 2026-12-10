@@ -235,6 +235,12 @@ class RouteBinding:
                 raise RouteViolation("Movement does not match the authorized delta")
             return self._original_move(entity_name,target)
 
+    def advance_timed(self,director):
+        from integrations.adventure_offscreen import advance_timed
+        if director._ledger is not self.world or self._closed:
+            raise RouteViolation("Mismatched timed director")
+        return advance_timed(director)
+
     def choose_warm(self,director,npc):
         from integrations.adventure_offscreen import choose
         if director._ledger is not self.world or self._closed:
