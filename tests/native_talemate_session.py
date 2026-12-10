@@ -13,6 +13,8 @@ from integrations.adventure_talemate_checkpoint import (
     restore_native_session,
 )
 from integrations.adventure_checkpoint import _digest
+from integrations.adventure_turn_review import stage,approve,archive_candidate
+from core.turns import digest
 from integrations.adventure_talemate_scene import draft_turn
 from .test_edward_native_scene import mock_scene,active_context,narrator_agent,setup_agents
 from .test_narrator_templates import (
@@ -35,16 +37,31 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
                           for n in (viewer,"Tarin","Mera")}
     archive_reviewed_source(scene,first,scope="synthetic")
     old=pair_checkpoint(data["first_world"],first,scene,scope="synthetic")
+    first_pair=pair_session_checkpoint(data["first_world"],[first],scene,scope="synthetic")
     resumed=persistence_scene_factory()
     old_before=copy.deepcopy(old)
     await restore_native_scene(old,scene=resumed,scope="synthetic")
     assert old==old_before
     old_ids=[m.id for m in resumed.history]
-    append_reviewed_source(resumed,[first],second,world_checkpoint=data["world"],scope="synthetic")
+    candidate=stage(data["world"],base=first_pair,action=second["packet"]["action"]["text"],scope="synthetic")
+    hashes={e["id"]:digest(e) for e in second["packet"]["consequences"]}
+    kw=dict(base=first_pair,reviewed_hashes=hashes,world_hash=data["world"]["sha256"],
+            evidence="fixture:explicit director review",scope="synthetic")
+    with pytest.raises(ValueError):
+        approve(candidate,**(kw|{"world_hash":"wrong"}))
+    with pytest.raises(ValueError):
+        approve(candidate,**(kw|{"reviewed_hashes":{next(iter(hashes)):"wrong"}}))
+    with pytest.raises(ValueError):
+        approve(candidate,**(kw|{"base":None}))
+    approval=approve(candidate,**kw)
+    first_before=copy.deepcopy(first_pair)
+    pair=archive_candidate(resumed,candidate,approval,base=first_pair,scope="synthetic")
+    assert first_pair==first_before
+    assert pair["packet"]["turns"]==data["turns"]
     assert [m.id for m in resumed.history[:len(old_ids)]]==old_ids
     assert resumed.ts==second["packet"]["minute"]*60
     assert len([m for m in resumed.history if isinstance(m,TimePassageMessage)])==1
-    pair=pair_session_checkpoint(data["world"],data["turns"],resumed,scope="synthetic")
+    assert pair==pair_session_checkpoint(data["world"],data["turns"],resumed,scope="synthetic")
     native=pair["packet"]["native_scene"]
     assert "REMOTE_PRIVATE_SESSION_478" not in json.dumps(native)
     assert "UNREVIEWED_MOVEMENT_478" not in json.dumps(native)
