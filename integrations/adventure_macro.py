@@ -233,6 +233,11 @@ class MacroBinding:
         try:
             bound.epoch=epoch
             simulation.load_checkpoint(bound._sim,native)
+            # Original generic restore can replay a shared retained bus while
+            # loading later components. Reapply exact subscriber state only
+            # once all world/bus/scheduler restores have completed. Never
+            # manufacture a new message or use the latest topic as a belief.
+            _restore_saved_subscribers(bound._sim,native)
             if bound.cycle!=cycle or bound.due_cycle()!=cycle:
                 raise ValueError("Native macro checkpoint cycle mismatch")
             if (bound._context.planet.treaties is not None)!=bound.treaties_enabled:
@@ -294,3 +299,21 @@ def compare_saved_macro(before,after):
             return path
         return None
     return difference(normalized(before),normalized(after),"macro")
+
+
+def _restore_saved_subscribers(sim,native):
+    from concordia.contrib.pubsub.topics import TopicSubscriber
+    from concordia.components.agent.pubsub import Subscriber
+    for actors,section in ((sim.entities,"entities"),(sim.game_masters,"game_masters")):
+        for actor in actors:
+            saved=native[section].get(actor.name)
+            if saved is None:
+                raise ValueError("Unexpected macro entity on restore")
+            for key,state in saved["components"]["context_components"].items():
+                component=actor.get_component(key)
+                if isinstance(component,(TopicSubscriber,Subscriber)):
+                    # Native setter only restores this subscriber's retained
+                    # value/operator state; it does not dispatch a new event.
+                    component.set_state(state)
+                    if json.dumps(component.get_state(),sort_keys=True,default=str)!=json.dumps(state,sort_keys=True,default=str):
+                        raise ValueError("Native macro subscriber did not restore exactly: "+actor.name+"."+key)
