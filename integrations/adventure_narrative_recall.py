@@ -13,7 +13,7 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
     import chromadb
     from chromadb.config import Settings
     from talemate.agents.memory import ChromaDBMemoryAgent
-    from talemate.knowledge.memory import audience_documents
+    from talemate.knowledge.memory import audience_documents,audience_where
     from talemate.context import ActiveScene
     from talemate.util import count_tokens
     from integrations.adventure_talemate_scene import checked_turn
@@ -54,26 +54,51 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
                     return (bool((msg.meta or {}).get("edward_source"))
                             and doc.distance is not None and doc.distance<0.8
                             and count_tokens(str(doc))<=max_tokens)
-                # Native multi_query merges MemoryDocument strings, which
-                # can collapse distinct equal-text historical sources. Use
-                # its original audience-scoped get and ranking primitives,
-                # retaining the document ID through the bounded merge.
-                async def collect(_collection):
+                # A bounded immutable history can use exact cosine ranking
+                # of the original audience-indexed Chroma vectors. ANN search
+                # repeatedly missed a known best match in the native harness.
+                # Preserve native audience reconciliation and date formatting.
+                import numpy as np
+                from talemate.agents.memory import MemoryDocument
+                async def collect(collection):
+                    where={"$and":[*audience_where(viewer),{"typ":"history"}]}
+                    rows=await memory._to_thread(collection.get,where=where,
+                        include=["documents","metadatas","embeddings"])
+                    ids=rows["ids"]
+                    if len(ids)>8448 or len(set(ids))!=len(ids):
+                        raise ValueError("Invalid bounded recall index")
+                    expected={k for k,d in allowed.items() if d["meta"].get("typ")=="history"
+                        and viewer in d["meta"].get("knowledge_audience",[])}
+                    if set(ids)!=expected:
+                        raise ValueError("Native audience index does not match approved sources")
+                    if not ids:
+                        return []
+                    vectors=np.asarray(rows["embeddings"],dtype=np.float64)
+                    q=np.asarray(await memory._to_thread(embedding_function,queries),dtype=np.float64)
+                    if (vectors.ndim!=2 or q.ndim!=2 or vectors.shape[0]!=len(ids)
+                        or q.shape!=(len(queries),vectors.shape[1])
+                        or not np.isfinite(vectors).all() or not np.isfinite(q).all()):
+                        raise ValueError("Invalid native recall vectors")
+                    norms=np.linalg.norm(vectors,axis=1)
+                    qnorms=np.linalg.norm(q,axis=1)
+                    if np.any(norms==0) or np.any(qnorms==0):
+                        raise ValueError("Zero native recall vector")
+                    distances=1-np.clip((q@vectors.T)/(qnorms[:,None]*norms[None,:]),-1,1)
                     groups=[]
-                    for query in queries:
-                        candidates=await memory.get(query,viewer=viewer,
-                            typ="history",limit=min(128,len(allowed)))
-                        candidates=[doc for doc in candidates if eligible(doc)]
+                    for row in distances:
+                        candidates=[]
+                        for i,identity in enumerate(ids):
+                            raw,meta=rows["documents"][i],rows["metadatas"][i]
+                            dated=memory._dated_document(raw,meta,identity)
+                            doc=MemoryDocument(str(dated),meta,identity,raw,distance=float(row[i]))
+                            if eligible(doc):
+                                candidates.append(doc)
                         candidates.sort(key=lambda doc:(float(doc.distance),
                             (messages[str(allowed[doc.id]["group"][1])].meta or {})
                                 ["edward_source"]["entry_id"]))
                         groups.append(candidates[:8])
-                    merged=[]
-                    for i in range(max(map(len,groups),default=0)):
-                        for group in groups:
-                            if i<len(group):
-                                merged.append(group[i])
-                    return merged
+                    return [group[i] for i in range(max(map(len,groups),default=0))
+                            for group in groups if i<len(group)]
                 docs=await memory.audience_operation(viewer,collect)
                 result=[]
                 seen=set()
