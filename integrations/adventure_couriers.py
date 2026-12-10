@@ -8,6 +8,7 @@ of line of sight, consent, or an independently true claim.
 from __future__ import annotations
 
 from dataclasses import dataclass,asdict,replace
+import json
 from integrations.adventure_transport import NoticeBinding,_identity
 from integrations.adventure_journeys import JourneyBinding,PREFIX
 
@@ -46,6 +47,7 @@ class CourierBinding:
         self._closed=False
         self._broken=False
         self._missions={}
+        self._handoff_id=None
         self._senders=dict(senders)
         if (not self._senders or any(not _identity(s) or self._npc(a) is None
                                       for s,a in self._senders.items())):
@@ -148,7 +150,11 @@ class CourierBinding:
                     if now>=m.expires:
                         self._missions[id]=replace(m,status="expired",ended=now)
                     elif self.can_handoff(m):
-                        receipt=self.notices._deliver_contact(m,self)
+                        self._handoff_id=m.id
+                        try:
+                            receipt=self.notices._deliver_contact(m,self)
+                        finally:
+                            self._handoff_id=None
                         # Verify the original recipient digest, not a proposed
                         # delivery or a mere native bus publication.
                         from integrations.adventure_talemate_knowledge import export_received_report
@@ -175,6 +181,21 @@ class CourierBinding:
             raise ValueError("Invalid dispatch set")
         active=set()
         receipts=set()
+        # The retained native digest is bounded. Validate every still-retained
+        # physical receipt against the saved custody record, and reject a
+        # pending mission that already has a delivered report.
+        retained={}
+        for recipient in sorted({m.recipient for m in missions}):
+            for line in self.notices.received(recipient).splitlines():
+                if not line:
+                    continue
+                report=json.loads(line.removeprefix("- "))
+                contact=report.get("contact")
+                if contact is not None:
+                    id=contact["dispatch_id"]
+                    if id in retained:
+                        raise ValueError("Duplicate physical receipt in native digest")
+                    retained[id]=(recipient,report)
         for m in missions:
             self.notices.validate_report(m.claim,m.evidence)
             if (not _identity(m.id) or not self._channel(m.sender,m.recipient)
@@ -208,6 +229,17 @@ class CourierBinding:
                     receipts.add(m.receipt)
                 elif m.receipt is not None:
                     raise ValueError("Undelivered dispatch has receipt")
+            if m.id in retained:
+                recipient,report=retained.pop(m.id)
+                if (m.status!="delivered" or recipient!=m.recipient
+                    or report["message_id"]!=m.receipt or report["from"]!=m.sender
+                    or report["claim"]!=m.claim or report["evidence"]!=m.evidence
+                    or report["contact"]!={"dispatch_id":m.id,"author":m.author,
+                        "courier":m.courier,"place":m.destination,
+                        "entrusted_minute":m.started,"received_minute":m.ended}):
+                    raise ValueError("Native physical receipt and custody disagree")
+        if retained:
+            raise ValueError("Physical receipt has no saved dispatch")
 
     def snapshot(self):
         with self.world.lock:

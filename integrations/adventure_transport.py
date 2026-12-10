@@ -157,6 +157,7 @@ class NoticeBinding:
         with self.world.lock:
             if (not isinstance(binding,CourierBinding) or binding.notices is not self
                 or binding.journeys.couriers is not binding
+                or binding._handoff_id!=mission.id
                 or not binding.can_handoff(mission)):
                 raise ValueError("No verified physical contact")
             return self._publish(mission.sender,mission.recipient,mission.claim,mission.evidence,

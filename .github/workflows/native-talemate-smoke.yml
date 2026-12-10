@@ -15,6 +15,10 @@ on:
       - scripts/native_joint_restore.py
       - integrations/adventure_journeys.py
       - integrations/adventure_travel_policy.py
+      - integrations/adventure_couriers.py
+      - tests/test_adventure_couriers.py
+      - scripts/native_courier_handoff.py
+      - tests/native_talemate_courier.py
       - tests/native_talemate_scene.py
       - integrations/adventure_talemate_knowledge.py
       - integrations/adventure_transport.py
@@ -89,3 +93,14 @@ jobs:
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_checkpoint.py
       - name: Restore paired world in independent Concordia process and finish journey
         run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_joint_restore --input "${{ runner.temp }}/native-paired.json"
+      - name: Produce actual physical courier receipt
+        env:
+          EDWARD_REQUIRE_SCHEDULED_JOURNEYS: "1"
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia:$GITHUB_WORKSPACE/tests" python -m scripts.native_courier_handoff --out "${{ runner.temp }}/native-courier.json"
+      - name: Native Talemate private perspective of physical courier receipt
+        working-directory: vendor/talemate
+        env:
+          EDWARD_COURIER_HANDOFF: "${{ runner.temp }}/native-courier.json"
+        run: |
+          cp ../../tests/native_talemate_courier.py tests/test_edward_native_courier.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_courier.py

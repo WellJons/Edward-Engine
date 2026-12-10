@@ -72,7 +72,7 @@ class CourierTests(unittest.TestCase):
 
     def test_native_contact_only_wait_restore_deliver_once(self):
         session=self.setup_world()
-        other=None
+        other=again=None
         sim,res,routes,notices,macro=session
         w=sim.ledger
         c=routes.journeys.couriers
@@ -149,7 +149,17 @@ class CourierTests(unittest.TestCase):
             actor.observe(comp.pre_act(spec))
             self.assertIn(SECRET,str(roster_manager.extract_entity_memories(actor)))
             self.assertNotIn(SECRET,str(roster_manager.extract_entity_memories(fresh.player_entity)))
+            rm.sync()
+            delivered_save=capture(fresh,resources=rs,routes=rr,notices=rn,macro=rm,scope="synthetic")
+            again=restore(json.loads(json.dumps(delivered_save)),factory=self.factory,scope="synthetic")
+            third,ts,tr,tn,tm=again
+            self.assertEqual(tr.journeys.couriers.mission(ID),delivered)
+            third.ledger.advance_clock(1)
+            self.assertEqual(tn.received(R).count(SECRET),1)
+            self.assertNotIn(SECRET,str(third.observation_queue.get_all()))
+            self.assertEqual(ts.ledger.stock("npc:oren","food"),3)
         finally:
+            if again: self.close(again)
             if other: self.close(other)
             self.close(session)
 
@@ -171,5 +181,26 @@ class CourierTests(unittest.TestCase):
             sim.ledger.advance_clock(1)
             self.assertEqual(notices.received(R),"")
             self.assertEqual(c.cancel(ID).status,"expired")
+        finally:
+            self.close(session)
+
+    def test_explicit_cancellation_does_not_deliver_or_teleport(self):
+        session=self.setup_world()
+        sim,res,routes,notices,macro=session
+        c=routes.journeys.couriers
+        try:
+            self.dispatch(c)
+            sim.ledger.advance_clock(10)
+            canceled=c.cancel(ID)
+            self.assertEqual(canceled.status,"canceled")
+            self.assertIsNone(canceled.receipt)
+            self.assertEqual(sim.ledger.get_npc("Oren").location_id,transit_id("Oren"))
+            sim.ledger.apply_delta({"move_to":"storehouse","advance_minutes":15},
+                acting_entity="Tarin",narrative_event="")
+            sim.ledger.advance_clock(5)
+            self.assertEqual(sim.ledger.get_npc("Oren").location_id,"storehouse")
+            self.assertEqual(notices.received(R),"")
+            self.assertEqual(res.ledger.stock("npc:oren","food"),3)
+            self.assertEqual(c.mission(ID),canceled)
         finally:
             self.close(session)
