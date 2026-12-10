@@ -1109,3 +1109,53 @@ capture or active simulation. No hidden real name is placed in the
 player-facing draft. The local translation bridge is conservative and
 does not assert complete ancient-language translation. No source/canon,
 DB, main, local PC or site changes.
+
+
+## 2026-12-11 — reviewed native inbox and batch private migration preparation
+
+All four CI workflows for bfb7ea7c passed: Engine 48648718538,
+External 48648718681, Adventure 48648718514, Talemate 48648718429.
+Qualified the actual native autonomous fixture action and independently
+reviewed player-facing projection; this is not canonical gameplay.
+
+4997e470 adds an opt-in quarantine at the original native
+ObservationQueue.add seam, shared by MakeObservation and
+TopicObservations. Existing approved resume observation stays in
+the original queue. Subsequent proposed raw observations are held
+per recipient and exact ID/hash; the independent reviewer supplies
+explicit delivery or omission and exact reviewed text. A stale
+receipt cannot be replayed. No native LLM fallback or formatting
+rewrite accepted. Player text receives the explicit hidden-identity
+literal guard. 1c30a402 attaches the quarantine to the exact reviewed
+encounter and preserves its private state in local snapshots/restores.
+6031fea7 tests actual native queue delivery, NPC personal memory,
+omission of unrevealed text and restoration of pending observations.
+All four workflows passed (Engine 48649871713, External 48649871721,
+Adventure 48649871679, Talemate 48649871676).
+
+584e9234 / c1d53d42 require reviewed pending observations before a
+subsequent explicit native world step, reject a changed fixed roster
+or location, and refuse multi-agent sim.play in this opt-in diagnostic
+mode. b4943c0a verifies the actual native approved queue separately
+from quarantine at snapshot/restore; f8a6b219 tests these additional
+constraints. Engine and External passed f8a6b219 at inspection,
+native repeat pending. This does not constitute a room ACL for all
+native observe calls or prove model language/knowledge behavior.
+There is no full player-turn runner in this guarded mode yet.
+Direct native observation paths and real-model inputs need review.
+
+005564b5 extracts the existing read-only capture_current transaction
+and final stopped-boundary recheck for reuse. f6ccb097 adds
+scripts.prepare_migration_bundle: accepts the existing reviewed ZIP,
+validates that all three JSON source files share one boundary,
+captures the source via configured database connection or consumes a
+previous exact capture, emits the immutable capture and independent
+identity/geography/physical/economy/history/player/encounter/personal
+material projections outside checkout, and reports blocked stages.
+No auto-approval of missing values or final plan. 31b95613 tests ZIP
+boundary matching and independent projections; latest CI pending.
+The actual v2 ZIP structure was inspected: two historical excerpts,
+seven encounter rows, all three JSON boundaries exactly match.
+No actual full capture performed in this runtime. No database or
+canon modification, real model invocation, main, local PC or site
+changes.
