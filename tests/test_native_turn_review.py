@@ -408,3 +408,92 @@ class NativeTurnReviewTests(unittest.TestCase):
                 snapshot(session)
         finally:
             close(session)
+
+
+    def test_native_trade_shipment_capacity_route_and_exact_arrival(self):
+        import json
+        from concordia.contrib.components.game_master.stock_flow_ledger import Link
+        from examples.adventure.story_state import Storylet
+        from scripts.native_session_rehearsal import initial,close,snapshot,factory
+        from integrations.adventure_checkpoint import restore
+        session=initial([])
+        fork=None
+        try:
+            world,resources,routes=session[0].ledger,session[1],session[2]
+            stock=resources.ledger
+            origin,destination="watch_house","storehouse"
+            source,target="site:watch_house:granary","site:storehouse:reserve"
+            link="diagnostic_grain_road"
+            stock.deposit(source,"grain",8)
+            stock.deposit(target,"grain",1)
+            stock.add_link(Link(link,source,target,"grain",capacity=4,latency=4))
+            start=world.clock_minutes
+            keys={name:"edward.offscreen.trade_"+name for name in
+                  ("first","second","received","received_second","wrong_receipt","wrong_place")}
+            for key in keys.values():
+                world.set_world_fact(key,"open")
+            def add(name,location,extra=(),shipment=None):
+                key=keys[name]
+                effects=[{"set_fact":[key,"resolved"]}]
+                if shipment:
+                    effects.append({"edward_ship":[link,shipment]})
+                beat=Storylet(id="trade_"+name,trigger="doom",once=True,
+                    tags=["edward-timed"],beat="Private trade commitment.",
+                    preconditions=[{"location_is":location},{"clock_minute_gte":start+1},
+                        {"fact_is":[key,"open"]},*extra],effects=effects)
+                world.story.storylets[beat.id]=beat
+            add("first",origin,shipment=4)
+            add("second",origin,shipment=2)
+            add("received",destination,[{"shipment_delivered":["trade_first",link,4]}])
+            add("received_second",destination,[{"shipment_delivered":["trade_second",link,2]}])
+            add("wrong_receipt",destination,[{"shipment_delivered":["trade_first",link,2]}])
+            add("wrong_place",origin,[{"shipment_delivered":["trade_first",link,4]}])
+            routes.set_open(origin,destination,False)
+            world.advance_clock(60)
+            self.assertEqual(stock.stock(source,"grain"),8)
+            routes.set_open(origin,destination,True)
+            world.advance_clock(1)  # tick latency would deliver one minute too early
+            self.assertEqual(stock.stock(source,"grain"),8)
+            world.advance_clock(59)
+            self.assertEqual(stock.stock(source,"grain"),4)
+            self.assertEqual(stock.stock(target,"grain"),1)
+            self.assertEqual(stock.in_transit("grain"),4)
+            self.assertEqual(world.story.fired.get("trade_second",0),0)
+            self.assertEqual(world.story.fired.get("trade_received",0),0)
+            saved=snapshot(session)
+            fork=restore(json.loads(json.dumps(saved)),factory=lambda:factory([]),scope="synthetic")
+            w,ledger=fork[0].ledger,fork[1].ledger
+            self.assertEqual(ledger.in_transit("grain"),4)
+            w.advance_clock(60)
+            self.assertEqual(ledger.in_transit("grain"),6)
+            self.assertEqual(ledger.stock(source,"grain"),2)
+            w.advance_clock(179)
+            self.assertEqual(ledger.stock(target,"grain"),1)
+            self.assertEqual(w.story.fired.get("trade_received",0),0)
+            w.advance_clock(1)
+            self.assertEqual(ledger.stock(target,"grain"),5)
+            self.assertEqual(ledger.in_transit("grain"),2)
+            self.assertEqual(w.story.fired.get("trade_received",0),1)
+            self.assertEqual(w.story.fired.get("trade_received_second",0),0)
+            w.advance_clock(60)
+            self.assertEqual(ledger.stock(target,"grain"),7)
+            self.assertEqual(ledger.in_transit("grain"),0)
+            self.assertTrue(ledger.is_conserved())
+            self.assertEqual(w.story.fired.get("trade_received_second",0),1)
+            self.assertEqual(w.story.fired.get("trade_wrong_receipt",0),0)
+            self.assertEqual(w.story.fired.get("trade_wrong_place",0),0)
+            flows=[f for f in ledger.flows() if f.reason=="storylet-shipment:trade_first"]
+            self.assertEqual([(f.kind,f.amount) for f in flows],[("ship",4),("deliver",4)])
+            self.assertEqual(flows[1].tick-flows[0].tick,4)
+            self.assertEqual(stock.stock(target,"grain"),1)  # original fork unchanged
+            self.assertNotIn("trade_received",str(fork[0].observation_queue.get_all()))
+            saved2=snapshot(fork)
+            close(fork)
+            fork=None
+            fork=restore(json.loads(json.dumps(saved2)),factory=lambda:factory([]),scope="synthetic")
+            fork[0].ledger.advance_clock(60)
+            self.assertEqual(fork[1].ledger.stock(target,"grain"),7)
+            self.assertEqual(fork[0].ledger.story.fired.get("trade_received",0),1)
+        finally:
+            if fork: close(fork)
+            close(session)
