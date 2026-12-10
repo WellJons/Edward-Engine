@@ -238,6 +238,11 @@ class RouteBinding:
                 raise RouteViolation("Movement does not match the authorized delta")
             return self._original_move(entity_name,target)
 
+    def local_political_report(self,actor,result,location):
+        from integrations.adventure_political import local_report
+        with self.world.lock:
+            return local_report(self.world,actor,result,location)
+
     def control_is(self,value,location,npc_name):
         from integrations.adventure_offscreen import control_is
         return control_is(self.world,value,location,npc_name)
