@@ -13,6 +13,7 @@ on:
       - tests/native_talemate_checkpoint.py
       - scripts/native_scene_handoff.py
       - scripts/native_joint_restore.py
+      - scripts/external_engines.py
       - integrations/adventure_journeys.py
       - integrations/adventure_travel_policy.py
       - integrations/adventure_couriers.py
@@ -52,13 +53,10 @@ jobs:
       - name: Original knowledge, perspectives, memory and revision tests
         working-directory: vendor/talemate
         run: uv run --locked --no-sync pytest -n0 -q tests/test_nodes_perspective.py tests/test_memory_node_coverage.py tests/test_history_rebuild_revisions.py tests/test_model_testing_harness_settings.py
-      - name: Apply exact pinned Adventure knowledge and movement profile
-        working-directory: vendor/concordia
+      - name: Prepare exact native Adventure runtime using user installer
         run: |
-          for patch in concordia-directed-observations concordia-guarded-turns concordia-location-observations concordia-scheduled-journeys; do
-            git apply --check --unidiff-zero "../../patches/$patch.patch"
-            git apply --unidiff-zero "../../patches/$patch.patch"
-          done
+          python scripts/external_engines.py prepare-adventure
+          python scripts/external_engines.py check-adventure
       - name: Produce actual delivered report in independent Concordia environment
         run: |
           python -m pip install -e ./vendor/concordia PyYAML
