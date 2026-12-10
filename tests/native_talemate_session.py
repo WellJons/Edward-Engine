@@ -235,8 +235,9 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     texts=[f"Exact event {i}" for i in range(35)]
     vectors=embed(texts+[texts[0]])
     assert [len(b) for b in backend.batches]==[32,3]
-    assert vectors[0]==vectors[-1]
-    assert embed([texts[1],texts[0]])==[vectors[1],vectors[0]]
+    import numpy as np
+    np.testing.assert_array_equal(vectors[0],vectors[-1])
+    np.testing.assert_array_equal(embed([texts[1],texts[0]]),[vectors[1],vectors[0]])
     assert len(backend.batches)==2
     backend.digest="b"*64
     with pytest.raises(ValueError,match="artifact changed"):
