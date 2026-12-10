@@ -154,3 +154,58 @@ first-turn archive, sealed readout, actual narrator draft review and
 third-turn staging through the new individual-turn API. The final
 expanded CI is separate. All fixtures are noncanonical, bounded to
 eight turns, and no private story data is imported.
+
+
+## Model-bound continuation and standalone narrative worker
+
+The previous fresh-only restriction on local model turns is superseded
+by a model profile for new diagnostic saves. The original Ollama client
+list API provides the installed artifact digests for both generation and
+embedding models. The adapter records normalized tags, SHA-256 digests,
+and the exact validated local endpoint. Missing/ambiguous artifacts,
+remote endpoints, and changed profiles are rejected; there is no pull.
+The pinned Concordia OllamaLanguageModel constructs a default client
+and ignores its per-call timeout, so the existing factory binds its
+native client to the validated endpoint with an explicit request timeout.
+The embedding client uses that same endpoint. The turn checks the
+installed fingerprints before starting and after capture. This detects
+ordinary tag replacement, not a malicious server or a transient swap
+between checks. The matching profile is required for subsequent staged
+continuations. Legacy unbound real-model saves require explicit
+migration; old fixture checkpoints remain compatible. This is not
+evidence of actual real-model restore quality.
+
+Use the existing native_turn propose command with --model,
+--embedding-model and --base for a compatible diagnostic continuation.
+After explicit world/visibility review, export only the reviewed turn:
+
+    python -m scripts.native_turn export-reviewed --candidate external-runtime/candidate.json --approval external-runtime/approval.json --out external-runtime/visible-turn.json
+
+Include --base when the candidate was created from a base. The sealed
+approval and candidate remain director-private. The renderer gets the
+visible turn alone.
+
+The new scripts.native_narrator uses the pinned Talemate
+NarratorAgent.paraphrase, Prompt.request, native Scene, original
+OllamaClient and the original template tree. It runs in a separate
+Talemate Python environment:
+
+    python -m scripts.native_narrator --model YOUR_LOCAL_MODEL --input external-runtime/visible-turn.json --out external-runtime/draft.json
+
+Run with the Talemate environment's Python from the Edward repository
+root. It initializes a transient local client config, no loaded story,
+a viewer-only scene, disabled history retrieval and RAG, no editor
+rewrites, temporary scene directory and built-in prompt priority.
+The worker asks for Russian limited-perspective narration and does
+not auto-advance, resolve actions, or archive a draft. The current
+single-turn renderer does not provide continuity from prior prose; that
+requires an explicitly reviewed viewer-only history projection. A
+trusted semantic review is still required. No claim of OS sandboxing,
+provider isolation or independence from arbitrary modified/untracked
+executable code. Real model and hardware testing is still pending.
+
+The model profile tests pass on CI 48517816060 (both OS), and native
+Adventure 48517816160 passed. The standalone narrator and restored
+base mismatch tests are added to the cross-engine fixture CI; latest
+results must be checked before activation. A mocked native client
+response verifies prompt construction, not real Ollama inference.
