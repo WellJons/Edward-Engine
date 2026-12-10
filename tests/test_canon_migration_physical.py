@@ -22,6 +22,10 @@ def physical_fixture():
     for t in ("wounds","mobility","travel_resources","magic_styles","magic_focus_practice",
               "magic_refinement_attempts","magic_refinement_blueprints","magic_blueprint_receipts"):
         data[t]=[]
+    data["canon_world_records"]=[{"world":"canon","batch":"b","source_id":"scene","kind":"Магия / система",
+        "certainty":"Частично известно","summary":"Private uncertain magic law"},
+        {"world":"canon","batch":"b","source_id":"scene","kind":"Артефакт",
+        "certainty":"Подтверждено","summary":"Artifact source is not possession"}]
     return data
 
 def prepare(data,names=None):
@@ -48,6 +52,9 @@ class PhysicalMigrationTests(unittest.TestCase):
         self.assertFalse(m["packet"]["calibrations"][0]["native_numeric_conversion_allowed"])
         self.assertIn("Prior arm injury",str(m["packet"]["conditions"]))
         self.assertEqual(physical_summary(m)["legacy_wounds"],0)
+        self.assertEqual(physical_summary(m)["magic_catalog_records"],2)
+        self.assertTrue(all(not r["native_activation_allowed"] for r in m["packet"]["magic_catalog"]))
+        self.assertNotIn("Private uncertain magic law",str(r))
         self.assertFalse(r["publication_allowed"])
         self.assertFalse(m["packet"]["canonical_activation_allowed"])
     def test_conflict_and_missing_cost_rejected(self):
