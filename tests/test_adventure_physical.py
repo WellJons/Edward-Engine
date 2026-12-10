@@ -661,3 +661,98 @@ class PhysicalTests(unittest.TestCase):
         finally:
             if other: self.close(other)
             self.close(session)
+
+
+    @unittest.skipUnless(os.getenv("EDWARD_REQUIRE_TERMINAL_NPC")=="1","Dedicated terminal native profile")
+    def test_terminal_npc_retains_memory_but_never_reenters_native_roster(self):
+        from examples.adventure.world_ledger import NpcTier
+        from examples.adventure import roster_manager
+        from concordia.components.game_master import interrupt_scheduling
+        session=self.session()
+        sim,res,routes,notices,macro=session
+        p=routes.physical
+        w=sim.ledger
+        other=None
+        try:
+            npc=sim.roster.get_live_entity("Tarin")
+            npc.observe("FINAL_PRIVATE_MEMORY_179")
+            self.assertIn("FINAL_PRIVATE_MEMORY_179",str(roster_manager.extract_entity_memories(npc)))
+            sim.observation_queue.add("Tarin","UNSEEN_PENDING_514",())
+            p.authorize_player(id="integration-test-terminal-attack",ability="fire",
+                               target="Tarin",action="Attempt fire.")
+            a=p.attempt(id="integration-test-terminal-attack",actor=w.player_name,
+                ability="fire",target="Tarin",controller="player",action="Attempt fire.",
+                evidence="fixture:attempt")
+            p.respond(incoming=a.id,id="integration-test-terminal-response",actor="Tarin",
+                ability=None,controller="world",action="Unable to respond.",
+                cue="Visible contact.",evidence="fixture:reviewed-response")
+            kw=dict(id="integration-test-terminal-death",incoming=a.id,
+                    injury="integration-test-terminal-injury",evidence="fixture:terminal-review",
+                    scope="synthetic")
+            with self.assertRaisesRegex(ValueError,"confirmed contact and injury"):
+                p.record_death(sim,**kw)
+            p.review_interaction(a.id,result="contact",evidence="fixture:contact")
+            wound=p.record_injury(id=kw["injury"],attempt=a.id,description="Reviewed fatal injury",
+                blocks=["strike"],prevents_movement=True,evidence="fixture:injury",min_recovery_minutes=60)
+            d=p.record_death(sim,**kw)
+            self.assertEqual(p.record_death(sim,**kw),d)
+            self.assertEqual(w.get_npc("Tarin").tier,NpcTier.DEAD)
+            self.assertIsNotNone(w.get_npc("Tarin").cold_state)
+            self.assertIn("FINAL_PRIVATE_MEMORY_179",str(sim.roster.get_state()["archived_memories"]["Tarin"]))
+            self.assertNotIn("Tarin",w.all_npcs())
+            self.assertIn("Tarin",w.all_npcs(include_deceased=True))
+            self.assertNotIn("Tarin",[n.name for n in w.npcs_at_location(d.place)])
+            self.assertNotIn("Tarin",[n.name for n in w.npcs_in_tier(NpcTier.COLD)])
+            self.assertEqual(sim.topic_obs.access("Tarin"),())
+            self.assertFalse(sim.observation_queue.get_all().get("Tarin"))
+            self.assertIsNone(sim.roster.rehydrate_from_cold("Tarin"))
+            self.assertIsNone(sim.roster.promote_to_hot("Tarin"))
+            self.assertIsNone(sim.roster.demote_to_warm("Tarin"))
+            with self.assertRaisesRegex(ValueError,"Deceased"):
+                w.set_npc_tier("Tarin",NpcTier.HOT)
+            with self.assertRaisesRegex(ValueError,"Deceased"):
+                sim.roster.spawn_npc(w.get_npc("Tarin"))
+            sim.roster.rebalance_tiers()
+            self.assertIsNone(sim.roster.get_live_entity("Tarin"))
+            self.assertEqual(p.eligibility("Tarin","strike","world")["reason"],"actor_deceased")
+            self.assertTrue(p.movement_blocked("Tarin"))
+            with self.assertRaisesRegex(ValueError,"actor_deceased"):
+                p.attempt(id="integration-test-posthumous-action",actor="Tarin",
+                    ability="strike",target=w.player_name,controller="world",action="Strike.",
+                    evidence="fixture:invalid")
+            with self.assertRaises(ValueError):
+                routes._original_move("Tarin","watch_house")
+            with self.assertRaises(ValueError):
+                w.apply_delta({"advance_minutes":1},acting_entity="Tarin",narrative_event="Invalid.")
+            with self.assertRaisesRegex(ValueError,"Deceased NPC cannot recover"):
+                p.recover(wound.id,evidence="fixture:invalid")
+            self.assertFalse(sim.next_acting_component._can_npc_act("Tarin"))
+            self.assertFalse(sim.next_acting_component._can_warm_npc_act("Tarin"))
+            # A nearby living witness may receive the visible contact after
+            # retirement; the dead actor must not acquire a new observation.
+            p.publish_recognized_outcome(sim,incoming=a.id,viewer="Mera",
+                evidence="fixture:recognition",scope="synthetic")
+            with self.assertRaisesRegex(ValueError,"actual outcome boundary"):
+                p.publish_recognized_outcome(sim,incoming=a.id,viewer="Tarin",
+                    evidence="fixture:invalid",scope="synthetic")
+            saved=capture(sim,resources=res,routes=routes,notices=notices,macro=macro,
+                          scope="synthetic")
+            other=restore(json.loads(json.dumps(saved)),factory=self.factory,scope="synthetic")
+            fresh,rs,rr,rn,rm=other
+            q=rr.physical
+            self.assertEqual(q.death("Tarin"),d)
+            self.assertEqual(fresh.ledger.get_npc("Tarin").tier,NpcTier.DEAD)
+            self.assertEqual(fresh.topic_obs.access("Tarin"),())
+            fresh.roster.rebalance_tiers()
+            self.assertIsNone(fresh.roster.get_live_entity("Tarin"))
+            self.assertIn("FINAL_PRIVATE_MEMORY_179",str(fresh.roster.get_state()["archived_memories"]["Tarin"]))
+            self.assertEqual(q.record_death(fresh,**kw),d)
+            self.assertEqual(rs.ledger.stock("body:player","mana"),2)
+            fresh.ledger.advance_clock(60)
+            rm.sync()
+            self.assertEqual(fresh.ledger.get_npc("Tarin").tier,NpcTier.DEAD)
+            self.assertIsNone(fresh.roster.get_live_entity("Tarin"))
+            capture(fresh,resources=rs,routes=rr,notices=rn,macro=rm,scope="synthetic")
+        finally:
+            if other: self.close(other)
+            self.close(session)
