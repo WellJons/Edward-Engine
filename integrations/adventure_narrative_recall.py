@@ -1,0 +1,83 @@
+"""Disposable semantic index over approved viewer-visible source messages.
+
+Reuse native audience reconciliation, filtered query, ranking and token
+budget. No independent world memory, author retrieval or model summaries.
+"""
+from __future__ import annotations
+
+from core.turns import digest
+
+
+async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
+    import chromadb
+    from chromadb.config import Settings
+    from talemate.agents.memory import ChromaDBMemoryAgent
+    from talemate.knowledge.memory import audience_documents
+    from talemate.context import ActiveScene
+    from integrations.adventure_talemate_scene import checked_turn
+    p=checked_turn(turn)
+    viewer=p["viewer"]
+    if scene.knowledge_eligibility!="perception" or set(scene.character_data)!={viewer}:
+        raise ValueError("Expected viewer-only approved history")
+    if type(max_tokens) is not int or not 1<=max_tokens<=1024:
+        raise ValueError("Invalid recall budget")
+    if not scene.history:
+        return []
+    # Exact current reviewed cues; not a model's guesses or private world.
+    queries=list(dict.fromkeys([p["action"]["text"][:6000],
+        *[e["text"][:6000] for e in p["consequences"][:3]]]))
+    with chromadb.PersistentClient(path=str(workspace/"viewer-recall"),
+            settings=Settings(anonymized_telemetry=False)) as db:
+        memory=ChromaDBMemoryAgent()
+        memory.scene=scene
+        memory.actions["retrieval"].config["recency_weight"].value=0.0
+        memory.actions["retrieval"].config["rerank"].value=False
+        memory.db=db.create_collection("reviewed-visible-history",
+            embedding_function=embedding_function,metadata={"hnsw:space":"cosine"})
+        memory._ready_to_add=True
+        try:
+            with ActiveScene(scene):
+                allowed=audience_documents(scene)
+                docs=await memory.multi_query(queries,viewer=viewer,typ="history",
+                    iterate=2,limit=8,max_tokens=max_tokens)
+                result=[]
+                seen=set()
+                for doc in docs:
+                    source=allowed.get(doc.id)
+                    if (source is None or source["group"][0]!="message"
+                        or viewer not in source["meta"].get("knowledge_audience",[])
+                        or source["text"]!=doc.raw):
+                        raise ValueError("Retrieved source outside approved viewer history")
+                    if doc.id in seen:
+                        continue
+                    seen.add(doc.id)
+                    result.append({"text":str(doc),"source_id":str(source["group"][1]),
+                        "source_hash":digest(source["text"])})
+                return result
+        finally:
+            memory.refuse_new_memory_work()
+            memory.db=None
+
+
+def local_embedding(model):
+    """Use only the configured installed local Ollama embedding artifact."""
+    from chromadb.api.types import EmbeddingFunction
+    from integrations.concordia_local import local_endpoint,installed_profile
+    import ollama
+    profile=installed_profile(model,model)
+    endpoint=local_endpoint()
+    client=ollama.Client(host=endpoint,timeout=60)
+    name=profile["embedding_model"]
+
+    class LocalEmbedding(EmbeddingFunction):
+        def __init__(self):
+            pass
+        def __call__(self,input):
+            return client.embed(model=name,input=list(input))["embeddings"]
+        @staticmethod
+        def name():
+            return "edward-local-ollama"
+        def get_config(self):
+            return {"model":name,"digest":profile["embedding_digest"]}
+
+    return LocalEmbedding()
