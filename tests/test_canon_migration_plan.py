@@ -10,12 +10,18 @@ from integrations.canon_migration_geography import prepare_geography,review_rout
 from integrations.canon_migration_physical import prepare_physical,review_profile,review_condition
 from integrations.canon_migration_plan import prepare_plan,plan_summary
 
-def fixture_inputs():
+def fixture_inputs(*,include_economy=False):
     data=physical_fixture()
     geography=geography_fixture()
     for k in ("places","factions","canon_place_bindings","canon_polity_bindings","canon_world_calibrations",
               "live_polity_models","affiliations","canon_polity_constituents","travel_routes","journeys","canon_travel_memories"):
         data[k]=geography[k]
+    if include_economy:
+        from test_canon_migration_economy import inputs
+        economy_capture,_,_,_=inputs()
+        by_table={s["table"]:s["rows"] for s in economy_capture["packet"]["sections"]}
+        for k in ("factions","canon_polity_bindings","live_polity_models"):
+            data[k]=by_table[k]
     data["canon_world_records"]+=geography["canon_world_records"]
     data["travel_routes"]=[]
     data["actors"][2]["location"]="unconfirmed:clerk"
