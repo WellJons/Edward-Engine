@@ -169,3 +169,110 @@ class PhysicalTests(unittest.TestCase):
             routes.close()
             res.close()
             sim.stop()
+
+
+    def test_native_own_physical_report_updates_prompt_without_cross_actor_leak(self):
+        from pathlib import Path
+        from concordia.components.agent.report_function import ReportFunction
+        from concordia.components.agent.human_act_component import HumanActComponent
+        from concordia.typing.entity import free_action_spec
+        from examples.adventure import runner,story_state,world_ledger
+        from integrations.adventure_emotions import make_emotional_adventure
+        from integrations.adventure_physical import PHYSICAL_REPORT_KEY,own_physical_report
+        root=Path(__file__).resolve().parents[1]
+        def factory():
+            bible=story_state.WorldBible.from_json_path(
+                str(root/"fixtures"/"adventure"/"frontier_station.json"))
+            return make_emotional_adventure(model=runner.RichLocalMockModel(),
+                player_act_component=HumanActComponent(input_reader=lambda _:"Look."),
+                bible=bible,scope="synthetic",physical_context=True)
+        sim=factory()
+        w=sim.ledger
+        res=ResourceBinding(w,scope="synthetic")
+        routes=RouteBinding(w,[Route("river_station","watch_house",15)],scope="synthetic")
+        notices=NoticeBinding(w,[Channel("integration-test-s","integration-test-r",60)],scope="synthetic")
+        macro=MacroBinding(w,scope="synthetic",minutes_per_cycle=60)
+        session=(sim,res,routes,notices,macro)
+        other=None
+        p=PhysicalBinding(routes,res,{
+            w.player_name:{"holder":"body:player","abilities":{"fire":ability()}},
+            "Tarin":{"holder":"body:tarin","abilities":{
+                "TARIN_PRIVATE_TECHNIQUE":ability(cost={"mana":2}),
+                "unknown_power":ability("unestablished")}},
+            "Mera":{"holder":"body:mera","abilities":{
+                "MERA_PRIVATE_TECHNIQUE":ability(cost={"stamina":1})}}
+        },scope="synthetic")
+        res.ledger.deposit("body:tarin","mana",3)
+        res.ledger.deposit("body:mera","stamina",7)
+        try:
+            a=sim.roster.get_live_entity("Tarin")
+            b=sim.roster.get_live_entity("Mera")
+            self.assertIsInstance(a.get_component(PHYSICAL_REPORT_KEY),ReportFunction)
+            self.assertNotIn(PHYSICAL_REPORT_KEY,sim.player_entity.get_all_context_components())
+            before=own_physical_report(w,"Tarin")
+            self.assertIn('"mana": 3',before)
+            self.assertNotIn("unknown_power",before)
+            self.assertNotIn("MERA_PRIVATE_TECHNIQUE",before)
+            self.assertNotIn("fixture:reviewed-source",before)
+            spec=free_action_spec(call_to_action="What does {name} do?",tag="diagnostic")
+            # Exercise actual native prefab act path, not merely report callback.
+            # ReportFunction logs the exact context returned by native pre_act.
+            reports=[]
+            a.get_component(PHYSICAL_REPORT_KEY)._logging_channel=reports.append
+            a.act(spec)
+            self.assertTrue(any("TARIN_PRIVATE_TECHNIQUE" in str(x) for x in reports))
+            self.assertNotIn("MERA_PRIVATE_TECHNIQUE",str(reports))
+            other_reports=[]
+            b.get_component(PHYSICAL_REPORT_KEY)._logging_channel=other_reports.append
+            b.act(spec)
+            self.assertTrue(any("MERA_PRIVATE_TECHNIQUE" in str(x) for x in other_reports))
+            self.assertNotIn("TARIN_PRIVATE_TECHNIQUE",str(other_reports))
+            p.attempt(id="integration-test-self-spend",actor="Tarin",
+                ability="TARIN_PRIVATE_TECHNIQUE",target=None,controller="world",
+                action="Attempt technique.",evidence="fixture:self-spend")
+            after=own_physical_report(w,"Tarin")
+            self.assertIn('"mana": 1',after)
+            self.assertIn("insufficient_resources",after)
+            p.authorize_player(id="integration-test-self-injury",ability="fire",target="Tarin",
+                action="Use fire.")
+            attempt=p.attempt(id="integration-test-self-injury",actor=w.player_name,
+                ability="fire",target="Tarin",controller="player",action="Use fire.",
+                evidence="fixture:private-cause")
+            p.record_injury(id="integration-test-self-wound",attempt=attempt.id,
+                description="Private director description",blocks=["TARIN_PRIVATE_TECHNIQUE"],
+                prevents_movement=True,evidence="fixture:private-wound",min_recovery_minutes=60)
+            injured=own_physical_report(w,"Tarin")
+            self.assertIn("injury_blocks_ability",injured)
+            self.assertIn('"movement_blocked": true',injured)
+            self.assertNotIn("Private director description",injured)
+            self.assertNotIn("fixture:private",injured)
+            sim.roster.hibernate_to_cold("Tarin")
+            a=sim.roster.rehydrate_from_cold("Tarin",target_tier=world_ledger.NpcTier.HOT)
+            self.assertIsInstance(a.get_component(PHYSICAL_REPORT_KEY),ReportFunction)
+            saved=capture(sim,resources=res,routes=routes,notices=notices,macro=macro,
+                          scope="synthetic")
+            other=restore(json.loads(json.dumps(saved)),factory=factory,scope="synthetic")
+            fresh,rs,rr,rn,rm=other
+            self.assertEqual(own_physical_report(fresh.ledger,"Tarin"),injured)
+            rs.ledger.deposit("body:tarin","mana",5)
+            self.assertIn('"mana": 6',own_physical_report(fresh.ledger,"Tarin"))
+            self.assertIn('"mana": 1',own_physical_report(w,"Tarin"))
+        finally:
+            if other: self.close(other)
+            self.close(session)
+
+    def test_report_does_not_deadlock_native_component_thread_on_world_lock(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from integrations.adventure_physical import own_physical_report
+        session=self.session()
+        sim,res,routes,_,_=session
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                with sim.ledger.lock:
+                    result=pool.submit(own_physical_report,sim.ledger,"Tarin").result(timeout=2)
+                    self.assertIn("temporarily unavailable",result)
+            self.assertIn("strike",own_physical_report(sim.ledger,"Tarin"))
+            with self.assertRaises(ValueError):
+                own_physical_report(sim.ledger,sim.ledger.player_name)
+        finally:
+            self.close(session)
