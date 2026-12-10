@@ -111,6 +111,7 @@ class PhysicalBinding:
         self._outcomes={}
         self._permit=None
         self._response_permit=None
+        self._reflex_dispatch=None
         self._closed=False
         self._broken=False
         if not isinstance(profiles,dict) or not profiles:
@@ -294,12 +295,16 @@ class PhysicalBinding:
             expected="player" if actor==self.world.player_name else "world"
             if controller!=expected:
                 raise ValueError("Response controller mismatch")
-            if reflex_id is not None:
-                rule=self._profiles.get(actor,{}).get("reflexes",{}).get(reflex_id)
-                if (expected!="world" or not _identity(reflex_id) or rule is None
-                    or rule["ability"]!=ability or action!="Trained reflex: "+ability):
-                    raise ValueError("Invalid trained reflex response")
             old=self._reactions.get(incoming)
+            if reflex_id is not None:
+                if not _identity(reflex_id):
+                    raise ValueError("Invalid trained reflex identity")
+                rule=self._profiles.get(actor,{}).get("reflexes",{}).get(reflex_id)
+                if (expected!="world" or rule is None or rule["ability"]!=ability
+                    or action!="Trained reflex: "+ability):
+                    raise ValueError("Invalid trained reflex response")
+                if old is None and self._reflex_dispatch!=(incoming,id,actor,reflex_id):
+                    raise ValueError("No native reflex dispatch for this response")
             if old is not None:
                 if (old.id,old.actor,old.ability,old.controller,old.action,old.cue,old.evidence,old.reflex_id)!=(
                     id,actor,ability,controller,action,cue,evidence,reflex_id):
@@ -353,7 +358,7 @@ class PhysicalBinding:
                     action="Trained reflex: "+rule["ability"],cue=cue,
                     evidence=evidence,reflex_id=rid)
             self._incoming(incoming,actor)
-            if not perceived or not matches:
+            if not matches:
                 return None
             rid,rule=matches[0]
             ability=rule["ability"]
@@ -376,6 +381,10 @@ class PhysicalBinding:
                 engine.install(spec,owner=actor)
                 bus.publish("cue",json.dumps({"perceived":int(perceived)}),
                             source="reviewed-perception")
+                if not perceived:
+                    if emitted or engine.stats(rid)["fires"]!=0:
+                        raise ValueError("Unperceived cue fired a native reflex")
+                    return None
                 if (len(emitted)!=1 or emitted[0].source!=actor
                     or emitted[0].payload!=rid or engine.stats(rid)["fires"]!=1):
                     raise ValueError("Native reflex did not emit exactly one response")
@@ -383,9 +392,13 @@ class PhysicalBinding:
                 subscription.dispose()
                 engine.close()
                 bus.close()
-            return self.respond(incoming=incoming,id=id,actor=actor,ability=ability,
-                controller="world",action="Trained reflex: "+ability,cue=cue,
-                evidence=evidence,reflex_id=rid)
+            self._reflex_dispatch=(incoming,id,actor,rid)
+            try:
+                return self.respond(incoming=incoming,id=id,actor=actor,ability=ability,
+                    controller="world",action="Trained reflex: "+ability,cue=cue,
+                    evidence=evidence,reflex_id=rid)
+            finally:
+                self._reflex_dispatch=None
 
     def response(self,incoming):
         with self.world.lock:
@@ -634,6 +647,7 @@ class PhysicalBinding:
             self._closed=True
             self._permit=None
             self._response_permit=None
+            self._reflex_dispatch=None
             if self.routes.physical is self:
                 self.routes.physical=None
 
