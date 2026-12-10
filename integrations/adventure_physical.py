@@ -123,10 +123,10 @@ class PhysicalBinding:
             holders.add(p["holder"])
             for ability,a in p["abilities"].items():
                 if (not _text(ability) or not isinstance(a,dict)
-                    or set(a)!={"status","source","limits","cost"}
+                    or set(a)-{"requires_stock"}!={"status","source","limits","cost"}
                     or a["status"] not in STATUSES or not _text(a["source"])
                     or not isinstance(a["limits"],str) or len(a["limits"])>4000
-                    or not _cost(a["cost"])):
+                    or not _cost(a["cost"]) or not _cost(a.get("requires_stock",{}))):
                     raise ValueError("Invalid source-backed capability")
             self._profiles[actor]=copy.deepcopy(p)
         routes.physical=self
@@ -174,6 +174,8 @@ class PhysicalBinding:
                 return {"status":"rejected","reason":a["status"]}
             if any(ability in i.blocks for i in self.injuries(actor)):
                 return {"status":"rejected","reason":"injury_blocks_ability"}
+            if any(self.resources.ledger.stock(p["holder"],k)<v for k,v in a.get("requires_stock",{}).items()):
+                return {"status":"rejected","reason":"required_stock_unavailable"}
             if any(self.resources.ledger.stock(p["holder"],k)<v for k,v in a["cost"].items()):
                 return {"status":"rejected","reason":"insufficient_resources"}
             return {"status":"eligible","limits":a["limits"],"outcome_guaranteed":False}
@@ -441,7 +443,9 @@ class PhysicalBinding:
             self._active()
             if self._permit is not None or self._response_permit is not None:
                 raise ValueError("Pending player ability permission")
-            if any(k not in self._outcomes and r.minute!=self.world.clock_minutes
+            if any(k not in self._outcomes and (r.minute!=self.world.clock_minutes
+                   or self.routes._origin(r.actor)!=r.place
+                   or self.routes._origin(self._attempts[k].actor)!=r.place)
                    for k,r in self._reactions.items()):
                 raise ValueError("Unresolved response at a past boundary; restore required")
             return {"schema":1,"scope":"synthetic","minute":self.world.clock_minutes,
@@ -576,9 +580,11 @@ def own_physical_report(world,actor):
             if ability["status"] not in ("established","conditional"):
                 continue
             resource_keys.update(ability["cost"])
+            resource_keys.update(ability.get("requires_stock",{}))
             verdict=bound.eligibility(actor,name,"world")
             abilities[name]={"status":ability["status"],"limits":ability["limits"],
-                             "cost":ability["cost"],"eligibility":verdict["status"],
+                             "cost":ability["cost"],"requires_stock":ability.get("requires_stock",{}),
+                             "eligibility":verdict["status"],
                              "reason":verdict.get("reason")}
         stock={key:bound.resources.ledger.stock(profile["holder"],key)
                for key in sorted(resource_keys)}
