@@ -179,6 +179,8 @@ def restore(checkpoint, *, factory, scope):
             CourierBinding.restore(routes.journeys,notices,packet["couriers"],scope=scope)
         macro=MacroBinding.restore(world,packet["macro"],scope=scope)
         attached.append(macro)
+        if routes.physical is not None:
+            routes.physical.attach_terminal_player(sim)
         return sim,res,routes,notices,macro
     except Exception:
         for binding in reversed(attached):

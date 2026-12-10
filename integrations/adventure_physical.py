@@ -326,7 +326,7 @@ class PhysicalBinding:
         """Trusted UI/director establishes user's exact decision. Never infer it."""
         with self.world.lock:
             self._active()
-            if (not _identity(id) or id in self._attempts or self._permit is not None
+            if (deceased(self.world,self.world.player_name) or not _identity(id) or id in self._attempts or self._permit is not None
                 or self._response_permit is not None or any(r.id==id for r in self._reactions.values())
                 or not _text(ability) or not _text(action,16000)
                 or (target is not None and not self._exists(target))):
@@ -792,61 +792,86 @@ class PhysicalBinding:
             self._active()
             return self._deaths.get(actor)
 
-    def record_death(self,sim,*,id,incoming,injury,evidence,scope):
-        """Trusted terminal NPC consequence in a stopped local encounter.
-
-        Require confirmed contact and a separately reviewed existing injury.
-        No inference from damage, stock or language-model prose. Preserve
-        native record and archived memory; disable the original active
-        roster, subscriptions, timers and pending observations. No player
-        death, transit death, corpse interaction, or resurrection here.
-        """
+    def _terminal_context(self,sim,scope,id,injury,evidence):
         from examples.adventure.adventure_prefab import AdventureSimulation
         from examples.adventure.world_ledger import NpcTier
-        from concordia.components.game_master import interrupt_scheduling
         if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
             or sim.ledger is not self.world or not hasattr(NpcTier,"DEAD")
-            or not _identity(id) or not _identity(incoming) or not _identity(injury)
-            or not _text(evidence)):
-            raise ValueError("Expected reviewed synthetic terminal NPC consequence")
+            or not _identity(id) or not _identity(injury) or not _text(evidence)):
+            raise ValueError("Expected reviewed synthetic terminal consequence")
+
+    def record_death(self,sim,*,id,incoming,injury,evidence,scope):
+        """Reviewed terminal combat result for any actor, including player."""
+        self._terminal_context(sim,scope,id,injury,evidence)
         with self.world.lock:
             self._active()
             a=self._attempts.get(incoming)
             i=self._injuries.get(injury)
             o=self._outcomes.get(incoming)
-            if (a is None or a.target is None or a.target==self.world.player_name
+            if (not _identity(incoming) or a is None or a.target is None
                 or i is None or i.attempt!=incoming or i.actor!=a.target
                 or o is None or o.result not in ("contact","partial_contact")):
-                raise ValueError("Terminal NPC consequence requires confirmed contact and injury")
-            actor=a.target
-            receipt=DeathReceipt(id,actor,incoming,injury,evidence,a.place,a.minute)
-            old=self._deaths.get(actor)
-            if old is not None:
-                if old!=receipt:
-                    raise ValueError("Conflicting death receipt replay")
-                return old
-            if (any(d.id==id for d in self._deaths.values()) or i.recovered is not None
-                or deceased(self.world,actor) or deceased(self.world,a.actor)
-                or a.minute!=self.world.clock_minutes
-                or self.routes._origin(actor)!=a.place or self.routes._origin(a.actor)!=a.place
-                or self._permit is not None or self._response_permit is not None
-                or self.routes._active is not None or self.routes._player_permit is not None):
+                raise ValueError("Terminal consequence requires confirmed contact and injury")
+            receipt=DeathReceipt(id,a.target,incoming,injury,evidence,a.place,a.minute)
+            if a.target in self._deaths:
+                return self._existing_death(receipt)
+            if (deceased(self.world,a.actor) or a.minute!=self.world.clock_minutes
+                or self.routes._origin(a.actor)!=a.place):
                 raise ValueError("Terminal consequence outside valid stopped boundary")
-            for k,r in self._reactions.items():
-                if k not in self._outcomes and actor in (r.actor,self._attempts[k].actor):
-                    raise ValueError("Resolve other pending exchanges before retirement")
-            journeys=self.routes.journeys
-            if journeys is not None:
-                if actor in journeys.pending():
-                    raise ValueError("Transit death is not supported")
-                if journeys.couriers is not None and any(
-                    m.status in ("traveling","waiting") and actor in (m.author,m.courier,m.target)
-                    for m in journeys.couriers._missions.values()):
-                    raise ValueError("Resolve active courier custody before retirement")
-            # Caller must stop all native workers just as for combined capture.
-            # Native hibernation archives memory and unsubscribes; DEAD is a
-            # terminal extension of the original persisted NpcTier.
-            try:
+            return self._retire(sim,receipt,i)
+
+    def record_condition_death(self,sim,*,id,condition,evidence,scope):
+        """Reviewed fatal illness/environmental outcome, without fake combat."""
+        self._terminal_context(sim,scope,id,condition,evidence)
+        with self.world.lock:
+            self._active()
+            i=self._injuries.get(condition)
+            if i is None or i.kind not in ("illness","environmental") or i.attempt is not None:
+                raise ValueError("An existing non-combat condition is required")
+            old=self._deaths.get(i.actor)
+            if old:
+                return self._existing_death(DeathReceipt(id,i.actor,None,condition,evidence,
+                    old.place,old.minute))
+            receipt=DeathReceipt(id,i.actor,None,condition,evidence,
+                self.routes._origin(i.actor),self.world.clock_minutes)
+            return self._retire(sim,receipt,i)
+
+    def _existing_death(self,receipt):
+        old=self._deaths[receipt.actor]
+        if old!=receipt:
+            raise ValueError("Conflicting death receipt replay")
+        return old
+
+    def _retire(self,sim,receipt,i):
+        from examples.adventure.world_ledger import NpcTier
+        from concordia.components.game_master import interrupt_scheduling
+        actor=receipt.actor
+        if (any(d.id==receipt.id for d in self._deaths.values()) or i.recovered is not None
+            or deceased(self.world,actor) or receipt.place.startswith("edward_transit_")
+            or receipt.minute!=self.world.clock_minutes or i.minute>receipt.minute
+            or self.routes._origin(actor)!=receipt.place
+            or self._permit is not None or self._response_permit is not None
+            or self.routes._active is not None or self.routes._player_permit is not None):
+            raise ValueError("Terminal consequence outside valid stopped boundary")
+        for k,r in self._reactions.items():
+            if k not in self._outcomes and actor in (r.actor,self._attempts[k].actor):
+                raise ValueError("Resolve other pending exchanges before retirement")
+        journeys=self.routes.journeys
+        if journeys is not None:
+            if actor in journeys.pending():
+                raise ValueError("Transit death is not supported")
+            if journeys.couriers is not None and any(
+                m.status in ("traveling","waiting") and actor in (m.author,m.courier,m.target)
+                for m in journeys.couriers._missions.values()):
+                raise ValueError("Resolve active courier custody before retirement")
+        # Caller must stop all native workers as for combined capture.
+        # Keep the existing identity and resources. A terminal player stops
+        # only this control session, not the native world's clock or story.
+        try:
+            if actor==self.world.player_name:
+                self._deaths[actor]=receipt
+                self.attach_terminal_player(sim)
+            else:
                 sim.roster.hibernate_to_cold(actor)
                 if sim.roster.get_live_entity(actor) is not None:
                     raise RuntimeError("Native retirement did not release live actor")
@@ -859,10 +884,32 @@ class PhysicalBinding:
                     scheduler.drain_pending(actor)
                 sim.observation_queue.get_and_clear(actor)
                 self._deaths[actor]=receipt
-            except Exception:
-                self._broken=True
-                raise
-            return receipt
+        except Exception:
+            self._broken=True
+            raise
+        return receipt
+
+    def attach_terminal_player(self,sim):
+        """Reapply stopped-session controls after verified native restore.
+
+        Native player identity is fixed across components. Do not rename
+        or transfer it in place. The next viewpoint needs a separate reviewed
+        controller migration, not a reset or a new world.
+        """
+        if sim.ledger is not self.world:
+            raise ValueError("Terminal guard belongs to a different world")
+        actor=self.world.player_name
+        if actor not in self._deaths:
+            return
+        sim.topic_obs.set_access(actor,())
+        sim.observation_queue.get_and_clear(actor)
+        sim.terminate_component.request_stop()
+        def stopped_play(*args,**kwargs):
+            raise ValueError("Player is deceased; explicit successor control handoff required")
+        def no_player_access():
+            sim.topic_obs.set_access(actor,())
+        sim.play=stopped_play
+        sim.roster._sync_player_access=no_player_access
 
     def _validate_deaths(self):
         from examples.adventure.world_ledger import NpcTier
@@ -871,23 +918,31 @@ class PhysicalBinding:
                 raise ValueError("Terminal native roster extension required")
             return
         actual={r.name for r in self.world.npcs_in_tier(NpcTier.DEAD)}
-        if actual!=set(self._deaths) or len({d.id for d in self._deaths.values()})!=len(actual):
+        if (actual!=set(self._deaths)-{self.world.player_name}
+            or len({d.id for d in self._deaths.values()})!=len(self._deaths)):
             raise ValueError("Native terminal tier and death receipts differ")
         for actor,d in self._deaths.items():
-            a=self._attempts.get(d.incoming)
             i=self._injuries.get(d.injury)
-            o=self._outcomes.get(d.incoming)
-            if (not _identity(d.id) or not _text(d.evidence) or a is None
-                or i is None or o is None or o.result not in ("contact","partial_contact")
-                or a.target!=actor or i.actor!=actor or i.attempt!=a.id
-                or i.recovered is not None or (d.place,d.minute)!=(a.place,a.minute)
-                or self.world.get_npc(actor).location_id!=d.place
-                or d.minute>self.world.clock_minutes):
+            if (not _identity(d.id) or not _text(d.evidence) or i is None
+                or not self._exists(actor) or i.actor!=actor or i.recovered is not None
+                or type(d.minute) is not int or not i.minute<=d.minute<=self.world.clock_minutes
+                or self.routes._origin(actor)!=d.place or d.place.startswith("edward_transit_")):
                 raise ValueError("Invalid reviewed terminal consequence")
+            if d.incoming is None:
+                if i.kind not in ("illness","environmental") or i.attempt is not None:
+                    raise ValueError("Invalid fatal non-combat condition")
+            else:
+                a=self._attempts.get(d.incoming)
+                o=self._outcomes.get(d.incoming)
+                if (a is None or o is None or o.result not in ("contact","partial_contact")
+                    or a.target!=actor or i.attempt!=a.id or (d.place,d.minute)!=(a.place,a.minute)):
+                    raise ValueError("Invalid fatal contact")
             if any(x.minute>d.minute and actor in (x.actor,x.target) for x in self._attempts.values()):
                 raise ValueError("Physical activity after terminal consequence")
             if any(w.viewer==actor and w.minute>d.minute for w in self._witnesses.values()):
                 raise ValueError("Observation after terminal consequence")
+            if any(x.actor==actor and x.minute>d.minute for x in self._injuries.values()):
+                raise ValueError("Condition acquired after terminal consequence")
 
     def snapshot(self):
         with self.world.lock:

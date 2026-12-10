@@ -114,8 +114,11 @@ class NoticeBinding:
 
     def _recipient_alive(self,recipient):
         target=self._recipient_entities.get(recipient)
-        if target is None or target==self.world.player_name:
+        if target is None:
             return True
+        if target==self.world.player_name:
+            from integrations.adventure_physical import deceased
+            return not deceased(self.world,target)
         rec=self.world.get_npc(target)
         return rec is not None and rec.tier.value!="dead"
 

@@ -67,6 +67,8 @@ class RouteBinding:
                 raise RouteViolation("At least one confirmed route is required")
             self._original_delta = world.apply_delta
             self._original_move = world.move_entity
+            self._original_player_action = world.record_player_action
+            world.record_player_action = self._record_player_action
             world.apply_delta = self._apply_delta
             world.move_entity = self._move_entity
             world._edward_route_binding = self
@@ -112,12 +114,21 @@ class RouteBinding:
             raise RouteViolation("Destination is not an unambiguous existing exit")
         return matches.pop()
 
+    def _record_player_action(self,*args,**kwargs):
+        from integrations.adventure_physical import deceased
+        with self.world.lock:
+            if deceased(self.world,self.world.player_name):
+                raise RouteViolation("Deceased player cannot act; successor control required")
+            return self._original_player_action(*args,**kwargs)
+
     def _inspect_delta(self, delta, actor):
         """Check the existing native delta before any clock or map mutation."""
         if not isinstance(delta, Mapping):
             raise RouteViolation("Invalid world delta")
         if self._closed:
             raise RouteViolation("Route binding is closed")
+        if self.physical is not None and actor==self.world.player_name and self.physical.death(actor) is not None:
+            raise RouteViolation("Deceased player cannot resolve actions")
         origin = self._origin(actor)
         if origin.startswith("edward_transit_"):
             raise RouteViolation("Actor is in a scheduled journey")
@@ -313,6 +324,7 @@ class RouteBinding:
                 self.physical.close()
             self.world.apply_delta = self._original_delta
             self.world.move_entity = self._original_move
+            self.world.record_player_action = self._original_player_action
             self.world._edward_route_binding = None
             self._player_permit = None
             self._closed = True
