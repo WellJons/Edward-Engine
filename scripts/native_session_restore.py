@@ -18,6 +18,7 @@ def verify(pair):
     w,log=ledger(p["world"])
     assert p["revision"]==before["revision"]+1
     assert w["minute"]>before["minute"]
+    assert w["resources"]["resources"]["ledger"]["stocks"]["body:player"]["food"]==4
     assert [e["text"] for e in log if e["kind"]=="player_action"][-1]=="Look at the ferry gate."
     assert INVALID not in str(log) and REJECTED not in str(log)
     assert json.dumps(pair,sort_keys=True,allow_nan=False)==original
