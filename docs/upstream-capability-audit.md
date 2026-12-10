@@ -366,3 +366,50 @@ Latest native CI pending. Fixture macro cycles remain dimensionless
 generations, not canon days; geography, population units and military/
 civilian separation must be validated before any canon mapping.
 No changes to main, live database, PC installation, UI or canon.
+
+
+## 2026-12-11 — bounded private world agenda and native capability routing
+
+All four required workflows for d8ac605f (psychological development)
+now passed: Engine 48624540550, External 48624540414, Native Adventure
+48624540489 and Native Talemate 48624540365. The subsequent military
+and civilian suite fe3c161e failed at the civilian fixture's assertion
+that the initial Deep Time granary was nonempty. The other three native
+military tests, including travel, passed. 0b48f72c explicitly establishes
+the synthetic initial grain stock via original ledger.deposit before
+testing its loss; no production resource validation was weakened.
+
+7a101322 creates a private agenda over the same disposable native
+checkpoint, not a second world model. It discovers due formation arrival
+review opportunities, actually delivered and unconsidered verified
+historical command reports, existing reviewed personal witness sources
+and the native local initiative selector. The trusted host supplies
+the actual continue-world or player/successor boundary; a deceased player
+forces successor_choice. The agenda has bounded choices and exact
+checkpoint/selection integrity; no private data is supplied to the
+shared Astra bridge. A choice invokes the existing stage_arrival,
+stage_commander_initiative, prepare progression or native autonomous
+turn. These are private candidates, not automatically approved
+canonical effects or narrative text. 39677ff3 adds a deterministic
+default next choice and explicit independently reviewed no-development
+disposition (not every extraordinary event changes the person).
+A new source can produce a new opportunity. efcda3ab filters missing
+departure evidence, changed historical claims and inconsistent stock.
+
+49c731fe expands the pinned public capability catalog to 20 entries:
+world-agenda, formation-travel, civilian-effects. The existing typed
+host route stage_selected_agenda accepts only the exact registered
+selection and checkpoint; CLI stage-agenda writes a new private file
+and emits only a status/hash to stdout. Never send private agenda files
+or native diagnostic logs through the shared-context provider.
+5164073c, 0b48f72c and 2acb9885 exercise delivery/due boundaries,
+automatic personal opportunity, no-change disposition, stale checkpoint,
+player boundary and registered routing. Latest native workflows pending.
+
+The host still must review the semantic meaning of each source, decide
+whether a genuine player decision is due, and approve/commit each
+candidate through its corresponding existing review path. The default
+order is due arrival, commander, psychology, then local initiative.
+No general unattended multi-turn loop, private real-model evaluation,
+canonical migration, or local site deployment. No change to main,
+live database, canon, PC or UI.
