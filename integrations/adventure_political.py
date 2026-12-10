@@ -1,0 +1,202 @@
+"""Trusted authored political transitions; no separate persisted authority.
+
+The local Adventure storylet runtime owns choices, native facts and
+journal. Deep Time's original cap treaties remain in its macro simulation.
+"""
+from __future__ import annotations
+
+import json
+from core.turns import digest
+
+KEYS=("edward_succession","edward_offer","edward_answer")
+
+
+def _offscreen():
+    from integrations import adventure_offscreen
+    return adventure_offscreen
+
+
+def _name(x):
+    return isinstance(x,str) and 0<len(x)<=120 and x.strip()==x
+
+
+def _key(id_):
+    return "edward.offscreen.agreement."+id_
+
+
+def _terms(value,location):
+    o=_offscreen()
+    if not isinstance(value,dict):
+        return False
+    common={"id","kind","proposer","recipient","location","expires","terms"}
+    kind=value.get("kind")
+    extra={"proposer_faction","recipient_faction"} if kind=="treaty" else (
+        {"faction","asset","resource","amount"} if kind=="bribe" else None)
+    if (extra is None or set(value)!=common|extra or not o._valid_id(value["id"])
+        or value["location"]!=location or not _name(value["proposer"])
+        or not _name(value["recipient"]) or value["recipient"]==value["proposer"]
+        or type(value["expires"]) is not int or value["expires"]<0
+        or not isinstance(value["terms"],str) or not 1<=len(value["terms"].strip())<=500):
+        return False
+    if kind=="treaty":
+        return (all(o._valid_id(value[k]) for k in extra)
+                and value["proposer_faction"]!=value["recipient_faction"])
+    return (all(o._valid_id(value[k]) for k in ("faction","asset","resource"))
+            and value["asset"].startswith("road_")
+            and type(value["amount"]) is int and 0<value["amount"]<=10**9)
+
+
+def shape(effect,location,beat):
+    o=_offscreen()
+    key=next(iter(effect))
+    if key=="edward_succession":
+        v=effect[key]
+        return (isinstance(v,list) and len(v)==5
+                and o._valid_id(v[0]) and o._valid_id(v[1])
+                and v[1].startswith("road_")
+                and _name(v[2]) and _name(v[3]) and v[2]!=v[3]
+                and isinstance(v[4],str) and v[4].startswith("integration-test-")
+                and len(v[4])<=120
+                and "edward-reviewed-succession" in beat.tags
+                and {"npc_present":v[3]} in beat.preconditions
+                and {"fact_is":["edward.offscreen.successor."+v[0]+"."+v[1],v[3]]}
+                    in beat.preconditions
+                and not any("mandate_is" in c or "control_is" in c for c in beat.preconditions))
+    if key=="edward_offer":
+        terms=effect[key]
+        return (_terms(terms,location) and "edward-local-agreement" in beat.tags
+                and {"npc_present":terms["proposer"]} in beat.preconditions
+                and {"npc_present":terms["recipient"]} in beat.preconditions)
+    v=effect[key]
+    return (isinstance(v,list) and len(v)==3 and o._valid_id(v[0])
+            and _terms(v[1],location) and type(v[2]) is bool
+            and "edward-local-agreement" in beat.tags
+            and {"npc_present":v[1]["proposer"]} in beat.preconditions
+            and {"npc_present":v[1]["recipient"]} in beat.preconditions)
+
+
+def _parties(world,t,location):
+    o=_offscreen()
+    a,b=t["proposer"],t["recipient"]
+    if (world.clock_minutes>=t["expires"] or o._local_actor(world,a,location) is None
+        or o._local_actor(world,b,location) is None):
+        return False
+    if t["kind"]=="treaty":
+        return (o.mandate_is(world,[t["proposer_faction"],"diplomacy",a],location,a)
+                and o.mandate_is(world,[t["recipient_faction"],"diplomacy",b],location,b))
+    return o.mandate_is(world,[t["faction"],t["asset"],b],location,b)
+
+
+def _offer_receipt(world,offer_id,t,location):
+    original=world.story.storylets.get(offer_id)
+    if (original is None or world.story.fired.get(offer_id,0)!=1
+        or {"edward_offer":t} not in original.effects
+        or not any(f["storylet_id"]==offer_id and f["source"]==t["proposer"]
+                   for f in world.story.fired_log)):
+        return False
+    for e in reversed(world.get_narrative_log()):
+        if (e["kind"]=="offscreen_resolution" and e["actor"]==t["proposer"]
+            and e["location_id"]==location):
+            d=json.loads(e["text"])
+            if d.get("beat")==offer_id:
+                p=d.get("political",{})
+                return p.get("kind")=="agreement_offer" and p.get("terms")==t
+    return False
+
+
+def plan(world,beat,effect,source,location):
+    o=_offscreen()
+    key=next(iter(effect))
+    facts=world.to_dict()["world_facts"]
+    if key=="edward_succession":
+        faction,asset,previous,successor,death_id=effect[key]
+        routes=world._edward_route_binding
+        dead=world.get_npc(previous)
+        receipt=routes.physical.death(previous) if routes.physical else None
+        local_assets={"road_"+a+"_"+b for a,b in routes.routes if a==location}
+        if (source!=successor or asset not in local_assets
+            or not o._authority_actor(world,[faction,asset,successor],location,successor)
+            or dead is None or dead.tier.value!="dead" or dead.faction!=faction
+            or receipt is None or receipt.id!=death_id
+            or facts.get(o._mandate_key(faction,asset))!=previous
+            or o._effective_controller(world,faction,asset)!=previous
+            or facts.get("edward.offscreen.successor."+faction+"."+asset)!=successor):
+            return False
+        return {"kind":"succession","faction":faction,"asset":asset,"before":previous,
+                "after":successor,"death_receipt":death_id}
+    if key=="edward_offer":
+        t=effect[key]
+        if (source!=t["proposer"] or not _parties(world,t,location)
+            or facts.get(_key(t["id"]))!="open"):
+            return False
+        return {"kind":"agreement_offer","terms":t,"terms_hash":digest(t)}
+    offer_id,t,accepted=effect[key]
+    if (source!=t["recipient"] or not _parties(world,t,location)
+        or facts.get(_key(t["id"]))!="pending:"+digest(t)
+        or not _offer_receipt(world,offer_id,t,location)):
+        return False
+    result={"kind":"agreement_answer","terms":t,"terms_hash":digest(t),
+            "offer":offer_id,"accepted":accepted}
+    if accepted and t["kind"]=="bribe":
+        routes=world._edward_route_binding
+        physical=routes.physical
+        resources=getattr(world,"_edward_resource_binding",None)
+        if physical is None or resources is None or resources._closed:
+            return False
+        a,b=(physical.personal_holder(n) for n in (t["proposer"],t["recipient"]))
+        if (a is None or b is None or a==b
+            or a not in resources.ledger.holders() or b not in resources.ledger.holders()):
+            return False
+        resources._sync()
+        if resources.ledger.stock(a,t["resource"])<t["amount"]:
+            return False
+        result["payment"]={"source":a,"target":b,"resource":t["resource"],"amount":t["amount"]}
+    return result
+
+
+def apply(world,p,beat):
+    o=_offscreen()
+    if p["kind"]=="succession":
+        world.set_world_fact(o._mandate_key(p["faction"],p["asset"]),p["after"])
+        world.set_world_fact(o._control_key(p["faction"],p["asset"]),p["after"])
+        return
+    t=p["terms"]
+    if p["kind"]=="agreement_offer":
+        world.set_world_fact(_key(t["id"]),"pending:"+p["terms_hash"])
+        return
+    payment=p.get("payment")
+    if payment:
+        resources=world._edward_resource_binding
+        stock=resources.ledger
+        a,b,r,n=(payment[k] for k in ("source","target","resource","amount"))
+        before=[stock.stock(a,r),stock.stock(b,r)]
+        reason="agreement:"+t["id"]+":"+beat.id
+        moved=resources.apply_resolved({"kind":"transfer",**payment,"evidence":reason})
+        if moved!=n:
+            raise RuntimeError("Incomplete agreement payment; discard candidate")
+        payment.update({"before":before,"after":[stock.stock(a,r),stock.stock(b,r)],
+                        "receipt":reason})
+    # A signed agreement is a recorded promise, not forced future conduct.
+    # Do not change faction standing, route permission, or any other asset.
+    state="signed" if p["accepted"] else "declined"
+    world.set_world_fact(_key(t["id"]),state+":"+p["terms_hash"])
+
+
+def local_report(world,actor,result,location):
+    """Explicit local addressed speech only; not a private state dump."""
+    if not result:
+        return None
+    data=json.loads(result)
+    p=data.get("political",{})
+    kind=p.get("kind")
+    if kind not in ("agreement_offer","agreement_answer"):
+        return None
+    t=p["terms"]
+    sender,recipient=(t["proposer"],t["recipient"]) if kind=="agreement_offer" else (
+        t["recipient"],t["proposer"])
+    if sender!=actor or _offscreen()._local_actor(world,recipient,location) is None:
+        return None
+    message=(f"{sender} proposes: {t['terms']} (offer {t['id']}, expires at minute {t['expires']})."
+        if kind=="agreement_offer" else
+        f"{sender} {'accepts' if p['accepted'] else 'declines'} offer {t['id']}.")
+    return recipient,message
