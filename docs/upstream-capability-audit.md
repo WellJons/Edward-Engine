@@ -491,3 +491,55 @@ native human and narrator adapters are not a playable successor session.
 Latest specialized CI pending; earlier successor base tests and External
 smoke passed on c21a0df1 and dcbd0d60. No changes to main, live database,
 PC, site or canon.
+
+
+## 2026-12-11 — immutable historical control epochs and native ledger projection
+
+Previous successor memory, directed observations and isolated Talemate
+perspective at 022ba304 passed all four required workflows: Engine
+48628393763, External 48628393640, Native Adventure 48628393608 and Native
+Talemate 48628393580. The separate cross-engine handoff dcbd0d60 also
+passed all four.
+
+1b4e5ab9 introduces stage_history and validate_history. A terminal handoff
+freezes hashes of exact retained attempt and reaction IDs under the
+original controller, with source checkpoint, handoff and death receipt.
+The protected native world fact binds the ordered history. Same-minute
+handoffs are unambiguous: time alone cannot determine historical roles.
+The chain must end at the current protagonist; every frozen receipt must
+remain unchanged. 43a3f370 rejects unresolved targeted attempts or
+responses across a switch; 9f2a46b1 rejects subsequent receipts involving
+already retired actors even at the same minute. No new combat formula,
+history rewrite or automatic successor choice.
+
+b1d4169d integrates historical authority validation into the existing
+PhysicalBinding.restore and snapshot. Ordinary pre-handoff saves retain
+the old shape. Current runtime eligibility and one-shot player permits
+still use current control; archived NPC reflex definitions can remain
+in profiles with history, but the original player-controlled reflex
+execution boundary still rejects autonomous dispatch for that player.
+014cb98d/cb3a114d reserve successor anchors in ordinary delta and offscreen
+effects; also closes the missing civilian reserved-prefix case in the
+offscreen fact adapter.
+
+407b0830 creates stage_ledger_projection, a private native WorldLedger
+identity projection from the exact selected NPC, requiring explicit
+reviewed own inventory and status rather than inheriting player fields.
+It retains the former actor as a nonacting DEAD technical identity at
+the death location; old inventory/status and the complete original NPC
+record are in the private migration receipt, not public prose. Clock,
+locations, story and journal are retained. The source checkpoint remains
+untouched. No GM, scheduler, observation subscription or bus rebinding is
+performed; the ledger projection is not a playable checkpoint.
+
+e5544cf3 adds a native structural restore regression for the projected
+ledger, preserved old physical receipts and current same-minute player
+attempt, original stock conservation and no old capability inheritance.
+a78344ac/a23b20b0 add non-native repeated epoch and tampering contracts;
+396a52a6 adds reserved authority fact tests. At the time of this record,
+Engine and External passed e5544cf3 and a78344ac, but latest native
+qualification remains pending. Still required: new human-controlled
+native simulation with correct GM/scheduler/roster/bus, old archive
+segment continuity, actual same-world playable successor turn, real
+model qualification and canon migration. No live story, main, DB, PC
+or site modifications.
