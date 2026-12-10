@@ -827,3 +827,47 @@ class MilitaryTests(unittest.TestCase):
         finally:
             if resumed: close(resumed)
             close(source)
+
+
+    def test_native_migration_preserves_physical_status_and_resource_gate(self):
+        from test_canon_migration_physical import physical_fixture,prepare,selections
+        from integrations.canon_migration_physical import review_profile
+        from integrations.adventure_migration_physical import stage_profile
+        from integrations.adventure_checkpoint import restore
+        from scripts.native_session_rehearsal import initial,snapshot,close,factory
+        source=initial([])
+        resumed=None
+        try:
+            base=snapshot(source)
+            c,i,m=prepare(physical_fixture(),names={"human":source[0].ledger.player_name,"n1":"Tarin","n2":"Mera"})
+            review=review_profile(c,i,m,actor="n1",holder="body:tarin",
+                reviews=selections(m),reviewer="fixture review")
+            binding={"base":base["sha256"],"capture":c["hash"],"mapping":m["hash"],
+                "actor":"n1","native_name":"Tarin","source_location":"harbor",
+                "native_location":source[0].ledger.get_npc("Tarin").location_id,
+                "reviewer":"fixture actor and location review"}
+            result=stage_profile(base,c,i,m,review,binding=binding,scope="synthetic")["packet"]
+            self.assertFalse(result["publication_allowed"])
+            self.assertEqual(source[2].physical.eligibility("Tarin","spark","world")["reason"],"ability_not_established")
+            resumed=restore(result["world"],factory=lambda:factory([]),scope="synthetic")
+            phys=resumed[2].physical
+            self.assertEqual(phys.eligibility("Tarin","spark","world")["reason"],"insufficient_resources")
+            self.assertEqual(phys.eligibility("Tarin","flight","world")["status"],"needs_resolution")
+            self.assertEqual(phys.eligibility("Tarin","revive","world")["reason"],"forbidden")
+            self.assertEqual(phys.eligibility("Tarin","divinity","world")["reason"],"unestablished")
+            self.assertEqual(phys.eligibility("Mera","spark","world")["reason"],"ability_not_established")
+            self.assertEqual(phys.eligibility("Tarin","watch","world")["status"],"eligible")
+            self.assertEqual(resumed[0].ledger.clock_minutes,base["packet"]["minute"])
+            self.assertEqual(result["world"]["packet"]["resources"],base["packet"]["resources"])
+            with self.assertRaises(ValueError):
+                stage_profile(result["world"],c,i,m,review,
+                    binding=binding|{"base":result["world"]["sha256"]},scope="synthetic")
+            with self.assertRaises(ValueError):
+                stage_profile(base,c,i,m,review,binding=binding|{"native_name":"Mera"},scope="synthetic")
+            resumed[1].ledger.deposit("body:tarin","mana",2)
+            eligible=phys.eligibility("Tarin","spark","world")
+            self.assertEqual(eligible["status"],"eligible")
+            self.assertFalse(eligible["outcome_guaranteed"])
+        finally:
+            if resumed: close(resumed)
+            close(source)
