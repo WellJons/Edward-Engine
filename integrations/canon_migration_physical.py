@@ -81,9 +81,22 @@ def prepare_physical(capture,identity_mapping,*,reviewer):
     for t in ("wounds","mobility","travel_resources","magic_styles","magic_focus_practice",
               "magic_refinement_attempts","magic_refinement_blueprints","magic_blueprint_receipts"):
         extra[t]=active(t)
+    # Keep global magic laws and artifact records as private source material.
+    # Neither a confirmed world law nor an artifact card grants an actor a
+    # technique, ownership, knowledge, immunity or a numerical coefficient.
+    catalog=[]
+    for r in tables["canon_world_records"]:
+        if r["world"]!=p["canon_world"] or r["kind"] not in ("Магия / система","Артефакт"):
+            continue
+        snap=snapshots.get((r["batch"],r["source_id"]))
+        if snap is None:
+            raise ValueError("Missing canonical magic/artifact source")
+        catalog.append({"record_hash":digest(r),"record":copy.deepcopy(r),
+            "source_hash":snap["content_hash"],"native_activation_allowed":False})
+    catalog.sort(key=lambda r:r["record_hash"])
     return _seal({"capture":capture["hash"],"identities":identity_mapping["hash"],"boundary":p["boundary"],
         "capabilities":capabilities,"conditions":conditions,"calibrations":calibrations,
-        "legacy_physical_records":extra,"reviewer":reviewer,"status":"private_physical_mapping",
+        "legacy_physical_records":extra,"magic_catalog":catalog,"reviewer":reviewer,"status":"private_physical_mapping",
         "canonical_activation_allowed":False})
 
 def review_profile(capture,identity_mapping,mapping,*,actor,holder,reviews,reviewer):
@@ -143,7 +156,8 @@ def physical_summary(mapping):
     return {"abilities":len(p["capabilities"]),"statuses":{s:sum(r["status"]==s for r in p["capabilities"]) for s in sorted(STATUSES)},
         "unresolved":sum(bool(r["issues"]) for r in p["capabilities"]),"calibrations":len(p["calibrations"]),
         "actors_with_physical_fields":sum(bool(r["physical_fields"]) for r in p["conditions"]),
-        "legacy_wounds":len(p["legacy_physical_records"]["wounds"]),"canonical_activation_allowed":False}
+        "legacy_wounds":len(p["legacy_physical_records"]["wounds"]),"magic_catalog_records":len(p["magic_catalog"]),
+        "canonical_activation_allowed":False}
 
 
 def review_condition(capture,identities,mapping,*,actor,field,source_hash,blocks,
