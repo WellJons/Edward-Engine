@@ -249,3 +249,7 @@ prompt. A DEAD record is not a visible corpse in the active roster.
 Canonical mortality and migration remain disabled. The dedicated native
 CI applies the patch after the existing scheduled journey profile and
 exercises native roster, memory, movement, restore and action guards.
+
+## 2026-12-10 — Saga mortality and advancement
+
+Supersedes NPC-only mortality. Reviewed practice, breakthrough and transformation establish techniques without universal level caps. Profile-specific costs and anatomy still apply, including permanent anatomical losses and newly acquired techniques. Reviewed illness/environmental conditions and fatal outcomes apply to both controllers. Player death blocks further control and new directed notices while preserving world time and other actors. No automatic death, resurrection, or mastery. Successor selection preflight is not controller migration. Commits 62ed5f94, 1c6b14da, fc87c265, b2c8067a; all four CI workflows on b2c8067a passed, including 15 physical tests (run 48599378106). Synthetic only; live canon and model qualification remain pending.
