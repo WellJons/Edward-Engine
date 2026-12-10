@@ -40,6 +40,7 @@ async def render_isolated(turn,*,client,workspace,context=None,embedding_functio
     from talemate.knowledge.context import project_character_history
     history_scene=None
     recalled=[]
+    used_recall={}
     # The upstream context_history delegates to a summarizer, and the
     # narrator has a RAG mixin. There is deliberately no other source in
     # this worker. Disable these paths rather than mock a private database.
@@ -53,12 +54,29 @@ async def render_isolated(turn,*,client,workspace,context=None,embedding_functio
             # Native token accounting and audience-aware selection. Keep the
             # current passage room available; never query unrelated memory.
             from talemate.util import count_tokens
-            recall_lines=["Earlier witnessed events (past, not new actions):"]+[x["text"] for x in recalled] if recalled else []
-            recall_cost=count_tokens(recall_lines) if recall_lines else 0
-            if recall_cost>budget//3:
-                recall_lines=[]
-                recall_cost=0
-            recent=project_character_history(history_scene,p['viewer'],budget=min(budget-recall_cost,4096))
+            entries=[]
+            recent=project_character_history(history_scene,p['viewer'],
+                    budget=min(budget,4096),entries=entries)
+            recent_ids={str(e["id"]) for e in entries if e["type"]=="message"}
+            # First reserve space for recent scene continuity, then use a
+            # bounded prefix of relevant older episodes. Do not lose all
+            # matches merely because one later item does not fit.
+            recall_lines=[]
+            selected=[]
+            for item in recalled:
+                if str(item["message_id"]) in recent_ids:
+                    continue
+                lines=(recall_lines or ["Earlier witnessed events (past, not new actions):"])+[item["text"]]
+                if count_tokens(lines)>min(768,budget//3):
+                    continue
+                recall_lines=lines
+                selected.append(item)
+            if recall_lines:
+                recent=project_character_history(history_scene,p['viewer'],
+                    budget=min(budget-count_tokens(recall_lines),4096))
+                for item in selected:
+                    used_recall[item["entry_id"]]={"entry_id":item["entry_id"],
+                                                   "source_hash":item["source_hash"]}
             return recall_lines+recent
     class ViewerNarrator(NarratorAgent):
         async def rag_build(self,*args,**kwargs):
@@ -112,7 +130,7 @@ async def render_isolated(turn,*,client,workspace,context=None,embedding_functio
         if context is not None:
             result['history_hash']=digest(prior)
             if embedding_function is not None:
-                result['recalled_sources']=[{k:v for k,v in x.items() if k!='text'} for x in recalled]
+                result['recalled_sources']=[used_recall[i] for i in sorted(used_recall)]
         return result
     finally:
         instance.AGENTS.clear()
