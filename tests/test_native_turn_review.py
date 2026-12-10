@@ -1733,7 +1733,20 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertFalse(staged["publication_allowed"])
             self.assertFalse(staged["live_enabled"])
             self.assertEqual(staged["step"]["human_steps"],0)
-            self.assertEqual(snapshot(session),base)
+            # The pinned generic Simulation.make_checkpoint_data increments
+            # its serialization counter on capture, even without a world step.
+            # Compare every other field, not two distinct capture receipts.
+            import json
+            from integrations.adventure_checkpoint import validate
+            original=validate(base)
+            current=validate(snapshot(session))
+            before=copy.deepcopy(original)
+            after=copy.deepcopy(current)
+            old_macro=json.loads(before["macro"].pop("native_checkpoint_json"))
+            new_macro=json.loads(after["macro"].pop("native_checkpoint_json"))
+            self.assertEqual(new_macro.pop("checkpoint_counter"),old_macro.pop("checkpoint_counter")+1)
+            self.assertEqual(new_macro,old_macro)
+            self.assertEqual(after,before)
             candidate=staged["candidate"]
             p=candidate["packet"]
             self.assertGreater(p["minute"],base["packet"]["minute"])
