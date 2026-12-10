@@ -687,7 +687,7 @@ class MilitaryTests(unittest.TestCase):
         from scripts.native_session_rehearsal import initial,snapshot,close,factory,FIRST
         from integrations.adventure_turn_review import prepare_successor,_native_ledger
         from integrations.adventure_successor import prepare_handoff,stage_ledger_projection
-        from integrations.adventure_successor_session import migrate
+        from integrations.adventure_successor_session import migrate,seal_transition,validate_segment_turn
         from integrations.adventure_checkpoint import restore
         from integrations.adventure_physical import deceased
         from integrations.adventure_talemate_scene import export_reviewed_turn,_entry
@@ -734,6 +734,11 @@ class MilitaryTests(unittest.TestCase):
             self.assertIsNone(new.roster.get_live_entity(actor))
             self.assertEqual(successor[1].ledger.stock("body:tarin","food"),3)
             self.assertEqual(successor[1].ledger.stock("body:player","food"),4)
+            boundary_world=snapshot(successor)
+            boundary=seal_transition(base,boundary_world,projection,**kw)
+            self.assertEqual(boundary["packet"]["previous"],former)
+            self.assertEqual(boundary["packet"]["actor"],actor)
+            self.assertFalse(boundary["packet"]["publication_allowed"])
             before=new.player_steps_completed
             new.play(max_steps=before+1,verbose=False)
             self.assertEqual(actions,[])
@@ -749,6 +754,10 @@ class MilitaryTests(unittest.TestCase):
             view=export_reviewed_turn(new,run_id="integration-test-successor-turn",
                 action_id=action["id"],reviewed_hashes=consequences,scope="synthetic")
             self.assertEqual(view["packet"]["viewer"],actor)
+            segment=validate_segment_turn(boundary,boundary_world,final,view,scope="synthetic")
+            self.assertEqual(segment["viewer"],actor)
+            with self.assertRaises(ValueError):
+                validate_segment_turn(boundary,base,final,view,scope="synthetic")
             self.assertNotIn("FORMER_CONTROL_SECRET_916",str(view))
             self.assertNotIn("UNRELATED_MEMORY_916",str(view))
             self.assertEqual(w.player_name,former)
