@@ -101,6 +101,7 @@ def main():
     e.add_argument("--approval",required=True)
     e.add_argument("--base")
     e.add_argument("--out",required=True)
+    e.add_argument("--with-history",action="store_true")
     args=parser.parse_args()
     base=read(args.base) if args.base else None
     if args.command=="propose":
@@ -118,7 +119,12 @@ def main():
                          ensure_ascii=False))
     elif args.command=="export-reviewed":
         review=validate_approval(read(args.candidate),read(args.approval),base)
-        write_new(args.out,review["turn"])
+        if args.with_history:
+            from integrations.adventure_narrative_context import export_context
+            output=export_context(read(args.candidate),read(args.approval),base=base)
+        else:
+            output=review["turn"]
+        write_new(args.out,output)
         print(json.dumps({"status":"reviewed_visible_turn_exported","hash":review["turn"]["hash"]}))
     else:
         entries={}
