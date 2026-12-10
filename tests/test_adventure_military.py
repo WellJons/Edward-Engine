@@ -831,8 +831,8 @@ class MilitaryTests(unittest.TestCase):
 
     def test_native_migration_preserves_physical_status_and_resource_gate(self):
         from test_canon_migration_physical import physical_fixture,prepare,selections
-        from integrations.canon_migration_physical import review_profile
-        from integrations.adventure_migration_physical import stage_profile
+        from integrations.canon_migration_physical import review_profile,review_condition
+        from integrations.adventure_migration_physical import stage_profile,stage_condition
         from integrations.adventure_checkpoint import restore
         from scripts.native_session_rehearsal import initial,snapshot,close,factory
         source=initial([])
@@ -868,6 +868,33 @@ class MilitaryTests(unittest.TestCase):
             eligible=phys.eligibility("Tarin","spark","world")
             self.assertEqual(eligible["status"],"eligible")
             self.assertFalse(eligible["outcome_guaranteed"])
+            # Existing source condition is not a new blow. Import its exact
+            # reviewed remaining restriction; no invented onset or recovery.
+            a=next(x for x in m["packet"]["conditions"] if x["actor"]=="n1")
+            source_hash=digest({"actor":"n1","field":"physical_condition",
+                "value":a["physical_fields"]["physical_condition"],"actor_hash":a["actor_hash"]})
+            condition=review_condition(c,i,m,actor="n1",field="physical_condition",
+                source_hash=source_hash,blocks=["spark"],prevents_movement=False,
+                min_recovery_minutes=None,evidence="fixture current arm limitation",reviewer="fixture review")
+            stocked=snapshot(resumed)
+            imported=stage_condition(stocked,c,i,m,condition,
+                binding=binding|{"base":stocked["sha256"]},scope="synthetic")["packet"]
+            self.assertEqual(imported["world"]["packet"]["physical"]["attempts"],stocked["packet"]["physical"]["attempts"])
+            self.assertEqual(imported["world"]["packet"]["minute"],stocked["packet"]["minute"])
+            close(resumed)
+            resumed=None
+            resumed=restore(imported["world"],factory=lambda:factory([]),scope="synthetic")
+            phys=resumed[2].physical
+            self.assertEqual(phys.eligibility("Tarin","spark","world")["reason"],"injury_blocks_ability")
+            injury=phys.injuries("Tarin")[0]
+            self.assertEqual(injury.kind,"prior_condition")
+            self.assertIsNone(injury.attempt)
+            self.assertIsNone(injury.earliest_recovery)
+            with self.assertRaises(ValueError):
+                phys.recover(injury.id,evidence="fixture unsupported recovery")
+            with self.assertRaises(ValueError):
+                stage_condition(imported["world"],c,i,m,condition,
+                    binding=binding|{"base":imported["world"]["sha256"]},scope="synthetic")
         finally:
             if resumed: close(resumed)
             close(source)
