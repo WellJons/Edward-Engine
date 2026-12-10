@@ -41,6 +41,9 @@ async def render_isolated(turn,*,client,workspace,context=None,embedding_functio
     history_scene=None
     recalled=[]
     used_recall={}
+    current_prefix=[]
+    def set_current_prefix(entries):
+        current_prefix[:]=[e["text"] for e in entries]
     # The upstream context_history delegates to a summarizer, and the
     # narrator has a RAG mixin. There is deliberately no other source in
     # this worker. Disable these paths rather than mock a private database.
@@ -49,8 +52,21 @@ async def render_isolated(turn,*,client,workspace,context=None,embedding_functio
         def scenes_dir(cls):
             return str(workspace)
         def context_history(self,budget=8192,**kwargs):
-            if history_scene is None or budget<=0:
+            if budget<=0:
                 return []
+            from talemate.util import count_tokens
+            # Reserve room for earlier approved events in the same scene.
+            prefix=[]
+            for line in reversed(current_prefix):
+                proposal=["Earlier in this same scene (already happened):",line,*prefix]
+                if count_tokens(proposal)>min(768,budget//3):
+                    break
+                prefix.insert(0,line)
+            if prefix:
+                prefix.insert(0,"Earlier in this same scene (already happened):")
+                budget-=count_tokens(prefix)
+            if history_scene is None or budget<=0:
+                return prefix
             # Native token accounting and audience-aware selection. Keep the
             # current passage room available; never query unrelated memory.
             from talemate.util import count_tokens
@@ -77,7 +93,7 @@ async def render_isolated(turn,*,client,workspace,context=None,embedding_functio
                 for item in selected:
                     used_recall[item["entry_id"]]={"entry_id":item["entry_id"],
                                                    "source_hash":item["source_hash"]}
-            return recall_lines+recent
+            return recall_lines+recent+prefix
     class ViewerNarrator(NarratorAgent):
         async def rag_build(self,*args,**kwargs):
             return []
@@ -105,8 +121,14 @@ async def render_isolated(turn,*,client,workspace,context=None,embedding_functio
     narrator=ViewerNarrator(client=client)
     narrator.scene=scene
     narrator.actions["generation_override"].config["instructions"].value=(
-        "Use natural Russian, from the player's limited perspective. Preserve "
-        "all facts and dialogue; do not introduce new actions or outcomes.")
+        "Write natural Russian as an immediate lived scene, not a retrospective summary. "
+        "Use only the current viewpoint and approved sensory facts. Preserve exact meaning, "
+        "order, identity, individual voice and established dialogue. Let concrete gestures, "
+        "silences, interrupted speech and consequences carry emotions when supported. "
+        "Do not flatten a major event into a routine briefing, invent a reaction to increase drama, "
+        "make everyone agree, invent knowledge, add a new decision for the protagonist, "
+        "or resolve an unresolved threat. Earlier events are context, not events to repeat. "
+        "Do not add an artificial question or game menu at the end.")
     editor=EditorAgent(client=client)
     editor.scene=scene
     editor.actions["fix_exposition"].enabled=False
@@ -124,7 +146,7 @@ async def render_isolated(turn,*,client,workspace,context=None,embedding_functio
             recalled=await recall(history_scene,turn,workspace=workspace,embedding_function=embedding_function)
         builtins=Path(prompt_base.__file__).parent/"templates"
         with ActiveScene(scene), PrependTemplateDirectories([str(builtins/"narrator"),str(builtins/"common")]):
-            result=await draft_turn(turn,narrator=narrator,isolated_scene=scene,scope="synthetic")
+            result=await draft_turn(turn,narrator=narrator,isolated_scene=scene,scope="synthetic",on_source=set_current_prefix)
         if scene.history or scene.archived_history or scene.filename:
             raise RuntimeError("Renderer attempted to persist or advance scene")
         if context is not None:

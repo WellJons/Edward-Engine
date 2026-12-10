@@ -9,6 +9,8 @@ on:
       - 'integrations/concordia_*.py'
       - integrations/talemate_provider.py
       - core/turns.py
+      - core/direction.py
+      - core/continuity.py
       - 'scripts/native_*.py'
       - scripts/external_engines.py
       - 'tests/native_talemate_*.py'

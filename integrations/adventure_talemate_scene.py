@@ -103,7 +103,7 @@ def checked_turn(envelope):
     return p
 
 
-async def draft_turn(envelope, *, narrator, isolated_scene, scope):
+async def draft_turn(envelope, *, narrator, isolated_scene, scope, on_source=None):
     """Keep verbatim player input and NPC performance separate from prose.
 
     A fresh narrator-only scene in an isolated process is required. Do not
@@ -120,7 +120,10 @@ async def draft_turn(envelope, *, narrator, isolated_scene, scope):
         or set(isolated_scene.character_data)-{p["viewer"]}):
         raise ValueError("Expected fresh viewer-only narrator scene")
     blocks=[]
-    for e in p["consequences"]:
+    for index,e in enumerate(p["consequences"]):
+        if on_source is not None:
+            # Only earlier approved events of the same turn, not future events.
+            on_source(tuple(p["consequences"][:index]))
         # Preserve NPC speech and behavior already selected by the native
         # agent. A paraphraser must not change its decisions or dialogue.
         if e["kind"]=="npc_resolution":
