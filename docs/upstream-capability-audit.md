@@ -589,3 +589,53 @@ of this record. Actual native same-world turn qualification pending.
 No main, live DB, PC, site or canon edits. Next: resolve any native CI
 failures, then qualify real model and broader migration/canon mapping
 rather than adding unneeded standalone mechanics.
+
+
+## 2026-12-11 — successor qualification failure, macro restore fidelity and real-model readiness
+
+The same-world successor test at eb55630c failed in native Adventure
+48630886454 while comparing the restored macro checkpoint. Other nine
+military tests passed. 37048a94 / 22b30af2 compare JSON values of every
+native restore input, ignoring only UI component_info not consumed by
+the original generic loader. 66b309ec adds a real macro roundtrip and
+tampered native-state regression. Native CI 48631707806 identified the
+first mismatch precisely: Gaia's World news.current_value after restore.
+The first repair dbb7bd4d invoked native subscriber hooks again, but
+native CI 48632217348 then failed at Census of the peoples. Those hooks
+can own delayed delivery and shared scheduler state. 34941239 replaces
+the second invocation with the original base Subscriber.set_state on
+the exact saved cached current_value only. It does not rerun transport
+hooks or manufacture deliveries. Full restore-state comparator and
+existing native future-cycle regressions remain intact. Latest native
+qualification is pending; same-world human successor turn is NOT yet
+verified.
+
+31a88d61 extends scripts.native_model_probe with --out (exclusive private
+receipt creation), records actual installed Ollama generation/embedding
+digests, and checks them before and after the probe. No automatic
+download or endpoint expansion. 3119a929 / c61b60cc add and test a
+private review gate for recent and old memory probes on identical actual
+installed artifacts. Fixture results are rejected, and an independent
+review must bind both exact receipts. This only qualifies private recall
+and choice protocol; actual narrative semantics, autonomy, provider
+isolation and canonical activation are explicitly not established.
+Engine tests 48632373479 and External 48632373376 passed the receipt
+contract. No real model was contacted in this step.
+
+Local operator (after existing engine environment installation, with
+already-installed model names) can run:
+  python -m scripts.native_model_probe --model MODEL --embedding-model EMBED --out private/recent.json
+  python -m scripts.native_model_probe --model MODEL --embedding-model EMBED --long-recall --out private/long.json
+Review both private samples, then call review_probes with the bound
+independent decision. The current capability gate remains synthetic-only.
+
+A separate read-only source audit compared the old runtime status against
+the live Notion endpoint and inventoried the active and canonical graph
+tables. Private findings are in the established technical Notion page,
+not in this repository. Do not copy raw world snapshots into GitHub,
+Astra shared context or public CI. The transfer needs a source manifest
+from both the active runtime and canonical graph, exact endpoint/version
+selection, explicit excluded rollback versions, and mappings that do not
+invent quantities or promote claims to facts. No source runtime or
+canonical record changed. No live DB writes, main, local installation
+or site modifications.
