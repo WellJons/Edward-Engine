@@ -691,3 +691,51 @@ Notion page. Full local capture CLI has not yet been executed against
 the actual source database; no raw world snapshot was exported.
 No real model inference, canonical migration/activation, DB writes,
 main, local PC or site modifications.
+
+
+## 2026-12-11 — exact per-actor mapping and native memory import rehearsal
+
+All four required workflows for 537ce88f now passed: Engine 48633933847,
+External 48633933784, Native Adventure 48633933782, Native Talemate
+48633933774. This includes the actual same-world human successor turn
+and restore, within the explicitly restricted fixture scenario. The
+source export preflight 5cd5f467 also passed Engine, External and
+Native Adventure. No broader canonical successor migration is implied.
+
+Verified the existing legacy canon_known_claims SQL rule rather than
+inventing a different knowledge model. a9cfaf28 maps each runtime ID to
+one explicitly reviewed unique native name, with old actor/card/grounding
+hashes, directed relationship references, exact captured source snapshot
+identity and explicit unresolved issues. Only confirmed direct/reported/
+limited_perception entries can become candidates; limited_perception
+uses the perceived statement ONLY. Unknown, not_delivered and unconfirmed
+claims are withheld without their text. The individual review projection
+contains only exact candidate hashes selected for that actor, including
+original access and channel. No assertion that a reported claim was
+personally witnessed. 2ac7b39b tests isolation, missing sources and
+colliding names.
+
+50a6f6f4 / b1a740dd preserve and independently review exact own grounding
+memory fields, characterization fields and directed relationship anchors;
+no other actor's card is used. Traits and relationship assessments are
+not silently turned into memories. Engine and External passed b1a740dd.
+03e54910 stages approved recollections (including reviewed relationship
+source memories) in the original Concordia memory on a disposable
+synthetic checkpoint, requiring an exact source-to-native actor/location
+binding. Source and target have separate immutable receipts. No new
+event, no time advance, no ability or personality change, no global
+facts or duplicate memories. No real model allowed by this adapter.
+b3070b5e tests native memory import, restore, source immutability and
+absence of other actors' information in both target and other memories.
+Latest native qualification pending. a76fd4bc adds the local count-only
+mapping CLI, requiring capture, explicit identity mapping, reviewer,
+new private output outside the checkout.
+
+A read-only source audit verified actor/card/source coverage, actual
+legacy knowledge access categories, source-linked grounding and memory
+field shape. Findings remain in the private technical Notion page.
+No raw canonical payloads committed or sent to external providers.
+Full real source capture and mapping have not been executed on the PC;
+no real model inference, active canonical checkpoint, location/faction/
+physical migration or Talemate archive conversion. No main, DB,
+Notion canon, local PC or site modifications.
