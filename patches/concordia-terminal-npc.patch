@@ -1,0 +1,139 @@
+diff --git a/examples/adventure/world_ledger.py b/examples/adventure/world_ledger.py
+--- a/examples/adventure/world_ledger.py
++++ b/examples/adventure/world_ledger.py
+@@ -44,1 +44,2 @@
+-  COLD = 'cold'
++  COLD = 'cold'
++  DEAD = 'dead'  # Terminal, archived actor; never scheduled.
+@@ -1776,2 +1777,7 @@
+-      self.ensure_stub_location(record.location_id)
+-      record.location_id = normalize_location_id(record.location_id)
++      existing = self._npcs.get(record.name)
++      if existing is not None and existing.tier == NpcTier.DEAD:
++        raise ValueError('Deceased NPC identity cannot be registered again')
++      if record.tier == NpcTier.DEAD:
++        raise ValueError('Death requires retirement of an existing NPC')
++      self.ensure_stub_location(record.location_id)
++      record.location_id = normalize_location_id(record.location_id)
+@@ -1787,4 +1793,5 @@
+-  def all_npcs(self) -> dict[str, NpcRecord]:
+-    """Returns a copy of all registered NPC records."""
+-    with self._lock:
+-      return copy.deepcopy(self._npcs)
++  def all_npcs(self, *, include_deceased: bool = False) -> dict[str, NpcRecord]:
++    """Returns active records, or all identities for director/archive use."""
++    with self._lock:
++      return {name: copy.deepcopy(rec) for name, rec in self._npcs.items()
++              if include_deceased or rec.tier != NpcTier.DEAD}
+@@ -1799,1 +1806,1 @@
+-          if npc.location_id == norm_id
++          if npc.location_id == norm_id and npc.tier != NpcTier.DEAD
+@@ -1821,2 +1828,6 @@
+-      previous_tier = rec.tier
+-      rec.tier = tier
++      previous_tier = rec.tier
++      if previous_tier == NpcTier.DEAD and tier != NpcTier.DEAD:
++        raise ValueError('Deceased NPC cannot be reactivated')
++      if tier == NpcTier.DEAD and previous_tier not in (NpcTier.COLD, NpcTier.DEAD):
++        raise ValueError('Archive live NPC before terminal retirement')
++      rec.tier = tier
+@@ -1911,2 +1922,4 @@
+-      elif entity_name in self._npcs:
+-        current_loc_id = self._npcs[entity_name].location_id
++      elif entity_name in self._npcs:
++        if self._npcs[entity_name].tier == NpcTier.DEAD:
++          raise ValueError('Deceased NPC cannot move')
++        current_loc_id = self._npcs[entity_name].location_id
+@@ -2287,2 +2300,4 @@
+-      old_placed = clue.placed_at
+-      # Remove from previous location or NPC.
++      if target_spec in self._npcs and self._npcs[target_spec].tier == NpcTier.DEAD:
++        raise ValueError('Cannot assign an active clue to a deceased NPC')
++      old_placed = clue.placed_at
++      # Remove from previous location or NPC.
+@@ -2405,2 +2420,4 @@
+-      elif acting_entity in self._npcs:
+-        origin_loc_id = self._npcs[acting_entity].location_id
++      elif acting_entity in self._npcs:
++        if self._npcs[acting_entity].tier == NpcTier.DEAD:
++          raise ValueError('Deceased NPC cannot resolve actions')
++        origin_loc_id = self._npcs[acting_entity].location_id
+diff --git a/examples/adventure/roster_manager.py b/examples/adventure/roster_manager.py
+--- a/examples/adventure/roster_manager.py
++++ b/examples/adventure/roster_manager.py
+@@ -446,2 +446,6 @@
+-      existing = self._ledger.get_npc(record.name)
+-      if existing is not None and record.name in self._live_entities:
++      existing = self._ledger.get_npc(record.name)
++      if existing is not None and existing.tier == world_ledger.NpcTier.DEAD:
++        raise ValueError('Deceased NPC identity cannot be spawned')
++      if initial_tier == world_ledger.NpcTier.DEAD or record.tier == world_ledger.NpcTier.DEAD:
++        raise ValueError('Cannot spawn a deceased NPC')
++      if existing is not None and record.name in self._live_entities:
+@@ -547,4 +551,4 @@
+-      if rec is None:
+-        return None
+-      if name in self._live_entities:
+-        self._ledger.set_npc_tier(name, target_tier)
++      if rec is None or rec.tier == world_ledger.NpcTier.DEAD:
++        return None
++      if name in self._live_entities:
++        self._ledger.set_npc_tier(name, target_tier)
+@@ -604,7 +608,7 @@
+-      if rec is None:
+-        return None
+-      if (
+-          rec.tier == world_ledger.NpcTier.COLD
+-          or name not in self._live_entities
+-      ):
+-        return self.rehydrate_from_cold(
++      if rec is None or rec.tier == world_ledger.NpcTier.DEAD:
++        return None
++      if (
++          rec.tier == world_ledger.NpcTier.COLD
++          or name not in self._live_entities
++      ):
++        return self.rehydrate_from_cold(
+@@ -634,7 +638,7 @@
+-      if rec is None:
+-        return None
+-      if (
+-          rec.tier == world_ledger.NpcTier.COLD
+-          or name not in self._live_entities
+-      ):
+-        return self.rehydrate_from_cold(
++      if rec is None or rec.tier == world_ledger.NpcTier.DEAD:
++        return None
++      if (
++          rec.tier == world_ledger.NpcTier.COLD
++          or name not in self._live_entities
++      ):
++        return self.rehydrate_from_cold(
+@@ -810,3 +814,5 @@
+-          if entity is None:
+-            rec = self._ledger.get_npc(npc_name)
+-            if rec is not None:
++          rec = self._ledger.get_npc(npc_name)
++          if rec is not None and rec.tier == world_ledger.NpcTier.DEAD:
++            raise ValueError('Deceased NPC cannot have live checkpoint state')
++          if entity is None:
++            if rec is not None:
+diff --git a/examples/adventure/adventure_specific_components.py b/examples/adventure/adventure_specific_components.py
+--- a/examples/adventure/adventure_specific_components.py
++++ b/examples/adventure/adventure_specific_components.py
+@@ -1674,3 +1674,6 @@
+-    is_player = actor == self._ledger.player_name
+-    if not is_player:
+-      self._ledger.mark_npc_acted(actor)
++    is_player = actor == self._ledger.player_name
++    if not is_player:
++      rec = self._ledger.get_npc(actor)
++      if rec is not None and rec.tier == world_ledger.NpcTier.DEAD:
++        raise ValueError('Deceased NPC cannot resolve a turn')
++      self._ledger.mark_npc_acted(actor)
+@@ -2295,1 +2298,1 @@
+-    existing_npc_names = list(self._ledger.all_npcs().keys())
++    existing_npc_names = list(self._ledger.all_npcs(include_deceased=True).keys())
+@@ -2403,1 +2406,1 @@
+-          and npc_name not in self._ledger.all_npcs()
++          and self._ledger.get_npc(npc_name) is None
