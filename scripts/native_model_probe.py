@@ -148,10 +148,15 @@ def worker(args):
                            fixture=True,long_recall=args.long_recall)
         else:
             from integrations.concordia_local import factories,installed_profile
-            installed_profile(args.model,args.embedding_model)
+            profile=installed_profile(args.model,args.embedding_model)
             models,embedders=factories(args.model,args.embedding_model)
             result=qualify(models("diagnostic-native-world"),
                            embedders("diagnostic-native-world"),long_recall=args.long_recall)
+            if installed_profile(args.model,args.embedding_model)!=profile:
+                raise ValueError("Installed model artifacts changed during probe")
+            result["model_profile"]=profile
+        if args.fixture:
+            result["model_profile"]={"mode":"fixture"}
     print(json.dumps(result,ensure_ascii=False,allow_nan=False))
 
 
@@ -164,6 +169,7 @@ def main():
     parser.add_argument("--worker",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--concordia-python",type=Path,default=concordia_python())
     parser.add_argument("--timeout",type=int,default=600)
+    parser.add_argument("--out",type=Path,help="New private qualification receipt file; never overwrite")
     args=parser.parse_args()
     if args.fixture and (args.model or args.embedding_model):
         parser.error("Choose fixture OR real model")
@@ -195,6 +201,15 @@ def main():
         or result.get("long_recall")!=args.long_recall
         or result.get("model_mode")!=("fixture" if args.fixture else "local_ollama")):
         raise RuntimeError("Invalid native qualification receipt")
+    from integrations.adventure_turn_review import model_profile
+    profile=model_profile({"diagnostic_model_mode":result["model_mode"],
+                           "diagnostic_model_profile":result["model_profile"]})
+    if profile!=result["model_profile"]:
+        raise RuntimeError("Qualification model profile mismatch")
+    if args.out:
+        from scripts.native_turn import write_new
+        from core.turns import digest
+        write_new(args.out,{"packet":result,"hash":digest(result)})
     print(json.dumps(result,ensure_ascii=False,indent=2))
 
 
