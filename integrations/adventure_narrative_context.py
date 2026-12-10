@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 from core.turns import digest
 from integrations.adventure_talemate_scene import checked_turn
-from integrations.adventure_talemate_checkpoint import _session_turns,validate_session
+from integrations.adventure_talemate_checkpoint import _session_turns,validate_session,MAX_SESSION_TURNS
 from integrations.adventure_turn_review import validate_approval
 
 
@@ -29,7 +29,7 @@ def checked_context(envelope):
     p=envelope["packet"]
     if (not isinstance(p,dict) or set(p)!={"scope","turn","prior"}
         or p["scope"]!="synthetic" or not isinstance(p["prior"],list)
-        or len(p["prior"])>7):
+        or len(p["prior"])>=MAX_SESSION_TURNS):
         raise ValueError("Invalid bounded viewer narrative context")
     _session_turns([*p["prior"],p["turn"]])
     return p
