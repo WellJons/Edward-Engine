@@ -156,3 +156,53 @@ all three push workflows passed, including 9 physical tests in native
 Adventure: reviewed disarm transfer, blocked capability without further
 stamina consumption, retrieval and conservation. No real LLM, canon or
 production changes.
+
+
+## Native reflexes and directed witness observations
+
+Upstream-first audit of the pinned Concordia `concordia/contrib/pubsub/README.md`,
+`reflexes.py`, `reflexes_test.py`, `concordia/components/README.md` and
+`concordia/components/game_master/make_observation.py`. The native ReflexSpec
+and Reflexes engine already executes validated standing orders on a TopicBus
+without a model call. Native ObservationQueue and MakeObservation already
+provide named delivery and checkpointing; ObservationToMemory handles actual
+individual memory. Talemate's original gameplay rollDice graph is available,
+but supplies randomness rather than canonical physical interaction laws.
+No substitute reflex scheduler, observation queue, memory bank, or dice
+implementation is added.
+
+An optional authored NPC profile `reflexes` maps a stable synthetic ID to
+cue_kind, established ability and source reference. One rule per cue kind;
+no player-controlled reflex profile. The trusted caller supplies the actual
+perception at an existing primary attempt's stopped boundary.
+`react_to_perceived_cue` checks current injury/equipment/resource eligibility,
+then uses the original native ReflexSpec json_field/threshold operators on a
+private transient non-retaining TopicBus driven by the existing world minute.
+Native emission is verified before the existing respond/attempt/Recipe
+consumes the cost. No perception produces no native emission; no available
+technique or matching rule creates no response, not an invented refusal.
+A trained-reflex receipt cannot be newly labelled as such without native
+dispatch. Exact replay, including after restore, does not repeat the cost.
+The optional reflex_id points to the saved authored profile and is checked
+on restore. No automatic outcome, player action, autonomous threat detection,
+continuous reaction-time simulation or persistent standing-order cooldown
+is claimed. This one-shot integration does not expose a model-generated
+reflex specification to the bus.
+
+`publish_recognized_outcome` uses only an already confirmed exchange outcome
+and a trusted explicitly recognized witness at the same actual place/minute.
+The fixed projection contains participants and visible contact result,
+not ability codes, internal resources, evidence or hidden wounds. The
+original shared ObservationQueue receives exactly one directed entry.
+The native MakeObservation path delivers it and the original actor's
+observation component stores it. A saved WitnessReceipt provides provenance
+and idempotency, not a second memory store. No "all" audience, automatic
+co-location grant, remote witnesses, sensory inference, Talemate disclosure
+or immediate acquisition claim; caller must separately establish perception
+and recognition. Queue delivery and checkpointing remain native. A caller
+that only heard a sound cannot use this recognized-result projection.
+
+CI at 4ca07fb6: 16 original upstream reflex tests and 10 physical integration
+tests passed. The subsequent dispatch hardening and directed witness path
+have separate CI on 5a81abbd and f57d8551 respectively.
+All tests and fixtures are synthetic, not actual canon or real-model play.
