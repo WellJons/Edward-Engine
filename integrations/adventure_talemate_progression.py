@@ -125,6 +125,9 @@ async def propose(world,brief,*,scene,scope):
     instructions=("Use only the supplied personally experienced consequences and own known capabilities. "
         "Propose only earned development; no change is valid if nothing changed. "
         "Personality, beliefs and relationships can develop; do not assume hidden facts. "
+        "For durable NPC development, use a named add_attribute or update_attribute with "
+        "prefix belief:, relationship: or commitment: and a specific subject. "
+        "Describe the NPC\'s own interpretation, not a new external fact or another mind. "
         "For a potential new ability use add_attribute with name 'ability: NAME' and describe "
         "what changed, its limits and causal basis. Existing power has no arbitrary level cap, "
         "but extraordinary transformations require explicit evidence and do not imply immortality. "
@@ -205,5 +208,92 @@ def stage_ability(world,brief,proposal,*,uid,profile,basis,source_id,reviewer,pr
         return _seal({"scope":scope,"status":"candidate_needs_director_review",
             "base":world["sha256"],"proposal":proposal["hash"],"acquisition":acquired,
             "world":candidate,"publication_allowed":False})
+    finally:
+        close(session)
+
+
+def stage_psychology(world,brief,proposal,*,uid,source_id,reviewer,scope,factory=None):
+    """Review one earned NPC belief, relationship or commitment as private memory.
+
+    Uses original native memory; does not rewrite temperament, objective world
+    facts, physical state, other characters, or the player's decisions.
+    The existing Talemate suggestion and exact personal source are required.
+    The independent reviewer must establish that the specific interpretation
+    is earned and consistent with the actor's prior history. No model is
+    entitled to approve its own proposed psychology.
+    """
+    import json
+    from integrations.adventure_checkpoint import restore
+    from integrations.adventure_turn_review import model_profile
+    from integrations.adventure_emotions import DEVELOPMENT_TAG,current_developments
+    from integrations.adventure_physical import deceased
+    from scripts.native_session_rehearsal import snapshot,close,factory as fixture_factory
+    from concordia.components.agent.memory import DEFAULT_MEMORY_COMPONENT_KEY
+    from examples.adventure import roster_manager
+    if scope!="synthetic" or not _text(reviewer,500):
+        raise ValueError("Explicit independent synthetic psychology review required")
+    b=_check_brief(world,brief)
+    if b["is_player"]:
+        raise ValueError("Never choose the player's beliefs or commitments")
+    p=proposal["packet"]
+    if (digest(p)!=proposal.get("hash") or set(p)!={"scope","status","brief_hash","actor","calls",
+        "world_changed","publication_allowed"} or p["scope"]!=scope or p["status"]!="proposal_only"
+        or p["brief_hash"]!=brief["hash"] or p["actor"]!=b["actor"]
+        or p["world_changed"] is not False or p["publication_allowed"] is not False
+        or not isinstance(p["calls"],list) or not 1<=len(p["calls"])<=5):
+        raise ValueError("Expected exact private progression proposal")
+    choices=[c for c in p["calls"] if c.get("uid")==uid]
+    if len(choices)!=1:
+        raise ValueError("Expected one native proposal")
+    c=choices[0]
+    name=c.get("arguments",{}).get("name","")
+    prefix,sep,subject=name.partition(": ") if isinstance(name,str) else ("","","")
+    if (c.get("name") not in ("add_attribute","update_attribute")
+        or c.get("called") is not True or c.get("error") or c.get("skipped_reason")
+        or c.get("subcalls") or prefix not in ("belief","relationship","commitment")
+        or not sep or not _text(subject,120) or subject!=subject.strip()
+        or not _text(c.get("result"),1200)):
+        raise ValueError("Only bounded personal psychological interpretations are supported")
+    source=next((e for e in b["sources"] if e["id"]==source_id),None)
+    if source is None or type(source_id) is not int:
+        raise ValueError("Development requires actual reviewed personal consequence")
+    if model_profile(world["packet"])!={"mode":"fixture"}:
+        raise ValueError("Only fixture world forks are qualified")
+    actor=b["actor"]
+    topic=prefix+": "+subject.casefold()
+    key="edward.psychology."+digest({"actor":actor,"topic":topic,"source":source_id})
+    session=restore(copy.deepcopy(world),factory=factory or (lambda:fixture_factory([])),scope=scope)
+    try:
+        sim=session[0]
+        w=sim.ledger
+        with w.lock:
+            npc=w.get_npc(actor)
+            live=sim.roster.get_live_entity(actor)
+            if npc is None or live is None or deceased(w,actor):
+                raise ValueError("Expected living active native NPC")
+            facts=w.to_dict()["world_facts"]
+            if key in facts:
+                raise ValueError("Personal consequence already reviewed for this topic")
+            memory=live.get_component(DEFAULT_MEMORY_COMPONENT_KEY)
+            # Do not let an old review overwrite a newer interpretation.
+            for raw in current_developments(memory):
+                prior=json.loads(raw[len(DEVELOPMENT_TAG):])
+                if prior["topic"]==topic and prior["source_id"]>=source_id:
+                    raise ValueError("Personal development is not causally newer")
+            item={"topic":topic,"source_id":source_id,"interpretation":c["result"]}
+            text=DEVELOPMENT_TAG+json.dumps(item,ensure_ascii=False,sort_keys=True)
+            roster_manager.add_memory_direct(live,text)
+            memory.update()
+            if text not in current_developments(memory):
+                raise RuntimeError("Native personal memory did not retain development")
+            receipt={"actor":actor,"topic":topic,"source_id":source_id,
+                "source_hash":digest(source),"proposal_hash":proposal["hash"],"uid":uid,
+                "minute":w.clock_minutes,"interpretation":c["result"],"reviewer":reviewer}
+            w.set_world_fact(key,digest(receipt))
+            w.append_narrative_entry(kind="psychology_review",actor=actor,
+                text=json.dumps(receipt,sort_keys=True,ensure_ascii=False),location_id=npc.location_id)
+        return _seal({"scope":scope,"status":"candidate_needs_director_review",
+            "base":world["sha256"],"proposal":proposal["hash"],"development":receipt,
+            "world":snapshot(session),"publication_allowed":False})
     finally:
         close(session)
