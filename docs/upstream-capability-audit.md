@@ -786,3 +786,58 @@ route/topology regressions are pending. Full capture on the local PC,
 canonical location review, physical state/ability migration, faction
 stock/unit calibration and active-world construction remain outstanding.
 No DB, canon, main, local PC or site modifications.
+
+
+## 2026-12-11 — exact physical capability and prior-condition migration
+
+All four required workflows for 2075a686 (native geography topology)
+passed: Engine 48636413334, External 48636413643, Native Adventure
+48636413636, Native Talemate 48636413460. The detached synthetic map
+is qualified, not a fully imported canonical world.
+
+913cc4f0 / 3e42d1cb preserve exact legacy ability statuses, source-backed
+combat capability conditions and limitations, qualitative current
+physical state, and bounded combat estimates without converting the
+latter into mana, damage or power. Runtime/catalog status conflicts and
+missing source provenance block profile review. Exact reviewed native
+costs, required stocks and body dependencies are explicit, even if
+empty. Conditional, forbidden and unestablished techniques keep their
+statuses. No new capability is inferred. 134051cc stages the reviewed
+profile through the existing native combined checkpoint restore,
+requiring an exact source actor/location binding, rejecting overwrite
+and preserving old records and stock. 9d333afb native Adventure
+48637430535, Engine and External passed: original eligibility checks
+reject insufficient mana, conditional and forbidden techniques, and
+other actors do not inherit them. Talemate still pending at inspection.
+
+46eb3b02 adds prior_condition as a distinct reviewed present restriction
+in the existing physical condition ledger, with exact legacy origin.
+7bfa9024 / 49424c19 require exact source field and independent review of
+the remaining blocks, movement and optional recovery horizon. A missing
+recovery time is not a permanent-injury assertion, nor permission to
+erase the condition. No fabricated prior attack, date, lost body part,
+death or recovery event. f609660f preserves existing permanent loss
+error contract. 1aba7ceb adds native restore regression showing an
+imported prior limitation blocks an otherwise eligible technique,
+without new attack or time advancement. It cannot be healed without
+established recovery. Native qualification of latest condition changes
+is pending.
+
+0b4d00ad / 0de28e0d retain original private magic-system and artifact
+catalog records separately, including certainty and exact source.
+A world law or artifact record does not grant knowledge, ownership,
+power, immunity or a numerical coefficient. 9a54fdd6 adds local
+scripts.map_migration_physical accepting capture, existing identity
+mapping, explicit reviewer and new output outside checkout; count-only
+stdout. No actual model call.
+
+Read-only source audit verified the 34 canonical capability records,
+10 overlapping runtime ability records, 20 estimates, source bindings
+and qualitative condition fields. Wounds table is empty, which does
+not establish that everyone is healthy. Private audit is in technical
+Notion. Actual legacy conditions, resources and individual numeric
+conversions remain independently reviewed work; no real source
+capture or active canonical checkpoint was produced. Canonical
+placement, native actor/faction construction, cumulative historical
+perspective, actual model and rehearsal remain outstanding. No live
+DB, canon, main, local PC or site modifications.
