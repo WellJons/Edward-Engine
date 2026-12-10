@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import io
 import json
+import os
 from core.turns import digest
 from integrations.adventure_talemate_scene import export_reviewed_turn,_entry
 
@@ -25,12 +26,20 @@ def generate():
         enable_async_npc_plan=False,bible=bible)
     resources=routes=notices=macro=None
     try:
+        # Attach the same route guard before the human-input turn, not after.
+        # This source is a nonmovement action: no movement permission exists.
+        from integrations.adventure_routes import Route,RouteBinding
+        routes=RouteBinding(sim.ledger,[Route("river_station","watch_house",15)],scope="synthetic")
+        if os.getenv("EDWARD_REQUIRE_GUARDED_TURNS")=="1":
+            assert sim.ledger.to_dict().get("movement_policy")=="guarded-turns-v1"
         # The original director has an eligible authored beat that depends
         # on the NPCs being present. It is not a public narration source.
         notes=sim.director.notes_for_scene(sim.ledger.player_location_id)
         assert "repair_disagreement" in notes
         sim.play(max_steps=1,verbose=False)
         assert not actions and sim.player_steps_completed==1
+        assert routes.last_rejection is None
+        assert sim.ledger.player_location_id=="river_station"
         log=sim.ledger.get_narrative_log()
         action=next(e for e in log if e["kind"]=="player_action")
         assert action["text"]==ACTION
@@ -55,14 +64,12 @@ def generate():
         # transit, and one private market report has been delivered.
         from concordia.contrib.components.game_master.stock_flow_ledger import Link
         from integrations.adventure_resources import ResourceBinding
-        from integrations.adventure_routes import Route,RouteBinding
         from integrations.adventure_macro import MacroBinding
         from integrations.adventure_transport import Channel,NoticeBinding
         from integrations.adventure_talemate_knowledge import export_received_report
         from integrations.adventure_checkpoint import capture
         world=sim.ledger
         resources=ResourceBinding(world,scope="synthetic",minutes_per_tick=60)
-        routes=RouteBinding(world,[Route("river_station","watch_house",15)],scope="synthetic")
         macro=MacroBinding(world,minutes_per_cycle=60,scope="synthetic")
         sender="integration-test-market-scribe"
         recipient="integration-test-town-merchant"

@@ -25,6 +25,11 @@ async def test_joint_native_checkpoint(persistence_scene_factory):
     turn=read("EDWARD_SCENE_HANDOFF")
     notice=read("EDWARD_SCENE_NOTICE")
     p=turn["packet"]
+    native=world["packet"]["native_adventure"]
+    ledger=native["game_masters"]["AdventureGM"]["components"]["context_components"]["__world_ledger__"]
+    assert ledger["knowledge_policy"]=="directed-observation-v1"
+    assert ledger["movement_policy"]=="guarded-turns-v1"
+    assert ledger["player_location_id"]=="river_station"
     scene=persistence_scene_factory()
     scene.knowledge_eligibility="perception"
     scene.name="Diagnostic combined checkpoint"

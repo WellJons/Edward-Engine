@@ -4,6 +4,9 @@ on:
   push:
     branches: [integration/concordia-talemate]
     paths:
+      - 'patches/concordia-*.patch'
+      - integrations/adventure_routes.py
+      - integrations/adventure_checkpoint.py
       - integrations/talemate_provider.py
       - integrations/adventure_talemate_scene.py
       - integrations/adventure_talemate_checkpoint.py
@@ -42,6 +45,13 @@ jobs:
       - name: Original knowledge, perspectives, memory and revision tests
         working-directory: vendor/talemate
         run: uv run --locked --no-sync pytest -n0 -q tests/test_nodes_perspective.py tests/test_memory_node_coverage.py tests/test_history_rebuild_revisions.py tests/test_model_testing_harness_settings.py
+      - name: Apply exact pinned Adventure knowledge and movement profile
+        working-directory: vendor/concordia
+        run: |
+          for patch in concordia-directed-observations concordia-guarded-turns concordia-location-observations; do
+            git apply --check --unidiff-zero "../../patches/$patch.patch"
+            git apply --unidiff-zero "../../patches/$patch.patch"
+          done
       - name: Produce actual delivered report in independent Concordia environment
         run: |
           python -m pip install -e ./vendor/concordia PyYAML
@@ -54,6 +64,8 @@ jobs:
           cp ../../tests/native_talemate_notice.py tests/test_edward_native_notice.py
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_notice.py
       - name: Native Adventure resolved turn and review boundary
+        env:
+          EDWARD_REQUIRE_GUARDED_TURNS: "1"
         run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_scene_handoff --out "${{ runner.temp }}/native-scene.json" --checkpoint "${{ runner.temp }}/native-world.json" --notice "${{ runner.temp }}/native-scene-notice.json"
       - name: Native Talemate real prompt rendering on reviewed scene
         working-directory: vendor/talemate

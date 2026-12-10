@@ -31,3 +31,13 @@ world, assets or ongoing time-passage integration. Not a general timeline
 or automatic semantic verification. Caller must be trusted, both engines
 quiescent, and restore into new isolated sessions. Hash is not authentication.
 Only synthetic data and fixture models; canon unchanged.
+
+## Guarded native world profile
+
+The cross-environment CI now applies the pinned directed-observations,
+foreground route guard, and location-observations patches before creating
+its Concordia packets. The actual human-input turn runs with RouteBinding
+already attached and without a movement permit; its player stays at the
+origin. The joint Talemate fixture verifies the native knowledge and movement
+policy markers. This verifies a nonmovement reviewed turn with the guarded
+runtime, not every possible action or a real model.
