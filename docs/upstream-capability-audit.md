@@ -1005,3 +1005,58 @@ private technical Notion for counts. No complete source capture,
 actual scene adjudication, real inventory reconstruction, canonical
 archive activation, real model or full world migration yet. Latest
 new test runs pending. Main, DB, Notion canon, PC and site unchanged.
+
+
+## 2026-12-11 — restored local cycle and reviewed native macro attachment
+
+All four required workflows for ca13e03e passed (Engine 48642999874,
+External 48642999979, Adventure 48643000169, Talemate 48642999939).
+The local synthetic migration rehearsal now passes NPC initiative,
+human turn, checkpoint restore with exact winning inner voice, and a
+second human turn. All four for 0b6f1fd4 also passed (Engine 48643251039,
+External 48643251169, Adventure 48643251197, Talemate 48643251105);
+the legacy historical Talemate perspective archive regression is
+qualified, not an actual canonical archive import.
+
+Read-only legacy database schema and model audit confirms that the
+political data are explicitly provisional normalized simulation
+resources, not census, treasury currency or army headcount. All
+eight current rows match their initial model counters. Legacy
+faction_tick advances in local 1440-minute intervals; original Deep
+Time fire_and_iron uses 25-year scenario ticks. Neither cadence nor
+stock units are automatically mapped to the other engine.
+
+0b96dc2d preserves initial and current political model counters
+separately, validates exact geography/source and requires a complete
+include/defer disposition for each polity. New native population,
+labor, yield and stock values must be independently specified in
+diagnostic units. The generated native map is not canonical geography.
+eae18d0e uses the pinned Deep Time scenario's existing overrides
+mechanism to replace the built-in polity roster with explicit specs,
+checks available recipes, goods, yields, exact roster and starting
+stocks, and persists the configuration for native restoration.
+38b8527d tests private source scope, counter distinctions, and review
+validation; Engine/External passed. bd34f97b adds real native economy
+cycles, conservation and restore regression. Adventure 48644667549
+failed at the data loader import; 474f0619 fixes the import to
+examples.deep_time.world.data (as in upstream game.py) and detaches
+the saved specs. Native repeat still pending.
+
+e500370c binds the reviewed native diagnostic profile and explicit
+cycle cadence to the exact integrated migration plan. 8d68f688 allows
+an opt-in macro attachment in local active rehearsal, synchronized
+explicitly at a stopped boundary, included in snapshot and checked
+against the exact review on restore. No implicit macro cycle in a
+snapshot, no omniscient macro report delivered to local NPCs, no
+canonical activation. 3093aa68 / e3de1c1c extend the synthetic local
+gameplay test with two reviewed diagnostic polities and checkpoint
+continuation of both layers. Engine/External passed e3de1c1c; latest
+native tests pending. No claim that the new joint macro/local cycle
+is qualified.
+
+Full actual capture, source-specific review and canonical activation
+still have not occurred. Actual economic units, political relations,
+population, geographic macro map and calendar rates remain unqualified;
+the new calibration is a test-only facility, not permission to invent
+those values. No real inference, DB writes, canonical changes, main,
+PC or site modifications.
