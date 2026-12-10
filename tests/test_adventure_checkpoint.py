@@ -54,7 +54,8 @@ class NativeCheckpointTests(unittest.TestCase):
             self.assertIn("watch_house",origin.exits.values())
             routes=RouteBinding(world,[Route("river_station","watch_house",15)],scope="synthetic")
             res=ResourceBinding(world,scope="synthetic",minutes_per_tick=60)
-            notices=NoticeBinding(world,[Channel(S,R,120)],scope="synthetic")
+            notices=NoticeBinding(world,[Channel(S,R,120)],scope="synthetic",
+                simulation=sim,recipient_entities={R:"Tarin"})
             macro=MacroBinding(world,scope="synthetic",minutes_per_cycle=60)
             res.ledger.deposit("fixture:mill","grain",5)
             res.ledger.add_link(Link("road","fixture:mill","fixture:town","grain",capacity=2,latency=2))
@@ -65,7 +66,9 @@ class NativeCheckpointTests(unittest.TestCase):
             routes.set_open("river_station","watch_house",False)
             saved_minute=world.clock_minutes
             saved_location=world.player_location_id
+            saved_memories=sim.roster.collect_all_entity_memories(sim.player_entity)
             saved_roster=sim.roster.get_state()
+            saved_queue=sim.observation_queue.get_all()
             checkpoint=capture(sim,resources=res,routes=routes,notices=notices,macro=macro,scope="synthetic")
             with tempfile.TemporaryDirectory() as tmp:
                 path=Path(tmp)/"checkpoint.json"
@@ -80,6 +83,8 @@ class NativeCheckpointTests(unittest.TestCase):
             self.assertEqual(set(other.roster.get_state()["live_entity_states"]),
                              set(saved_roster["live_entity_states"]))
             self.assertEqual(other.roster.get_state()["archived_memories"],saved_roster["archived_memories"])
+            self.assertEqual(other.roster.collect_all_entity_memories(other.player_entity),saved_memories)
+            self.assertEqual(other.observation_queue.get_all(),saved_queue)
             self.assertFalse(guard.routes[("river_station","watch_house")].open)
             self.assertEqual(stock.ledger.in_transit("grain"),2)
             self.assertEqual(inbox.received(R),"")
@@ -91,11 +96,28 @@ class NativeCheckpointTests(unittest.TestCase):
             other.ledger.advance_clock(60)
             global_world.sync()
             self.assertIn("prices",inbox.received(R))
+            target_queue=other.observation_queue.get_all()
+            marker="deep-time:fire_and_iron:econ.prices:"
+            self.assertEqual(sum(marker in x for x in target_queue["Tarin"]),1)
+            self.assertTrue(all(marker not in str(v) for n,v in target_queue.items() if n!="Tarin"))
+            self.assertNotIn(marker,str(sim.observation_queue.get_all()))
             self.assertEqual(global_world.cycle,3)
             self.assertEqual(world.clock_minutes,saved_minute)
             self.assertEqual(res.ledger.in_transit("grain"),2)
             self.assertEqual(macro.cycle,1)
             self.assertEqual(notices.received(R),"")
+            # Save again after actual delivery: preserve the unconsumed native
+            # observation without generating a second delivery on restore.
+            delivered=capture(other,resources=stock,routes=guard,notices=inbox,
+                              macro=global_world,scope="synthetic")
+            third=restore(delivered,factory=self.factory,scope="synthetic")
+            try:
+                self.assertEqual(third[0].observation_queue.get_all(),target_queue)
+                third[0].ledger.advance_clock(1)
+                self.assertEqual(sum(marker in x for x in third[0].observation_queue.get_all()["Tarin"]),1)
+            finally:
+                for binding in reversed(third[1:]): binding.close()
+                third[0].stop()
             # An edited checkpoint must not even instantiate a replacement.
             packet["packet"]["minute"]+=1
             with self.assertRaises(ValueError):
