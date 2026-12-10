@@ -35,6 +35,42 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
     embedder=embedder or adventure_prefab.default_embedder
     observation_key=components.observation.DEFAULT_OBSERVATION_COMPONENT_KEY
 
+    class PerceivedCueMemories(components.all_similar_memories.AllSimilarMemories):
+        """Use native private associative retrieval on actual recent cues.
+
+        Keep the original AllSimilarMemories type/state contract: Island's
+        EmotionalExperience requires it. No extra memory store or model
+        generated query summary that may erase a specific sensory detail.
+        """
+        def _make_pre_act_value(self):
+            memory=self.get_entity().get_component(
+                self._memory_component_key,type_=components.memory.AssociativeMemory)
+            tag=components.observation.OBSERVATION_TAG+" "
+            # Recent actual observations, not the global world journal, GM
+            # notes or a model's guesses about another character's motives.
+            recent=memory.retrieve_recent(limit=24)
+            cues=list(dict.fromkeys(m[len(tag):].strip()
+                for m in reversed(recent) if m.startswith(tag) and m[len(tag):].strip()))[:3]
+            limit=self._num_memories_to_retrieve
+            if not cues:
+                result=list(memory.retrieve_recent(limit=limit))
+            else:
+                # The newest cue has priority. Query independently so a
+                # meaningful old memory is not drowned in unrelated text.
+                groups=[list(memory.retrieve_associative(query=cue[:6000],limit=min(limit,6)))
+                        for cue in cues]
+                result=[]
+                seen=set()
+                for i in range(max(map(len,groups),default=0)):
+                    for group in groups:
+                        if i<len(group) and group[i] not in seen and len(result)<limit:
+                            seen.add(group[i])
+                            result.append(group[i])
+            text="\n".join(result)+"\n"
+            self._logging_channel({"Key":self.get_pre_act_label(),"Value":text,
+                                   "Query count":len(cues)})
+            return text
+
     class EmotionalAdventure(adventure_prefab.AdventureSimulation):
         def _seed_npcs_from_bible(self, authored):
             def build(record):
@@ -48,7 +84,7 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
                 for target,note in record.relationships.items():
                     bank.add(f"My relationship with {target}: {note}")
                 extra={
-                    "RelevantMemories":components.all_similar_memories.AllSimilarMemories(
+                    "RelevantMemories":PerceivedCueMemories(
                         model=model,components=[observation_key],num_memories_to_retrieve=12),
                     "WorkingMemory":PeriodicWorkingMemory(
                         model=model,components=[observation_key,"RelevantMemories"],
