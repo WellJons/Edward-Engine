@@ -130,6 +130,30 @@ def verify(data,proposal):
             memory=agent.get_component(DEFAULT_MEMORY_COMPONENT_KEY)
             items=current_developments(memory)
             assert len(items)==1 and "More willing to try the technique." in items[0]
+            new_brief=prepare(developed["world"],actor=actor,
+                reviewed_hashes={kw["source_id"]:digest(brief["packet"]["sources"][0])},
+                reviewer="fixture: subsequent context",scope="synthetic")["packet"]
+            assert new_brief["prior_development"][0]["interpretation"]=="More willing to try the technique."
+            assert new_brief["own_identity"]["traits"]
+            # Mera has no physical profile, but witnessed an independently
+            # reviewed local event; mere co-location is not enough for Tarin.
+            from integrations.adventure_emotions import queue_reviewed_turning_point
+            cw=changed[0].ledger
+            witness=cw.append_narrative_entry(kind="scene_resolution",actor=cw.player_name,
+                text="Fixture: an impossible light appears over the ferry.",location_id=cw.player_location_id)
+            queue_reviewed_turning_point(changed[0],event_id=witness["id"],source_hash=digest(_entry(witness)),
+                viewer="Mera",kind="extraordinary",evidence="fixture: personally witnessed",scope="synthetic")
+            witnessed=snapshot(changed)
+            kwargs=dict(reviewed_hashes={witness["id"]:digest(_entry(witness))},reviewer="fixture: witnessed",scope="synthetic")
+            mera=prepare(witnessed,actor="Mera",**kwargs)["packet"]
+            assert not mera["abilities"] and mera["own_identity"]["traits"]
+            assert not mera["prior_development"]
+            try:
+                prepare(witnessed,actor=actor,**kwargs)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Mere co-location granted personal development source")
             assert "fixture: independent" not in items[0]
             assert DEVELOPMENT_TAG not in str(roster_manager.extract_entity_memories(changed[0].roster.get_live_entity("Mera")))
             assert DEVELOPMENT_TAG not in str(roster_manager.extract_entity_memories(changed[0].player_entity))
