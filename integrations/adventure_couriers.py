@@ -100,6 +100,7 @@ class CourierBinding:
             target=self.notices.recipient_entity(recipient)
             a,b,z=(self._npc(x) for x in (author,courier,target))
             if (a is None or b is None or z is None or len({author,courier,target})!=3
+                or any(n.tier.value=="dead" for n in (a,b,z))
                 or a.location_id!=b.location_id or a.location_id.startswith(PREFIX)
                 or self.holds(courier) or courier in self.journeys.pending()):
                 raise ValueError("Distinct NPCs and actual briefing contact required")
@@ -134,6 +135,7 @@ class CourierBinding:
             return False
         courier,target=self._npc(m.courier),self._npc(m.target)
         return (courier is not None and target is not None
+                and courier.tier.value!="dead" and target.tier.value!="dead"
                 and courier.location_id==target.location_id==m.destination
                 and not m.destination.startswith(PREFIX))
 
