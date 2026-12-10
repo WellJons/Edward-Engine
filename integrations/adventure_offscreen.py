@@ -297,7 +297,7 @@ def _political_plan(world,beat,source,location):
 
 
 def _apply_political(world,plan,beat):
-    if plan["kind"] in ("succession","agreement_offer","agreement_answer"):
+    if plan["kind"] in ("succession","agreement_offer","agreement_answer","agreement_repudiation"):
         return political_rules.apply(world,plan,beat)
     if plan["kind"] in ("control_handover","control_displacement"):
         faction,asset=plan["faction"],plan["asset"]
@@ -462,7 +462,7 @@ def choose(director,npc):
             # Bind every offered authored opportunity by immutable digest.
             # No additional saved state, no unoffered action authority.
             pool=pool[:4]
-            descriptions="; ".join(f"{b.id}: {b.beat}" for b in pool)
+            descriptions="; ".join(f"{b.id}: {political_rules.choice_text(b)}" for b in pool)
             choices=" or ".join(f"EXECUTE {b.id}" for b in pool)
             return ScopedWarmMove(kind="storylet",storylet=pool[0],
                 actor=current.name,location=current.location_id,
