@@ -6,7 +6,7 @@ trusted adjudication boundary, not a damage formula or model tool.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass,asdict,replace
+from dataclasses import dataclass,asdict,replace,field
 import math
 import json
 import hashlib
@@ -367,6 +367,7 @@ class NpcPhysicalProposal:
     place:str
     minute:int
     condition_sha256:str
+    binding:object=field(repr=False,compare=False)
 
 
 def _choice_boundary(bound,actor,target,allowed):
@@ -436,7 +437,7 @@ def propose_npc_physical_attempt(sim,*,actor,target,allowed,scope):
             or sim.roster.get_live_entity(actor) is not npc
             or _choice_boundary(bound,actor,target,allowed)!=boundary):
             raise ValueError("Stale physical choice; restore stopped boundary")
-        return NpcPhysicalProposal(actor,target,allowed,eligible,selected,place,minute,digest)
+        return NpcPhysicalProposal(actor,target,allowed,eligible,selected,place,minute,digest,bound)
 
 
 def execute_npc_physical_proposal(bound,proposal,*,id,evidence):
@@ -447,6 +448,8 @@ def execute_npc_physical_proposal(bound,proposal,*,id,evidence):
     """
     if not isinstance(bound,PhysicalBinding) or not isinstance(proposal,NpcPhysicalProposal):
         raise TypeError("Expected reviewed synthetic physical proposal")
+    if proposal.binding is not bound:
+        raise ValueError("Proposal belongs to a different physical session")
     if not _identity(id) or not _text(evidence):
         raise ValueError("Attempt identity and evidence required")
     with bound.world.lock:
