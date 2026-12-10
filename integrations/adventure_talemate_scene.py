@@ -149,7 +149,10 @@ def review_draft(envelope,draft,*,reviewed_hash,evidence,scope):
     p=checked_turn(envelope)
     keys={"scope","run_id","revision","context_hash","player_action","blocks",
           "status","world_changed","history_committed"}
-    if (not isinstance(draft,dict) or set(draft)!=keys or digest(draft)!=reviewed_hash
+    if (not isinstance(draft,dict) or set(draft) not in (keys,keys|{"history_hash"})
+        or ("history_hash" in draft and (not isinstance(draft["history_hash"],str)
+            or not re.fullmatch(r"[a-f0-9]{64}",draft["history_hash"])))
+        or digest(draft)!=reviewed_hash
         or draft["scope"]!=scope or draft["run_id"]!=p["run_id"]
         or draft["revision"]!=p["revision"] or draft["context_hash"]!=envelope["hash"]
         or draft["player_action"]!=p["action"]["text"]
@@ -185,6 +188,8 @@ def approved_readout(pair,receipt):
     if review_draft(turn,r["draft"],reviewed_hash=r["draft_hash"],
                     evidence=r["evidence"],scope=r["scope"])!=receipt:
         raise ValueError("Narrative approval does not match latest saved turn")
+    if "history_hash" in r["draft"] and r["draft"]["history_hash"]!=digest(data["turns"][:-1]):
+        raise ValueError("Narrative history does not match approved prior turns")
     return {"scope":"synthetic","status":"approved_readout","pair_sha256":pair["sha256"],
             "revision":turn["packet"]["revision"],"player_action":r["draft"]["player_action"],
             "blocks":copy.deepcopy(r["draft"]["blocks"])}
