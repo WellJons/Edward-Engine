@@ -1,0 +1,126 @@
+"""Native Talemate renderer in its own Python environment (synthetic only).
+
+Input is the reviewed viewer-visible turn, never the full world or private
+NPC memory. No game loop, persistence, retrieval, remote client or real
+scene configuration. The result remains a draft.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+from core.turns import digest
+from integrations.adventure_talemate_scene import checked_turn,draft_turn
+from integrations.concordia_local import local_endpoint,_tag
+
+
+async def render_isolated(turn,*,client):
+    from talemate import instance
+    from talemate.tale_mate import Scene,Player
+    from talemate.character import Character
+    from talemate.context import ActiveScene
+    from talemate.agents.narrator import NarratorAgent
+    from talemate.agents.editor import EditorAgent
+    from talemate.agents.conversation import ConversationAgent
+    p=checked_turn(turn)
+    # The upstream context_history delegates to a summarizer, and the
+    # narrator has a RAG mixin. There is deliberately no other source in
+    # this worker. Disable these paths rather than mock a private database.
+    class ViewerScene(Scene):
+        def context_history(self,budget=8192,**kwargs):
+            return []
+    class ViewerNarrator(NarratorAgent):
+        async def rag_build(self,*args,**kwargs):
+            return []
+    scene=ViewerScene()
+    scene.name="Diagnostic viewer"
+    scene.description="Grounded fantasy. Only the supplied reviewed observations are available."
+    scene.context=scene.description
+    scene.perspectives.default="Second person limited to sensory observations. Do not choose for the player."
+    scene.intent_state.phase=None
+    scene._agent_settings_opted_out=True
+    character=Character(name=p["viewer"],is_player=True)
+    actor=Player(character=character,agent=None)
+    actor.scene=scene
+    scene.actors.append(actor)
+    scene.character_data[character.name]=character
+    scene.active_characters.append(character.name)
+    narrator=ViewerNarrator(client=client)
+    narrator.scene=scene
+    narrator.actions["generation_override"].config["instructions"].value=(
+        "Use natural Russian, from the player's limited perspective. Preserve "
+        "all facts and dialogue; do not introduce new actions or outcomes.")
+    editor=EditorAgent(client=client)
+    editor.scene=scene
+    editor.actions["fix_exposition"].enabled=False
+    conversation=ConversationAgent(client=client)
+    conversation.scene=scene
+    previous=instance.AGENTS.copy()
+    try:
+        # Worker is single-use, no other active scene or generation.
+        instance.AGENTS.clear()
+        instance.AGENTS.update(narrator=narrator,editor=editor,conversation=conversation)
+        with ActiveScene(scene):
+            result=await draft_turn(turn,narrator=narrator,isolated_scene=scene,scope="synthetic")
+        if scene.history or scene.archived_history or scene.filename:
+            raise RuntimeError("Renderer attempted to persist or advance scene")
+        return result
+    finally:
+        instance.AGENTS.clear()
+        instance.AGENTS.update(previous)
+
+
+async def render_local(turn,*,model,max_context=8192):
+    from talemate.config import state
+    from talemate.config.schema import Config
+    from talemate.client.ollama import OllamaClient,ClientConfig
+    if type(max_context) is not int or not 2048<=max_context<=32768:
+        raise ValueError("Invalid local diagnostic context size")
+    model=_tag(model)
+    endpoint=local_endpoint()
+    name="edward-diagnostic-narrator"
+    # Never load the user's actual config or existing scenes. Use original
+    # client settings and generation implementation, with a transient config.
+    with tempfile.TemporaryDirectory(prefix="edward-narrator-") as directory:
+        old_config,old_file=state.CONFIG,state.CONFIG_FILE
+        state.CONFIG_FILE=Path(directory)/"config.yaml"
+        state.CONFIG=Config()
+        try:
+            state.CONFIG.clients[name]=ClientConfig(type="ollama",name=name,
+                model=model,api_url=endpoint,enabled=True,
+                max_token_length=max_context,api_handles_prompt_template=True,
+                retry_empty_response=0,retry_rate_limit=0)
+            client=OllamaClient(name=name)
+            return await render_isolated(turn,client=client)
+        finally:
+            state.CONFIG,state.CONFIG_FILE=old_config,old_file
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model",required=True)
+    parser.add_argument("--input",required=True,help="Reviewed turn JSON only")
+    parser.add_argument("--out",required=True)
+    parser.add_argument("--max-context",type=int,default=8192)
+    parser.add_argument("--timeout",type=int,default=180)
+    args=parser.parse_args()
+    if not 1<=args.timeout<=1800:
+        parser.error("Invalid timeout")
+    turn=json.loads(Path(args.input).read_text(encoding="utf-8"))
+    checked_turn(turn)
+    with contextlib.redirect_stdout(sys.stderr):
+        result=asyncio.run(asyncio.wait_for(render_local(turn,model=args.model,
+            max_context=args.max_context),timeout=args.timeout))
+    path=Path(args.out)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with path.open("x",encoding="utf-8") as file:
+        json.dump(result,file,ensure_ascii=False,allow_nan=False)
+    print(json.dumps({"status":"needs_review","draft_hash":digest(result)},ensure_ascii=False))
+
+
+if __name__=="__main__":
+    main()
