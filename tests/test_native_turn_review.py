@@ -1179,9 +1179,10 @@ class NativeTurnReviewTests(unittest.TestCase):
         s=initial(actions)
         fork=None
         try:
-            # First execute a genuine human-input turn through Adventure.
-            public=turn(s,FIRST,actions)
+            # Prepare actual local parties before the world clock starts
+            # their routines; never teleport an NPC already in transit.
             s=self._local_political_fixture(session=s)
+            public=turn(s,FIRST,actions)
             sim,resources,routes,_,_=s
             w=sim.ledger
             terms,key,h=self._install_local_agreement(s,"bribe")
