@@ -243,7 +243,15 @@ class RouteBinding:
         from integrations.adventure_offscreen import advance_timed
         if director._ledger is not self.world or self._closed:
             raise RouteViolation("Mismatched timed director")
-        return advance_timed(director)
+        try:
+            return advance_timed(director)
+        except Exception:
+            # Even if the native caller catches an exception, do not allow
+            # publication of a partially mutated candidate.
+            with self.world.lock:
+                self._last_rejection={"actor":"StoryDirector","reason":"Timed resolution failed",
+                                      "minute":self.world.clock_minutes}
+            raise
 
     def choose_warm(self,director,npc):
         from integrations.adventure_offscreen import choose
@@ -255,7 +263,13 @@ class RouteBinding:
         from integrations.adventure_offscreen import resolve
         if director is None or director._ledger is not self.world or self._closed:
             raise RouteViolation("Mismatched offscreen director")
-        return resolve(director,actor,move,action,location)
+        try:
+            return resolve(director,actor,move,action,location)
+        except Exception:
+            with self.world.lock:
+                self._last_rejection={"actor":actor,"reason":"Offscreen resolution failed",
+                                      "minute":self.world.clock_minutes}
+            raise
 
     def snapshot_routes(self):
         with self.world.lock:
