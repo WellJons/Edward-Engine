@@ -257,7 +257,7 @@ def stage_no_development(base,agenda,*,choice,reason,reviewer,scope,factory=None
         close(session)
 
 
-def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=None):
+def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=None,max_minutes=60):
     """Bounded private multi-step chain; caller owns independent review.
 
     The callback receives exact private candidate and current checkpoint
@@ -272,6 +272,7 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
     from integrations.adventure_talemate_checkpoint import match_journal_extension
     if (scope!="synthetic" or boundary not in ("continue_world","player_decision","successor_choice")
         or type(limit) is not int or not 1<=limit<=8 or not callable(review)
+        or type(max_minutes) is not int or not 1<=max_minutes<=1440
         or not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>256):
         raise ValueError("Bounded independently reviewed synthetic sequence required")
     current=copy.deepcopy(base)
@@ -354,6 +355,15 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
         added=match_journal_extension(old_log,new_log) if old_log else new_log
         if any(e["kind"]=="player_action" for e in added):
             raise ValueError("Sequence cannot invent a human action")
+        if new["minute"]-base["packet"]["minute"]>max_minutes:
+            status="time_budget_exhausted"
+            pending=candidate
+            # The speculative step was not accepted into the chain.
+            if kind in ("commander_initiative","local_initiative"):
+                count=len(approved["packet"]["visible"])
+                if count:
+                    del visible[-count:]
+            break
         dead=any(x["actor"]==new["player"] for x in (new.get("physical") or {}).get("deaths",[]))
         boundary=decision["boundary"]
         if dead:
@@ -369,4 +379,5 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             break
     return _seal({"scope":scope,"base":base["sha256"],"world":current,
         "steps":steps,"visible":visible,"pending":pending,"status":status,
+        "max_minutes":max_minutes,
         "boundary":boundary,"publication_allowed":False})
