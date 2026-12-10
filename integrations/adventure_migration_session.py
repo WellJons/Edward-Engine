@@ -191,7 +191,7 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
         for key in ("player_name","clock_minutes","player_location_id","player_inventory","player_status",
                     "locations","npcs","world_facts","narrative_log","story"):
             if _json(actual[key])!=_json(saved[key]):
-                raise ValueError("Local native restore changed "+key)
+                raise ValueError("Local native restore changed "+_first_difference(saved[key],actual[key],key))
         wanted=native["entities"][p["player"]]["components"]["context_components"][DEFAULT_MEMORY_COMPONENT_KEY]
         if _json(sim.player_entity.get_component(DEFAULT_MEMORY_COMPONENT_KEY).get_state())!=_json(wanted):
             raise ValueError("Local native human memory differs")
@@ -208,3 +208,22 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
             b.close()
         sim.stop()
         raise
+
+
+def _first_difference(expected,actual,path):
+    """Report only the first differing field, without leaking private text."""
+    if type(expected)!=type(actual):
+        return path+".type"
+    if isinstance(expected,dict):
+        if set(expected)!=set(actual):
+            return path+".keys"
+        for k in sorted(expected):
+            if expected[k]!=actual[k]:
+                return _first_difference(expected[k],actual[k],path+"."+k)
+    elif isinstance(expected,list):
+        if len(expected)!=len(actual):
+            return path+".length"
+        for n,(a,b) in enumerate(zip(expected,actual)):
+            if a!=b:
+                return _first_difference(a,b,path+"["+str(n)+"]")
+    return path
