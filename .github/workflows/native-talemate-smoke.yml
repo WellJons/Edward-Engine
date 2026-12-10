@@ -18,6 +18,10 @@ on:
       - scripts/external_engines.py
       - 'tests/native_talemate_*.py'
       - 'tests/test_adventure_*.py'
+      - tests/test_canon_migration_history.py
+      - tests/test_canon_migration_mapping.py
+      - integrations/canon_migration_history.py
+      - integrations/canon_migration_player.py
       - tests/test_native_turn_review.py
       - tests/test_native_session_launcher.py
       - external-engines.lock.json
@@ -89,7 +93,7 @@ jobs:
           EDWARD_PAIRED_OUTPUT: "${{ runner.temp }}/native-paired.json"
         run: |
           cp ../../tests/native_talemate_checkpoint.py tests/test_edward_native_checkpoint.py
-          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_checkpoint.py
+          PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_checkpoint.py
       - name: Restore paired world in independent Concordia process and finish journey
         run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_joint_restore --input "${{ runner.temp }}/native-paired.json"
       - name: Produce actual physical courier receipt
