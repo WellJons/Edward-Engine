@@ -45,7 +45,7 @@ def capture(sim, *, resources, routes, notices, macro, scope):
         macro_state=macro.snapshot()
         res=resources.snapshot()
         native=sim.make_checkpoint_data()
-        saved_world=native["game_masters"][sim.game_master.name]["components"][DEFAULT_WORLD_LEDGER_COMPONENT_KEY]
+        saved_world=native["game_masters"][sim.game_master.name]["components"]["context_components"][DEFAULT_WORLD_LEDGER_COMPONENT_KEY]
         if saved_world["clock_minutes"]!=world.clock_minutes:
             raise ValueError("Native local checkpoint clock mismatch")
         if res["world"]["clock_minutes"]!=world.clock_minutes:
@@ -113,7 +113,7 @@ def restore(checkpoint, *, factory, scope):
         if sim.ledger.player_name!=packet["player"]:
             raise ValueError("Fresh player identity differs")
         native=packet["native_adventure"]
-        saved_world=native["game_masters"][sim.game_master.name]["components"][DEFAULT_WORLD_LEDGER_COMPONENT_KEY]
+        saved_world=native["game_masters"][sim.game_master.name]["components"]["context_components"][DEFAULT_WORLD_LEDGER_COMPONENT_KEY]
         if saved_world["clock_minutes"]!=packet["minute"] or saved_world["player_name"]!=packet["player"]:
             raise ValueError("Native local checkpoint identity/time differs")
         sim.load_from_checkpoint(native)
