@@ -156,7 +156,33 @@ def _player_death(packet):
                  if d["actor"]==packet["player"]),None)
 
 
-def advance_world_step(sim,*,actor=None,minutes=None,scope):
+def next_local_initiative(sim,*,scope):
+    """Choose only the next actual active NPC, not what that NPC decides.
+
+    A pending addressed or personally salient observation gets priority;
+    otherwise prefer the least recently active local HOT actor.
+    The director must still review whether a human decision is due before
+    invoking this scheduling path. Never activate an unknown character.
+    """
+    from examples.adventure.adventure_prefab import AdventureSimulation
+    from integrations.adventure_emotions import SALIENT_TAG
+    from integrations.adventure_physical import deceased
+    if scope!="synthetic" or not isinstance(sim,AdventureSimulation) or sim.is_turn_busy():
+        raise ValueError("Expected stopped native world")
+    w=sim.ledger
+    pending=sim.observation_queue.get_all()
+    candidates=[r for r in w.npcs_at_location(w.player_location_id)
+        if r.tier.value=="hot" and sim.roster.get_live_entity(r.name) is not None
+        and not deceased(w,r.name)]
+    if not candidates or deceased(w,w.player_name):
+        raise ValueError("No living local encounter initiative")
+    def priority(r):
+        salient=any(x.startswith(SALIENT_TAG+" ") for x in pending.get(r.name,[]))
+        return (not salient,not r.directly_addressed,r.last_active_tick,r.name)
+    return min(candidates,key=priority).name
+
+
+def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,scope):
     """Run one native world decision without consuming a human input.
 
     Trusted director selects the next actual NPC or time boundary. Use the
@@ -169,7 +195,8 @@ def advance_world_step(sim,*,actor=None,minutes=None,scope):
     from concordia.components.game_master import make_observation
     from concordia.typing import entity
     if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
-        or (actor is None)==(minutes is None) or sim.is_turn_busy()):
+        or type(local_initiative) is not bool
+        or sum((actor is not None,minutes is not None,local_initiative))!=1 or sim.is_turn_busy()):
         raise ValueError("Expected one stopped synthetic world step")
     w=sim.ledger
     routes=getattr(w,"_edward_route_binding",None)
@@ -178,6 +205,8 @@ def advance_world_step(sim,*,actor=None,minutes=None,scope):
         or (routes.physical is not None and
             (routes.physical._permit is not None or routes.physical._response_permit is not None))):
         raise ValueError("Unresolved world or player decision")
+    if local_initiative:
+        actor=next_local_initiative(sim,scope=scope)
     before=sim.player_steps_completed
     log=w.get_narrative_log()
     last=log[-1]["id"] if log else 0
@@ -207,6 +236,13 @@ def advance_world_step(sim,*,actor=None,minutes=None,scope):
             prompt=(f"You are {actor} at {loc}. Act on your own goal: {rec.goal}. "
                     "Take one meaningful next action or speak first, using only what you personally "
                     "know. You may initiate disagreement, news, a demand or an opportunity. "
+                    "Do not wait for a question if your own purpose requires speaking or acting now. "
+                    "If recognition or introduction matters, reveal your immediate purpose, rank or identity "
+                    "through behavior, dialogue or another person's actual address, not a character dossier. "
+                    "Keep private motives, traits, secrets and unobserved facts private. Use your established "
+                    "communication mode. A personally witnessed impossible event, serious threat or loss may "
+                    "change your risk assessment, belief, plans and relationships; respond according to your "
+                    "own history, not generic praise, mandatory fear, or compulsory agreement. "
                     "Do not invent anyone else's action, thoughts, reaction, or a confirmed physical outcome.")
         # Native directed observations, not the private world checkpoint.
         comp=sim.game_master.get_component(make_observation.DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY)

@@ -6,6 +6,66 @@ no second agent, personality formula, clock, memory bank or action engine.
 """
 from __future__ import annotations
 
+SALIENT_TAG="[reviewed personal turning point]"
+SALIENT_KINDS=("extraordinary","danger","loss","revelation","relationship")
+
+def queue_reviewed_turning_point(sim,*,event_id,source_hash,viewer,kind,evidence,scope):
+    """Mark a personally witnessed, already reviewed source as consequential.
+
+    Trusted director attests that the exact source text was actually
+    perceived and understood to that extent by this NPC. Co-location
+    alone is not evidence; this is NOT a combat or revelation resolver.
+    Use the native directed queue and native memory; the private journal
+    receipt makes replay idempotent while the source remains retained.
+    No prescribed emotion, allegiance, or omniscient audience.
+    """
+    import json
+    from core.turns import digest
+    from integrations.adventure_talemate_scene import _entry
+    from integrations.adventure_physical import deceased
+    from examples.adventure.adventure_prefab import AdventureSimulation
+    if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
+        or type(event_id) is not int or event_id<1
+        or not isinstance(viewer,str) or not viewer.strip() or viewer.strip().lower()=="all"
+        or kind not in SALIENT_KINDS or not isinstance(evidence,str)
+        or not 1<=len(evidence.strip())<=2000 or sim.is_turn_busy()):
+        raise ValueError("Explicit stopped, reviewed personal perception required")
+    w=sim.ledger
+    with w.lock:
+        log=w.get_narrative_log()
+        sources=[_entry(e) for e in log if e["id"]==event_id]
+        if (len(sources)!=1 or sources[0]["kind"] not in ("scene_resolution","npc_resolution","revelation")
+            or digest(sources[0])!=source_hash or len(sources[0]["text"])>2500):
+            raise ValueError("Exact retained, reviewed visible event required")
+        source=sources[0]
+        record=w.get_npc(viewer)
+        if record is None or record.name!=viewer or deceased(w,viewer):
+            raise ValueError("Expected living individual NPC witness")
+        packet={"viewer":viewer,"source_id":event_id,"source_hash":source_hash,
+                "kind":kind,"evidence":evidence}
+        for e in log:
+            if e["kind"]!="salience_review" or e["actor"]!=viewer:
+                continue
+            old=json.loads(e["text"])
+            if old["source_id"]==event_id:
+                if old!=packet:
+                    raise ValueError("Conflicting reviewed perception replay")
+                return old
+        if (source["tick"]!=w.tick or source["clock"]!=w.format_clock()
+            or record.location_id!=source["location_id"]
+            or record.location_id.startswith("edward_transit_")):
+            raise ValueError("Witness not at actual event boundary")
+        # No private reviewer rationale or global truth is included in the
+        # NPC observation. No automatic transfer to other actors.
+        message=(f"{SALIENT_TAG} {kind}; personally witnessed at {source['clock']}: "
+                 +source["text"].replace("\n\n\n","\n"))
+        sim.observation_queue.add(viewer,message,())
+        w.append_narrative_entry(kind="salience_review",actor=viewer,
+            text=json.dumps(packet,ensure_ascii=False,sort_keys=True),
+            location_id=record.location_id)
+        return packet
+
+
 EMOTIONAL_KEYS=("RelevantMemories","WorkingMemory","EmotionalExperience",
                 "EmotionalExpression","SelfPerception")
 
@@ -66,9 +126,19 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
                         if i<len(group) and group[i] not in seen and len(result)<limit:
                             seen.add(group[i])
                             result.append(group[i])
-            text="\n".join(result)+"\n"
+            # Important witnessed events must survive routine-memory churn,
+            # even if the latest cue has weak lexical/vector similarity.
+            # Reserve at most three personal observations; do not read the
+            # global journal or other actors' memories during inference.
+            marked=list(dict.fromkeys(memory.scan(
+                lambda m:m.startswith(tag+SALIENT_TAG+" "))))[-3:]
+            stable=memory.scan(lambda m:m.startswith("Own temperament and voice: "))
+            ordinary=[m for m in result if m not in marked and m not in stable]
+            identity=stable[-1:]  # existing native persona, not a second profile
+            kept=identity+marked+ordinary[:max(0,limit-len(identity)-len(marked))]
+            text="\n".join(kept)+"\n"
             self._logging_channel({"Key":self.get_pre_act_label(),"Value":text,
-                                   "Query count":len(cues)})
+                                   "Query count":len(cues),"Personal turning points":len(marked)})
             return text
 
     class EmotionalAdventure(adventure_prefab.AdventureSimulation):
@@ -77,6 +147,8 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
                 # Existing individual associative memory, not a second ESA bank.
                 bank=AssociativeMemoryBank(sentence_embedder=embedder)
                 bank.add(f"{record.name}'s goal: {record.goal}")
+                bank.add(f"Own temperament and voice: {record.traits}. Own role: {record.role_summary}.")
+
                 if record.wound:
                     bank.add(f"Personal wound: {record.wound}")
                 if record.secret:
