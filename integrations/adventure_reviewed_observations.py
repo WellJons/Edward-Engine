@@ -28,15 +28,48 @@ class ReviewedObservations:
             or getattr(self.queue,"_edward_review",None) is not None):
             raise ValueError("Native queue must have no fallback or observation rewriter")
         self._native_add=self.queue.add
+        self._native_play=sim.play
         self._lock=threading.RLock()
         self._pending=[]
         self._next=1
         self._closed=False
         self._names={sim.ledger.player_name,*sim.ledger.all_npcs()}
+        self._locations={n:sim.ledger.get_npc(n).location_id for n in sim.ledger.all_npcs()}
+        self._player_location=sim.ledger.player_location_id
+        self.validate_approved_queue()
         # Keep the already reviewed initial queue exactly as supplied by
         # reviewed_resume. Only future native queue.add calls are held.
         self.queue._edward_review=self
         self.queue.add=self._capture
+        # Native play may execute several agents before returning to the
+        # director. In this fixed diagnostic mode that would skip reviews.
+        sim.play=self._blocked_play
+
+    def _blocked_play(self,*args,**kwargs):
+        raise ValueError("Reviewed diagnostic queue requires single stopped world steps, not automatic play")
+
+    def validate_approved_queue(self):
+        q=self.queue.get_all()
+        for name,events in q.items():
+            if name not in self._names or not isinstance(events,list) or any(
+                not isinstance(e,str) or not e.strip() for e in events):
+                raise ValueError("Unexpected approved native observation queue")
+            if name==self.sim.ledger.player_name and any(_contains_identity(e,a)
+                for e in events for a in self.policy["hidden"]):
+                raise ValueError("Undisclosed identity in approved native observation queue")
+        return q
+
+    def require_reviewed_boundary(self):
+        if self._closed or self.sim.is_turn_busy():
+            raise ValueError("Expected stopped observation-review boundary")
+        with self._lock:
+            if self._pending:
+                raise ValueError("Review pending observations before another native world step")
+            if (self.sim.ledger.player_location_id!=self._player_location
+                or set(self.sim.ledger.all_npcs())!=set(self._locations)
+                or any(self.sim.ledger.get_npc(n).location_id!=loc for n,loc in self._locations.items())):
+                raise ValueError("Encounter placement changed; fresh source review required")
+            self.validate_approved_queue()
 
     def _capture(self,entity_name,event,player_names):
         if not isinstance(entity_name,str) or not isinstance(event,str) or not event.strip():
@@ -129,4 +162,5 @@ class ReviewedObservations:
             if not self._closed:
                 self.queue.add=self._native_add
                 self.queue._edward_review=None
+                self.sim.play=self._native_play
                 self._closed=True
