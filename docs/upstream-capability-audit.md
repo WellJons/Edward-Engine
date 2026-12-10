@@ -543,3 +543,49 @@ native simulation with correct GM/scheduler/roster/bus, old archive
 segment continuity, actual same-world playable successor turn, real
 model qualification and canon migration. No live story, main, DB, PC
 or site modifications.
+
+
+## 2026-12-11 — restricted native same-world successor session and archive boundary
+
+Structural control history and projected physical restore e5544cf3 passed
+all four required workflows: Engine 48629349483, External 48629349564,
+Native Adventure 48629349535, Native Talemate 48629349676.
+
+c0eba138 extends the diagnostic factory to build the actual selected
+human name, omitting that identity from initial NPC seeds. 808715fc
+adds migrate(): fresh native identity-bound PlayerEntity/GM construction,
+then existing combined checkpoint restore using the exact reviewed
+ledger projection, original other NPC state, original world clock,
+stock, routes, notices, macro and physical history. The selected NPC is
+removed from the AI roster, the deceased actor retained as terminal
+identity, the old stop flag cleared, and old player-specific pending
+observations/access removed. Only the successor's actual saved memory
+is installed into the human entity. No inherited human action or old
+player component state. The original source checkpoint remains intact.
+The function verifies preserved state before returning a stopped session.
+
+First qualification is intentionally restricted: co-located HOT actor,
+fixture model, no unresolved physical encounters, no active
+player-specific clues/knowledge journal/inner voices/faction standing,
+no incompatible custody/travel policy or pending scheduler work for
+the affected identities. Remote/cold active control, per-character
+story knowledge and faction standing migration are separate work;
+the prior detached cold memory path remains valid. No claim that this
+works for an arbitrary canonical world.
+
+8156a990 adds actual native human play, verified new actor and source
+view, protected personal memory, conserved resources and subsequent
+restore tests. 8cb47e11/cd77339e seal the exact terminal-to-successor
+boundary and optionally reference the validated former paired archive;
+retired inventory and successor NPC identity/emotional state remain in
+a private manifest, not narrator input. New segment source validation
+requires preserved journal overlap and the exact migrated boundary;
+former player turns cannot be attributed to the new actor.
+eb55630c exercises the segment validation in the native test.
+This is not yet a full cumulative native Talemate segment writer.
+
+Engine/External passed 8156a990, Engine passed eb55630c at the time
+of this record. Actual native same-world turn qualification pending.
+No main, live DB, PC, site or canon edits. Next: resolve any native CI
+failures, then qualify real model and broader migration/canon mapping
+rather than adding unneeded standalone mechanics.
