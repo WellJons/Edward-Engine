@@ -136,3 +136,55 @@ async def draft_turn(envelope, *, narrator, isolated_scene, scope):
             "context_hash":envelope["hash"],"player_action":p["action"]["text"],
             "blocks":blocks,"status":"needs_review","world_changed":False,
             "history_committed":False}
+
+
+def review_draft(envelope,draft,*,reviewed_hash,evidence,scope):
+    """Trusted semantic review of exact narrative, never automatic publication.
+
+    The native source archive stays authoritative. This receipt is the
+    player-facing prose only; no independent action, world or time update.
+    """
+    if scope!="synthetic" or not isinstance(evidence,str) or not evidence.strip() or len(evidence)>2000:
+        raise ValueError("Explicit synthetic narrative review required")
+    p=checked_turn(envelope)
+    keys={"scope","run_id","revision","context_hash","player_action","blocks",
+          "status","world_changed","history_committed"}
+    if (not isinstance(draft,dict) or set(draft)!=keys or digest(draft)!=reviewed_hash
+        or draft["scope"]!=scope or draft["run_id"]!=p["run_id"]
+        or draft["revision"]!=p["revision"] or draft["context_hash"]!=envelope["hash"]
+        or draft["player_action"]!=p["action"]["text"]
+        or draft["status"]!="needs_review" or draft["world_changed"] is not False
+        or draft["history_committed"] is not False
+        or not isinstance(draft["blocks"],list) or len(draft["blocks"])!=len(p["consequences"])):
+        raise ValueError("Changed or unrelated native narrative draft")
+    for e,b in zip(p["consequences"],draft["blocks"]):
+        if (not isinstance(b,dict) or set(b)!={"id","kind","text","verbatim"}
+            or b["id"]!=e["id"] or b["kind"]!=e["kind"]
+            or b["verbatim"] is not (e["kind"]=="npc_resolution")
+            or not isinstance(b["text"],str) or not b["text"].strip() or len(b["text"])>16000
+            or (b["verbatim"] and b["text"]!=e["text"])):
+            raise ValueError("Narrative changed native action or consequence identity")
+    # Hash is a binding, not a proof of semantic equivalence. Trusted director
+    # must independently confirm no invented outcome, hidden thought or Ed action.
+    import copy
+    packet={"scope":scope,"turn_hash":envelope["hash"],"draft_hash":reviewed_hash,
+            "evidence":evidence,"draft":copy.deepcopy(draft)}
+    return {"packet":packet,"hash":digest(packet)}
+
+
+def approved_readout(pair,receipt):
+    """Only provide approved prose matching the latest sealed native pair."""
+    from integrations.adventure_talemate_checkpoint import validate_session
+    import copy
+    data=validate_session(pair)
+    if (not isinstance(receipt,dict) or set(receipt)!={"packet","hash"}
+        or digest(receipt["packet"])!=receipt["hash"]):
+        raise ValueError("Narrative approval integrity mismatch")
+    r=receipt["packet"]
+    turn=data["turns"][-1]
+    if review_draft(turn,r["draft"],reviewed_hash=r["draft_hash"],
+                    evidence=r["evidence"],scope=r["scope"])!=receipt:
+        raise ValueError("Narrative approval does not match latest saved turn")
+    return {"scope":"synthetic","status":"approved_readout","pair_sha256":pair["sha256"],
+            "revision":turn["packet"]["revision"],"player_action":r["draft"]["player_action"],
+            "blocks":copy.deepcopy(r["draft"]["blocks"])}
