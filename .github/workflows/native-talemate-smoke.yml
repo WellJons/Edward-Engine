@@ -12,6 +12,9 @@ on:
       - integrations/adventure_talemate_checkpoint.py
       - tests/native_talemate_checkpoint.py
       - scripts/native_scene_handoff.py
+      - scripts/native_joint_restore.py
+      - integrations/adventure_journeys.py
+      - integrations/adventure_travel_policy.py
       - tests/native_talemate_scene.py
       - integrations/adventure_talemate_knowledge.py
       - integrations/adventure_transport.py
@@ -80,6 +83,9 @@ jobs:
           EDWARD_SCENE_HANDOFF: "${{ runner.temp }}/native-scene.json"
           EDWARD_WORLD_CHECKPOINT: "${{ runner.temp }}/native-world.json"
           EDWARD_SCENE_NOTICE: "${{ runner.temp }}/native-scene-notice.json"
+          EDWARD_PAIRED_OUTPUT: "${{ runner.temp }}/native-paired.json"
         run: |
           cp ../../tests/native_talemate_checkpoint.py tests/test_edward_native_checkpoint.py
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_checkpoint.py
+      - name: Restore paired world in independent Concordia process and finish journey
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_joint_restore --input "${{ runner.temp }}/native-paired.json"

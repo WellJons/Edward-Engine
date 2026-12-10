@@ -29,7 +29,13 @@ async def test_joint_native_checkpoint(persistence_scene_factory):
     ledger=native["game_masters"]["AdventureGM"]["components"]["context_components"]["__world_ledger__"]
     assert ledger["knowledge_policy"]=="directed-observation-v1"
     assert ledger["movement_policy"]=="guarded-turns-v1"
+    assert ledger["journey_policy"]=="scheduled-cold-v1"
     assert ledger["player_location_id"]=="river_station"
+    journey=world["packet"]["journeys"]
+    assert journey["minute"]==world["packet"]["minute"]
+    assert len(journey["trips"])==1
+    assert journey["trips"][0]["actor"]=="Oren"
+    assert journey["trips"][0]["due"]>journey["minute"]
     scene=persistence_scene_factory()
     scene.knowledge_eligibility="perception"
     scene.name="Diagnostic combined checkpoint"
@@ -42,6 +48,7 @@ async def test_joint_native_checkpoint(persistence_scene_factory):
     serialized=json.dumps(saved,allow_nan=False)
     assert "OFFSCREEN_PRIVATE_871" in serialized
     assert "OFFSCREEN_PRIVATE_871" not in json.dumps(saved["packet"]["native_scene"])
+    assert "edward_transit_" not in json.dumps(saved["packet"]["native_scene"])
     assert validate_pair(saved)["world"]==world
     assert scene.ts==world["packet"]["minute"]*60
     # Wrong boundary and changed source are rejected before restore.
@@ -68,3 +75,7 @@ async def test_joint_native_checkpoint(persistence_scene_factory):
     assert select_character_view(fresh,ref,p["viewer"]).status=="unavailable"
     assert import_disclosure(notice,scene=fresh,scope="synthetic",expected_run_id=p["run_id"]).id==private.id
     assert len(fresh.knowledge.disclosures)==1
+    # Return the exact director-only paired snapshot to the independent
+    # Concordia process after actual Talemate scene restoration passed.
+    if os.getenv("EDWARD_PAIRED_OUTPUT"):
+        Path(os.environ["EDWARD_PAIRED_OUTPUT"]).write_text(serialized,encoding="utf-8")

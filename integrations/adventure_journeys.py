@@ -105,17 +105,17 @@ class JourneyBinding:
             node=self.world.get_location(node_id)
             if node is not None and (node.location_id!=node_id or node.exits or self.world.npcs_at_location(node_id)):
                 raise RouteViolation("Reserved transit node collision")
-            if self.policy is not None and not self.policy.pay_departure(actor,route):
-                return False
-            if node is None:
-                node=self.world.expand_location(node_id,
-                    description="An isolated route segment, not a settlement.")
-            if node.location_id!=node_id or node.exits or self.world.npcs_at_location(node_id):
-                raise RouteViolation("Reserved transit node collision")
-            trip=Journey(actor,rec.location_id,target,self.world.clock_minutes,
-                         self.world.clock_minutes+route.minutes,"traveling")
-            self._trips[actor]=trip
             try:
+                if self.policy is not None and not self.policy.pay_departure(actor,route):
+                    return False
+                if node is None:
+                    node=self.world.expand_location(node_id,
+                        description="An isolated route segment, not a settlement.")
+                if node.location_id!=node_id or node.exits or self.world.npcs_at_location(node_id):
+                    raise RouteViolation("Reserved transit node collision")
+                trip=Journey(actor,rec.location_id,target,self.world.clock_minutes,
+                             self.world.clock_minutes+route.minutes,"traveling")
+                self._trips[actor]=trip
                 if self.routes._original_move(actor,node_id)!=node_id:
                     raise RouteViolation("Native departure did not reach transit")
                 self.world.record_scene_event(trip.origin,

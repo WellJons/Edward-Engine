@@ -11,12 +11,14 @@ from integrations.adventure_talemate_scene import export_reviewed_turn,_entry
 RUN="integration-test-native-scene"
 ACTION="Look at the ferry gate."
 
-def generate():
-    from examples.adventure import adventure_prefab,runner,story_state,roster_manager
+def factory(actions=None):
+    from examples.adventure import adventure_prefab,runner,story_state
     from concordia.components.agent.human_act_component import HumanActComponent
     root=Path(__file__).resolve().parents[1]
     bible=story_state.WorldBible.from_json_path(str(root/"fixtures"/"adventure"/"frontier_station.json"))
-    actions=[ACTION]
+    for seed in bible.seed_npcs:
+        if seed.name=="Oren":
+            seed.location_name="Watch House"
     def reader(_):
         if not actions: raise AssertionError("Unexpected extra player action")
         return actions.pop(0)
@@ -24,14 +26,23 @@ def generate():
         model=runner.RichLocalMockModel(),player_name="Diagnostic traveler",
         player_act_component=HumanActComponent(input_reader=reader),
         enable_async_npc_plan=False,bible=bible)
+    sim.ledger.expand_location("watch_house",description="Watch house",
+                               exits={"west":"Storehouse","south":"River Station"})
+    return sim
+
+def generate():
+    actions=[ACTION]
+    sim=factory(actions)
     resources=routes=notices=macro=None
     try:
         # Attach the same route guard before the human-input turn, not after.
         # This source is a nonmovement action: no movement permission exists.
         from integrations.adventure_routes import Route,RouteBinding
-        routes=RouteBinding(sim.ledger,[Route("river_station","watch_house",15)],scope="synthetic")
+        routes=RouteBinding(sim.ledger,[Route("river_station","watch_house",15),
+            Route("watch_house","storehouse",240)],scope="synthetic")
         if os.getenv("EDWARD_REQUIRE_GUARDED_TURNS")=="1":
             assert sim.ledger.to_dict().get("movement_policy")=="guarded-turns-v1"
+            assert sim.ledger.to_dict().get("journey_policy")=="scheduled-cold-v1"
         # The original director has an eligible authored beat that depends
         # on the NPCs being present. It is not a public narration source.
         notes=sim.director.notes_for_scene(sim.ledger.player_location_id)
@@ -78,6 +89,18 @@ def generate():
         resources.ledger.deposit("fixture:mill","grain",5)
         resources.ledger.add_link(Link("road","fixture:mill","fixture:town","grain",capacity=2,latency=2))
         resources.apply_resolved({"kind":"ship","link":"road","amount":2,"evidence":"fixture:dispatch"})
+        # The same joint checkpoint also includes an actual pending NPC
+        # journey, paid once from the original native stock ledger.
+        from integrations.adventure_journeys import JourneyBinding,transit_id
+        from integrations.adventure_travel_policy import TravelPolicy
+        sim.roster.hibernate_to_cold("Oren")
+        resources.ledger.deposit("npc:oren","food",5)
+        resources.ledger.deposit("npc:oren","water",4)
+        policy=TravelPolicy(routes,resources,
+            [{"origin":"watch_house","destination":"storehouse","mode":"foot",
+              "provisions":{"food":2,"water":3}}],
+            {"Oren":{"holder":"npc:oren","modes":["foot"]}},scope="synthetic")
+        journeys=JourneyBinding(routes,scope="synthetic",policy=policy)
         routes.set_open("river_station","watch_house",False)
         world.advance_clock(60)
         macro.sync()
@@ -85,6 +108,10 @@ def generate():
         world.advance_clock(30)
         macro.sync()
         assert resources.ledger.in_transit("grain")==2
+        assert world.get_npc("Oren").location_id==transit_id("Oren")
+        assert journeys.pending()["Oren"].due>world.clock_minutes
+        assert resources.ledger.stock("npc:oren","food")==3
+        assert resources.ledger.stock("npc:oren","water")==1
         notice=export_received_report(notices,run_id=RUN,recipient=recipient,
                                       message_id=message_id,scope="synthetic")
         state=digest(sim.ledger.to_dict())

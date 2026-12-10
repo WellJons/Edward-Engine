@@ -41,3 +41,17 @@ already attached and without a movement permit; its player stays at the
 origin. The joint Talemate fixture verifies the native knowledge and movement
 policy markers. This verifies a nonmovement reviewed turn with the guarded
 runtime, not every possible action or a real model.
+
+## Round trip through both native runtimes
+
+The synthetic cross-engine source now additionally contains a real Cold NPC
+journey started by the original daily routine and native SimTimeScheduler.
+A reviewed movement mode and prepaid supplies are attached using the native
+StockFlowLedger. The paired Talemate test verifies that journey metadata
+stays out of its player-facing scene, loads the native scene, and writes
+the actual verified paired snapshot to a temporary file. The next isolated
+Concordia process reads that exact snapshot, uses the original native
+world restore with the matching factory, completes the journey after its
+remaining time, verifies the shipment and report, and checks that no extra
+provisions are consumed. No real model or canon involved. This round trip
+is still not an atomic multi-store transaction or continuous narrator loop.
