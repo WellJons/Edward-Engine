@@ -20,6 +20,10 @@ STATUSES={"established","conditional","unestablished","forbidden"}
 def _text(x,n=256):
     return isinstance(x,str) and bool(x.strip()) and x==x.strip() and len(x)<=n
 
+def _body_parts(x):
+    return isinstance(x,(tuple,list)) and all(_text(v,120) for v in x) and len(set(x))==len(x)
+
+
 def _cost(x):
     return isinstance(x,dict) and all(_text(k) and type(v) in (float,int)
         and math.isfinite(v) and v>0 for k,v in x.items())
@@ -51,6 +55,7 @@ class Injury:
     recovery_evidence:str|None=None
     kind:str="injury"
     origin:str|None=None
+    lost_parts:tuple[str,...]=()
 
 
 # These records link existing attempts; they do not own resources or time.
@@ -160,11 +165,7 @@ class PhysicalBinding:
                 raise ValueError("Invalid actor profile")
             holders.add(p["holder"])
             for ability,a in p["abilities"].items():
-                if (not _text(ability) or not isinstance(a,dict)
-                    or set(a)-{"requires_stock"}!={"status","source","limits","cost"}
-                    or a["status"] not in STATUSES or not _text(a["source"])
-                    or not isinstance(a["limits"],str) or len(a["limits"])>4000
-                    or not _cost(a["cost"]) or not _cost(a.get("requires_stock",{}))):
+                if not _text(ability) or not self._ability_valid(a):
                     raise ValueError("Invalid source-backed capability")
             reflexes=p.get("reflexes",{})
             if (not isinstance(reflexes,dict) or len(reflexes)>32
@@ -198,10 +199,11 @@ class PhysicalBinding:
     @staticmethod
     def _ability_valid(a):
         return (isinstance(a,dict)
-                and set(a)-{"requires_stock"}=={"status","source","limits","cost"}
+                and set(a)-{"requires_stock","requires_body"}=={"status","source","limits","cost"}
                 and a["status"] in STATUSES and _text(a["source"])
                 and isinstance(a["limits"],str) and len(a["limits"])<=4000
-                and _cost(a["cost"]) and _cost(a.get("requires_stock",{})))
+                and _cost(a["cost"]) and _cost(a.get("requires_stock",{}))
+                and isinstance(a.get("requires_body",[]),list) and _body_parts(a.get("requires_body",[])))
 
     def review_advancement(self,*,id,actor,ability,profile,basis,evidence,practice=None):
         """Trusted source-backed acquisition, never an XP/level gate.
@@ -309,7 +311,10 @@ class PhysicalBinding:
                 return {"status":"needs_resolution","limits":a["limits"]}
             if a["status"]!="established":
                 return {"status":"rejected","reason":a["status"]}
-            if any(ability in i.blocks for i in self.injuries(actor)):
+            injuries=self.injuries(actor)
+            if any(set(a.get("requires_body",[])) & set(i.lost_parts) for i in injuries):
+                return {"status":"rejected","reason":"missing_required_body_part"}
+            if any(ability in i.blocks for i in injuries):
                 return {"status":"rejected","reason":"injury_blocks_ability"}
             if any(self.resources.ledger.stock(p["holder"],k)<v for k,v in a.get("requires_stock",{}).items()):
                 return {"status":"rejected","reason":"required_stock_unavailable"}
@@ -689,7 +694,7 @@ class PhysicalBinding:
             return receipt
 
     def record_injury(self,*,id,attempt,description,blocks,prevents_movement,
-                      evidence,min_recovery_minutes):
+                      evidence,min_recovery_minutes,lost_parts=()):
         """Trusted outcome separately reviewed; not inferred from an attempt."""
         with self.world.lock:
             self._active()
@@ -698,14 +703,15 @@ class PhysicalBinding:
                 or not _text(description,4000) or not _text(evidence)
                 or not isinstance(blocks,(list,tuple)) or any(not _text(b) for b in blocks)
                 or len(set(blocks))!=len(blocks) or type(prevents_movement) is not bool
+                or not _body_parts(lost_parts) or (lost_parts and min_recovery_minutes is not None)
                 or (min_recovery_minutes is not None and (type(min_recovery_minutes) is not int
                     or not 1<=min_recovery_minutes<=525600))):
                 raise ValueError("Invalid reviewed injury")
             old=self._injuries.get(id)
             if old:
                 if (old.attempt,old.description,old.blocks,old.prevents_movement,old.evidence,
-                    None if old.earliest_recovery is None else old.earliest_recovery-old.minute)!=(attempt,description,tuple(sorted(blocks)),
-                    prevents_movement,evidence,min_recovery_minutes):
+                    None if old.earliest_recovery is None else old.earliest_recovery-old.minute,old.lost_parts)!=(attempt,description,tuple(sorted(blocks)),
+                    prevents_movement,evidence,min_recovery_minutes,tuple(sorted(lost_parts))):
                     raise ValueError("Conflicting injury replay")
                 return old
             if any(r.id==attempt for r in self._reactions.values()):
@@ -725,7 +731,8 @@ class PhysicalBinding:
                 raise ValueError("Injury outcome no longer at attempt boundary")
             now=self.world.clock_minutes
             i=Injury(id,attempt,a.target,description,tuple(sorted(blocks)),prevents_movement,
-                evidence,now,None if min_recovery_minutes is None else now+min_recovery_minutes)
+                evidence,now,None if min_recovery_minutes is None else now+min_recovery_minutes,
+                lost_parts=tuple(sorted(lost_parts)))
             self._injuries[id]=i
             return i
 
@@ -924,7 +931,7 @@ class PhysicalBinding:
                     raise ValueError("Invalid saved ability attempt")
                 bound._attempts[a.id]=a
             for raw in packet["injuries"]:
-                i=Injury(**(raw|{"blocks":tuple(raw["blocks"])}))
+                i=Injury(**(raw|{"blocks":tuple(raw["blocks"]),"lost_parts":tuple(raw.get("lost_parts",()))}))
                 a=bound._attempts.get(i.attempt)
                 if (not _identity(i.id) or i.id in bound._injuries or not bound._exists(i.actor)
                     or type(i.minute) is not int or not 0<=i.minute<=now
@@ -933,6 +940,7 @@ class PhysicalBinding:
                     or i.kind not in ("injury","illness","environmental")
                     or not _text(i.description,4000) or not _text(i.evidence)
                     or any(not _text(b) for b in i.blocks) or len(set(i.blocks))!=len(i.blocks)
+                    or not _body_parts(i.lost_parts) or (i.lost_parts and (i.kind!="injury" or i.earliest_recovery is not None))
                     or type(i.prevents_movement) is not bool
                     or (i.earliest_recovery is not None and (type(i.earliest_recovery) is not int
                         or not 1<=i.earliest_recovery-i.minute<=525600))
@@ -1069,12 +1077,13 @@ def own_physical_report(world,actor):
             verdict=bound.eligibility(actor,name,"world")
             abilities[name]={"status":ability["status"],"limits":ability["limits"],
                              "cost":ability["cost"],"requires_stock":ability.get("requires_stock",{}),
+                             "requires_body":ability.get("requires_body",[]),
                              "eligibility":verdict["status"],
                              "reason":verdict.get("reason")}
         stock={key:bound.resources.ledger.stock(profile["holder"],key)
                for key in sorted(resource_keys)}
         wounds=[{"blocks":[a for a in i.blocks if a in abilities],"prevents_movement":i.prevents_movement,
-                 "kind":i.kind,"ordinary_recovery_possible":i.earliest_recovery is not None}
+                 "kind":i.kind,"lost_parts":list(i.lost_parts),"ordinary_recovery_possible":i.earliest_recovery is not None}
                 for i in bound.injuries(actor)]
         # Deliberately omit evidence, source IDs, hidden injury cause and
         # exact future recovery deadlines. No other actor's profile/stock.
