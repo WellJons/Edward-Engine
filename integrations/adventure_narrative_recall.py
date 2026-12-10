@@ -33,6 +33,9 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
         memory.scene=scene
         memory.actions["retrieval"].config["recency_weight"].value=0.0
         memory.actions["retrieval"].config["rerank"].value=False
+        # Similar episodes can have different consequences; only exact
+        # duplicate source identities are collapsed at the adapter boundary.
+        memory.actions["retrieval"].config["mmr_threshold"].value=1.0
         memory.db=db.create_collection("reviewed-visible-history",
             embedding_function=embedding_function,metadata={"hnsw:space":"cosine"})
         memory._ready_to_add=True
@@ -45,11 +48,13 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
                     if source is None or source["group"][0]!="message":
                         return False
                     msg=messages[str(source["group"][1])]
-                    return bool((msg.meta or {}).get("edward_source")) and count_tokens(str(doc))<=max_tokens
+                    return (bool((msg.meta or {}).get("edward_source"))
+                            and doc.distance is not None and doc.distance<0.8
+                            and count_tokens(str(doc))<=max_tokens)
                 # Filter out time bookkeeping and over-budget documents before
                 # native per-query truncation/merge, not after its token cutoff.
                 docs=await memory.multi_query(queries,viewer=viewer,typ="history",
-                    filter=eligible,iterate=4,limit=16,max_tokens=max_tokens)
+                    filter=eligible,iterate=4,limit=24,max_tokens=max_tokens)
                 result=[]
                 seen=set()
                 for doc in docs:
