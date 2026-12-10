@@ -31,10 +31,10 @@ def _allowed(beat,npc):
         or {"npc_present":npc.name} not in beat.preconditions
         or {"location_is":npc.location_id} not in beat.preconditions):
         return False
-    return _fact_transitions(beat)
+    return _fact_transitions(beat,npc.location_id)
 
 
-def _fact_transitions(beat):
+def _fact_transitions(beat,location):
     expected={}
     for condition in beat.preconditions:
         if not isinstance(condition,Mapping) or len(condition)!=1:
@@ -46,8 +46,16 @@ def _fact_transitions(beat):
                     return False
                 expected[pair[0]]=pair[1]
     changed=set()
+    transfers=0
     for effect in beat.effects:
-        if not isinstance(effect,Mapping) or set(effect)!={"set_fact"}:
+        if not isinstance(effect,Mapping) or len(effect)!=1:
+            return False
+        if "edward_transfer" in effect:
+            transfers+=1
+            if transfers>1 or not _transfer_shape(effect["edward_transfer"],location):
+                return False
+            continue
+        if set(effect)!={"set_fact"}:
             return False
         pair=effect["set_fact"]
         if (not isinstance(pair,(list,tuple)) or len(pair)!=2
@@ -56,7 +64,34 @@ def _fact_transitions(beat):
             or pair[0] in changed or pair[1]==expected[pair[0]]):
             return False
         changed.add(pair[0])
-    return True
+    return bool(changed)
+
+
+def _holder(value,location):
+    prefix='site:'+location+':'
+    return isinstance(value,str) and value.startswith(prefix) and bool(_ID.fullmatch(value[len(prefix):]))
+
+
+def _transfer_shape(value,location):
+    return (isinstance(value,(list,tuple)) and len(value)==4
+        and _holder(value[0],location) and _holder(value[1],location)
+        and value[0]!=value[1] and isinstance(value[2],str) and bool(_ID.fullmatch(value[2]))
+        and type(value[3]) is int and 0<value[3]<=10**9)
+
+
+def stock_condition(world,key,value,location):
+    if (key not in ('stock_at_least','stock_below') or not isinstance(value,(list,tuple))
+        or len(value)!=3 or not _holder(value[0],location)
+        or not isinstance(value[1],str) or not _ID.fullmatch(value[1])
+        or type(value[2]) is not int or not 0<=value[2]<=10**9):
+        return False
+    resources=getattr(world,'_edward_resource_binding',None)
+    if resources is None or resources._closed:
+        return False
+    with world.lock:
+        resources._sync()
+        quantity=resources.ledger.stock(value[0],value[1])
+        return quantity>=value[2] if key=='stock_at_least' else quantity<value[2]
 
 
 def choose(director,npc):
@@ -120,13 +155,48 @@ def resolve(director,name,move,action,location):
 
 def _commit(director,beat,*,source,location,kind):
     world=director._ledger
+    import dataclasses
+    from concordia.contrib.components.game_master.stock_flow_ledger import InsufficientStockError
     before=world.to_dict().get("world_facts",{})
-    director.fire_storylet(beat,source=source,is_warm=True)
+    facts=[e for e in beat.effects if "set_fact" in e]
+    transfers=[e["edward_transfer"] for e in beat.effects if "edward_transfer" in e]
+    receipt=None
+    if transfers:
+        source_holder,target,resource,amount=transfers[0]
+        resources=getattr(world,"_edward_resource_binding",None)
+        if resources is None or resources._closed:
+            return ""
+        resources._sync()
+        stock=resources.ledger
+        # Both endpoints must be explicitly established local holders.
+        # An authorized storylet is not permission to teleport goods.
+        if source_holder not in stock.holders() or target not in stock.holders():
+            return ""
+        old_source,old_target=stock.stock(source_holder,resource),stock.stock(target,resource)
+        if old_source<amount:
+            return ""
+        try:
+            moved=resources.apply_resolved({"kind":"transfer","source":source_holder,
+                "target":target,"resource":resource,"amount":amount,
+                "evidence":f"storylet:{beat.id}:{world.clock_minutes}:{location}"})
+        except InsufficientStockError:
+            return ""
+        if moved!=amount:
+            raise RuntimeError("Unexpected partial native transfer; discard candidate")
+        receipt={"source":source_holder,"target":target,"resource":resource,"amount":moved,
+                 "source_before":old_source,"source_after":stock.stock(source_holder,resource),
+                 "target_before":old_target,"target_after":stock.stock(target,resource)}
+    # All supported native fact effects were validated before transfer.
+    # An unexpected error invalidates the entire disposable world candidate;
+    # caller must restore last approved boundary, never retry partial state.
+    director.fire_storylet(dataclasses.replace(beat,effects=facts),source=source,is_warm=True)
     after=world.to_dict().get("world_facts",{})
-    result=json.dumps({"beat":beat.id,"minute":world.clock_minutes,"changes":[
+    data={"beat":beat.id,"minute":world.clock_minutes,"changes":[
         {"fact":key,"before":before[key],"after":after[key]}
-        for effect in beat.effects for key,_ in [effect["set_fact"]]]},
-        ensure_ascii=False,sort_keys=True)
+        for effect in facts for key,_ in [effect["set_fact"]]]}
+    if receipt is not None:
+        data["transfer"]=receipt
+    result=json.dumps(data,ensure_ascii=False,sort_keys=True)
     world.append_narrative_entry(kind=kind,actor=source,location_id=location,text=result)
     return result
 
@@ -135,7 +205,7 @@ def _timed_location(world,beat):
     """Only trusted, location-specific fact transitions, never global endings."""
     if (beat.trigger!="doom" or not beat.once or "edward-timed" not in beat.tags
         or not _ID.fullmatch(beat.id) or not beat.effects or len(beat.effects)>8
-        or not _fact_transitions(beat)):
+        ):
         return None
     conditions={k:[c[k] for c in beat.preconditions if k in c]
                 for k in ("location_is","clock_minute_gte","clock_minute_lt")}
@@ -147,13 +217,13 @@ def _timed_location(world,beat):
         or len(ends)>1 or (ends and (type(ends[0]) is not int or ends[0]<=starts[0]))):
         return None
     node=world.get_location(locs[0])
-    if node is None or node.location_id!=locs[0]:
+    if node is None or node.location_id!=locs[0] or not _fact_transitions(beat,locs[0]):
         return None
     # Deliberately exclude player-specific progression and hidden-clue
     # predicates. A timer does not confer knowledge or player consent.
     if any(next(iter(c)) not in ("location_is","clock_minute_gte",
             "clock_minute_lt","fact_is","npc_present","npc_absent","npc_tier",
-            "fired_count_lt") for c in beat.preconditions):
+            "fired_count_lt","stock_at_least","stock_below") for c in beat.preconditions):
         return None
     return locs[0],starts[0]
 
@@ -183,7 +253,7 @@ def advance_timed(director):
             beat=world.story.storylets[id_]
             if beat not in director.eligible("doom",location_id=location):
                 continue
-            _commit(director,beat,source="StoryDirector",location=location,
-                    kind="timed_resolution")
-            completed.append(id_)
+            if _commit(director,beat,source="StoryDirector",location=location,
+                    kind="timed_resolution"):
+                completed.append(id_)
         return completed
