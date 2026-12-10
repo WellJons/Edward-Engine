@@ -86,6 +86,17 @@ class MilitaryTests(unittest.TestCase):
             self.assertFalse(command["publication_allowed"])
             self.assertEqual(command["report_hash"],digest(result["receipt"]))
             command_world=command["candidate"]["packet"]["world"]
+            from examples.adventure import roster_manager
+            from integrations.adventure_emotions import SALIENT_TAG
+            command_session=restore(command_world,factory=lambda:factory([]),scope="synthetic")
+            try:
+                own=str(roster_manager.extract_entity_memories(command_session[0].roster.get_live_entity("Tarin")))
+                other_mem=str(roster_manager.extract_entity_memories(command_session[0].roster.get_live_entity("Mera")))
+                self.assertIn(SALIENT_TAG+" received report",own)
+                self.assertIn("not personally witnessed",own)
+                self.assertNotIn(SALIENT_TAG+" received report",other_mem)
+            finally:
+                close(command_session)
             with self.assertRaisesRegex(ValueError,"already considered"):
                 stage_commander_initiative(command_world,**cmd)
             received=restore(p["world"],factory=lambda:factory([]),scope="synthetic")
