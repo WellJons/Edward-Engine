@@ -106,6 +106,25 @@ class WitnessReceipt:
     evidence:str
 
 
+@dataclass(frozen=True)
+class DeathReceipt:
+    """Reviewed terminal consequence; native NPC tier owns life state."""
+    id:str
+    actor:str
+    incoming:str
+    injury:str
+    evidence:str
+    place:str
+    minute:int
+
+
+def deceased(world,actor):
+    if actor==world.player_name:
+        return False
+    rec=world.get_npc(actor)
+    return rec is not None and rec.tier.value=="dead"
+
+
 class PhysicalBinding:
     def __init__(self,routes,resources,profiles,*,scope):
         if (scope!="synthetic" or not isinstance(routes,RouteBinding)
@@ -121,6 +140,7 @@ class PhysicalBinding:
         self._reactions={}
         self._outcomes={}
         self._witnesses={}
+        self._deaths={}
         self._permit=None
         self._response_permit=None
         self._reflex_dispatch=None
@@ -178,7 +198,7 @@ class PhysicalBinding:
                          if i.actor==actor and i.recovered is None)
 
     def movement_blocked(self,actor):
-        return any(i.prevents_movement for i in self.injuries(actor))
+        return deceased(self.world,actor) or any(i.prevents_movement for i in self.injuries(actor))
 
     def eligibility(self,actor,ability,controller):
         """Known ability != automatic success. No invented capability defaults."""
@@ -186,6 +206,8 @@ class PhysicalBinding:
             self._active()
             if not self._exists(actor):
                 return {"status":"rejected","reason":"unknown_actor"}
+            if deceased(self.world,actor):
+                return {"status":"rejected","reason":"actor_deceased"}
             expected="player" if actor==self.world.player_name else "world"
             if controller!=expected:
                 return {"status":"rejected","reason":"controller_mismatch"}
@@ -240,6 +262,8 @@ class PhysicalBinding:
                     actor,ability,target,controller,action,evidence):
                     raise ValueError("Conflicting attempt replay")
                 return old
+            if target is not None and deceased(self.world,target):
+                raise ValueError("Deceased NPC is not an active encounter target")
             if len(self._attempts)>=512:
                 raise ValueError("Diagnostic attempt capacity reached")
             if actor==self.world.player_name:
@@ -274,6 +298,7 @@ class PhysicalBinding:
         a=self._attempts.get(incoming)
         if (a is None or a.target is None or (actor is not None and a.target!=actor)
             or any(r.id==incoming for r in self._reactions.values())
+            or deceased(self.world,a.actor) or deceased(self.world,a.target)
             or a.minute!=self.world.clock_minutes
             or self.routes._origin(a.actor)!=a.place or self.routes._origin(a.target)!=a.place
             or any(i.attempt==incoming for i in self._injuries.values())):
@@ -526,7 +551,7 @@ class PhysicalBinding:
                 if old!=receipt:
                     raise ValueError("Conflicting witness receipt replay")
                 return old
-            if (o.minute!=self.world.clock_minutes
+            if (deceased(self.world,viewer) or o.minute!=self.world.clock_minutes
                 or self.routes._origin(viewer)!=o.place
                 or self.routes._origin(a.actor)!=o.place
                 or self.routes._origin(a.target)!=o.place):
@@ -568,6 +593,8 @@ class PhysicalBinding:
                 outcome=self._outcomes.get(attempt)
                 if outcome is None or outcome.result not in ("contact","partial_contact"):
                     raise ValueError("Exchange has no confirmed harmful contact")
+            if deceased(self.world,a.actor) or deceased(self.world,a.target):
+                raise ValueError("Cannot create a new injury involving a deceased NPC")
             if len(self._injuries)>=512:
                 raise ValueError("Diagnostic injury capacity reached")
             # This diagnostic resolves outcomes at the same stopped boundary
@@ -592,11 +619,115 @@ class PhysicalBinding:
                 if i.recovery_evidence!=evidence:
                     raise ValueError("Conflicting recovery replay")
                 return i
+            if deceased(self.world,i.actor):
+                raise ValueError("Deceased NPC cannot recover")
             if self.world.clock_minutes<i.earliest_recovery:
                 raise ValueError("Recovery too early")
             i=replace(i,recovered=self.world.clock_minutes,recovery_evidence=evidence)
             self._injuries[id]=i
             return i
+
+    def death(self,actor):
+        with self.world.lock:
+            self._active()
+            return self._deaths.get(actor)
+
+    def record_death(self,sim,*,id,incoming,injury,evidence,scope):
+        """Trusted terminal NPC consequence in a stopped local encounter.
+
+        Require confirmed contact and a separately reviewed existing injury.
+        No inference from damage, stock or language-model prose. Preserve
+        native record and archived memory; disable the original active
+        roster, subscriptions, timers and pending observations. No player
+        death, transit death, corpse interaction, or resurrection here.
+        """
+        from examples.adventure.adventure_prefab import AdventureSimulation
+        from examples.adventure.world_ledger import NpcTier
+        from concordia.components.game_master import interrupt_scheduling
+        if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
+            or sim.ledger is not self.world or not hasattr(NpcTier,"DEAD")
+            or not _identity(id) or not _identity(incoming) or not _identity(injury)
+            or not _text(evidence)):
+            raise ValueError("Expected reviewed synthetic terminal NPC consequence")
+        with self.world.lock:
+            self._active()
+            a=self._attempts.get(incoming)
+            i=self._injuries.get(injury)
+            o=self._outcomes.get(incoming)
+            if (a is None or a.target is None or a.target==self.world.player_name
+                or i is None or i.attempt!=incoming or i.actor!=a.target
+                or o is None or o.result not in ("contact","partial_contact")):
+                raise ValueError("Terminal NPC consequence requires confirmed contact and injury")
+            actor=a.target
+            receipt=DeathReceipt(id,actor,incoming,injury,evidence,a.place,a.minute)
+            old=self._deaths.get(actor)
+            if old is not None:
+                if old!=receipt:
+                    raise ValueError("Conflicting death receipt replay")
+                return old
+            if (any(d.id==id for d in self._deaths.values()) or i.recovered is not None
+                or deceased(self.world,actor) or deceased(self.world,a.actor)
+                or a.minute!=self.world.clock_minutes
+                or self.routes._origin(actor)!=a.place or self.routes._origin(a.actor)!=a.place
+                or self._permit is not None or self._response_permit is not None
+                or self.routes._active is not None or self.routes._player_permit is not None):
+                raise ValueError("Terminal consequence outside valid stopped boundary")
+            for k,r in self._reactions.items():
+                if k not in self._outcomes and actor in (r.actor,self._attempts[k].actor):
+                    raise ValueError("Resolve other pending exchanges before retirement")
+            journeys=self.routes.journeys
+            if journeys is not None:
+                if actor in journeys.pending():
+                    raise ValueError("Transit death is not supported")
+                if journeys.couriers is not None and any(
+                    m.status in ("traveling","waiting") and actor in (m.author,m.courier,m.target)
+                    for m in journeys.couriers._missions.values()):
+                    raise ValueError("Resolve active courier custody before retirement")
+            # Caller must stop all native workers just as for combined capture.
+            # Native hibernation archives memory and unsubscribes; DEAD is a
+            # terminal extension of the original persisted NpcTier.
+            try:
+                sim.roster.hibernate_to_cold(actor)
+                if sim.roster.get_live_entity(actor) is not None:
+                    raise RuntimeError("Native retirement did not release live actor")
+                self.world.set_npc_tier(actor,NpcTier.DEAD)
+                sim.roster.sync_actor_access(actor)
+                scheduler=sim.next_acting_component.warm_scheduler
+                if actor in scheduler.player_names:
+                    scheduler.set_mask(actor,interrupt_scheduling.MATCH_NONE)
+                    scheduler.clear_timer(actor)
+                    scheduler.drain_pending(actor)
+                sim.observation_queue.get_and_clear(actor)
+                self._deaths[actor]=receipt
+            except Exception:
+                self._broken=True
+                raise
+            return receipt
+
+    def _validate_deaths(self):
+        from examples.adventure.world_ledger import NpcTier
+        if not hasattr(NpcTier,"DEAD"):
+            if self._deaths:
+                raise ValueError("Terminal native roster extension required")
+            return
+        actual={r.name for r in self.world.npcs_in_tier(NpcTier.DEAD)}
+        if actual!=set(self._deaths) or len({d.id for d in self._deaths.values()})!=len(actual):
+            raise ValueError("Native terminal tier and death receipts differ")
+        for actor,d in self._deaths.items():
+            a=self._attempts.get(d.incoming)
+            i=self._injuries.get(d.injury)
+            o=self._outcomes.get(d.incoming)
+            if (not _identity(d.id) or not _text(d.evidence) or a is None
+                or i is None or o is None or o.result not in ("contact","partial_contact")
+                or a.target!=actor or i.actor!=actor or i.attempt!=a.id
+                or i.recovered is not None or (d.place,d.minute)!=(a.place,a.minute)
+                or self.world.get_npc(actor).location_id!=d.place
+                or d.minute>self.world.clock_minutes):
+                raise ValueError("Invalid reviewed terminal consequence")
+            if any(x.minute>d.minute and actor in (x.actor,x.target) for x in self._attempts.values()):
+                raise ValueError("Physical activity after terminal consequence")
+            if any(w.viewer==actor and w.minute>d.minute for w in self._witnesses.values()):
+                raise ValueError("Observation after terminal consequence")
 
     def snapshot(self):
         with self.world.lock:
@@ -608,13 +739,15 @@ class PhysicalBinding:
                    or self.routes._origin(self._attempts[k].actor)!=r.place)
                    for k,r in self._reactions.items()):
                 raise ValueError("Unresolved response at a past boundary; restore required")
+            self._validate_deaths()
             return {"schema":1,"scope":"synthetic","minute":self.world.clock_minutes,
                 "profiles":copy.deepcopy(self._profiles),
                 "attempts":[asdict(a) for _,a in sorted(self._attempts.items())],
                 "injuries":[asdict(i) for _,i in sorted(self._injuries.items())],
                 "reactions":[asdict(r) for _,r in sorted(self._reactions.items())],
                 "outcomes":[asdict(o) for _,o in sorted(self._outcomes.items())],
-                "witnesses":[asdict(w) for _,w in sorted(self._witnesses.items())]}
+                "witnesses":[asdict(w) for _,w in sorted(self._witnesses.items())],
+                "deaths":[asdict(d) for _,d in sorted(self._deaths.items())]}
 
     @classmethod
     def restore(cls,routes,resources,packet,*,scope):
@@ -714,6 +847,12 @@ class PhysicalBinding:
                     or bound.routes._origin(r.actor)!=r.place
                     or bound.routes._origin(bound._attempts[k].actor)!=r.place):
                     raise ValueError("Saved unresolved response outside current encounter")
+            for raw in packet.get("deaths",[]):
+                d=DeathReceipt(**raw)
+                if d.actor in bound._deaths:
+                    raise ValueError("Duplicate death receipt")
+                bound._deaths[d.actor]=d
+            bound._validate_deaths()
             if len(bound._attempts)>512 or len(bound._injuries)>512 or len(bound._reactions)>512:
                 raise ValueError("Oversized physical checkpoint")
             return bound
@@ -752,6 +891,8 @@ def own_physical_report(world,actor):
         if bound is None or bound._closed or bound._broken or actor not in bound._profiles:
             return "Own physical profile unavailable; do not assume capability or resources."
         bound._active()
+        if deceased(world,actor):
+            return "Actor is retired; no physical action permitted."
         profile=bound._profiles[actor]
         abilities={}
         resource_keys=set()
@@ -811,9 +952,9 @@ class NpcPhysicalProposal:
 def _choice_boundary(bound,actor,target,allowed):
     """Call under the original world lock; only the actor's own state."""
     bound._active()
-    if actor==bound.world.player_name or actor not in bound._profiles:
+    if actor==bound.world.player_name or actor not in bound._profiles or deceased(bound.world,actor):
         raise ValueError("Expected profiled world-controlled NPC")
-    if target is not None and (not bound._exists(target) or target==actor):
+    if target is not None and (not bound._exists(target) or target==actor or deceased(bound.world,target)):
         raise ValueError("Invalid encounter target")
     place=bound.routes._origin(actor)
     if place.startswith("edward_transit_") or (
