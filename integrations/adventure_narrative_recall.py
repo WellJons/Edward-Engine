@@ -62,6 +62,8 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
                     if count_tokens([x["text"] for x in result]+[item["text"]])>max_tokens:
                         continue
                     result.append(item)
+                    if len(result)>=8:
+                        break
                 return result
         finally:
             memory.refuse_new_memory_work()
@@ -82,7 +84,12 @@ def local_embedding(model):
         def __init__(self):
             pass
         def __call__(self,input):
-            return client.embed(model=name,input=list(input))["embeddings"]
+            if installed_profile(model,model)!=profile:
+                raise ValueError("Installed recall embedding artifact changed")
+            vectors=client.embed(model=name,input=list(input))["embeddings"]
+            if installed_profile(model,model)!=profile:
+                raise ValueError("Installed recall embedding artifact changed")
+            return vectors
         @staticmethod
         def name():
             return "edward-local-ollama"
