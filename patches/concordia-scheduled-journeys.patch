@@ -1,7 +1,7 @@
 diff --git a/examples/adventure/story_director.py b/examples/adventure/story_director.py
 --- a/examples/adventure/story_director.py
 +++ b/examples/adventure/story_director.py
-@@ -5756,3 +5756,8 @@
+@@ -5768,3 +5768,8 @@
 -        if not target_name:
 -          continue
 -        target_id = self._ledger.ensure_stub_location(target_name)
