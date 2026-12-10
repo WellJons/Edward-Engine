@@ -1,0 +1,86 @@
+"""Native Talemate session continuity from independent Adventure rehearsal."""
+import copy
+import json
+import os
+from pathlib import Path
+import pytest
+from talemate.character import Character
+from talemate.scene_message import TimePassageMessage
+from talemate.knowledge.perspectives import source_reference,select_character_view
+from integrations.adventure_talemate_checkpoint import (
+    archive_reviewed_source,pair_checkpoint,restore_native_scene,
+    append_reviewed_source,pair_session_checkpoint,validate_session,
+    restore_native_session,
+)
+from integrations.adventure_checkpoint import _digest
+from integrations.adventure_talemate_scene import draft_turn
+from .test_edward_native_scene import mock_scene,active_context,narrator_agent,setup_agents
+from .test_narrator_templates import (
+    mock_editor_agent,mock_conversation_agent,mock_narrator_agent_for_registry,
+)
+
+def source():
+    return json.loads(Path(os.environ["EDWARD_NATIVE_SESSION"]).read_text(encoding="utf-8"))
+
+@pytest.mark.asyncio
+async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory):
+    data=source()
+    first,second=data["turns"]
+    viewer=first["packet"]["viewer"]
+    scene=persistence_scene_factory()
+    scene.knowledge_eligibility="perception"
+    scene.name="Diagnostic native session"
+    scene.project_name="diagnostic_native_session"
+    scene.character_data={n:Character(name=n,is_player=(n==viewer))
+                          for n in (viewer,"Tarin","Mera")}
+    archive_reviewed_source(scene,first,scope="synthetic")
+    old=pair_checkpoint(data["first_world"],first,scene,scope="synthetic")
+    resumed=persistence_scene_factory()
+    await restore_native_scene(old,scene=resumed,scope="synthetic")
+    old_ids=[m.id for m in resumed.history]
+    append_reviewed_source(resumed,[first],second,world_checkpoint=data["world"],scope="synthetic")
+    assert [m.id for m in resumed.history[:len(old_ids)]]==old_ids
+    assert resumed.ts==second["packet"]["minute"]*60
+    assert len([m for m in resumed.history if isinstance(m,TimePassageMessage)])==1
+    pair=pair_session_checkpoint(data["world"],data["turns"],resumed,scope="synthetic")
+    native=pair["packet"]["native_scene"]
+    assert "REMOTE_PRIVATE_SESSION_478" not in json.dumps(native)
+    assert "UNREVIEWED_MOVEMENT_478" not in json.dumps(native)
+    assert "Observe the brass hinge." not in json.dumps(native)
+    assert validate_session(pair)["world"]==data["world"]
+    for change in ("time","old_action"):
+        bad=copy.deepcopy(pair)
+        history=bad["packet"]["native_scene"]["history"]
+        if change=="time":
+            next(m for m in history if m["typ"]=="time")["ts"]+=60
+        else:
+            history[0]["message"]="Unchosen action."
+        bad["sha256"]=_digest(bad["packet"])
+        with pytest.raises(ValueError):
+            validate_session(bad)
+    fresh=persistence_scene_factory()
+    await restore_native_session(pair,scene=fresh,scope="synthetic")
+    assert [m.id for m in fresh.history]==[m.id for m in resumed.history]
+    assert fresh.ts==resumed.ts
+    for m in fresh.history:
+        ref=source_reference(fresh,"message",m.id)
+        assert select_character_view(fresh,ref,viewer).text==m.message
+        assert select_character_view(fresh,ref,"Mera").status=="omitted"
+    if os.getenv("EDWARD_SESSION_OUTPUT"):
+        Path(os.environ["EDWARD_SESSION_OUTPUT"]).write_text(json.dumps(pair,allow_nan=False),encoding="utf-8")
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("index",[0,1])
+async def test_native_narration_for_each_approved_turn(active_context,mock_scene,index):
+    turn=source()["turns"][index]
+    active_context.client.send_prompt.return_value="The ferry fittings are visible."
+    result=await draft_turn(turn,narrator=active_context,isolated_scene=mock_scene,scope="synthetic")
+    assert result["player_action"]==turn["packet"]["action"]["text"]
+    assert result["status"]=="needs_review"
+    assert result["history_committed"] is False
+    assert not mock_scene.history
+    for call in active_context.client.send_prompt.call_args_list:
+        prompt=str(call.args[0])
+        assert "REMOTE_PRIVATE_SESSION_478" not in prompt
+        assert "UNREVIEWED_MOVEMENT_478" not in prompt
+        assert "Observe the brass hinge." not in prompt
