@@ -16,12 +16,14 @@ class MacroBinding:
     transport and its native checkpoint. This binding does not copy stocks into
     Adventure or expose omniscient macro state to any NPC.
     """
-    def __init__(self, world, *, minutes_per_cycle, scope, seed=0, max_cycles=12):
+    def __init__(self, world, *, minutes_per_cycle, scope, seed=0, max_cycles=12,
+                 treaties_enabled=False):
         if scope != "synthetic":
             raise ValueError("Canonical Deep Time adaptation is not approved")
         if (type(minutes_per_cycle) is not int or minutes_per_cycle < 1
             or type(max_cycles) is not int or not 1 <= max_cycles <= 12
-            or type(seed) is not int or not 0 <= seed <= 2**31-1):
+            or type(seed) is not int or not 0 <= seed <= 2**31-1
+            or type(treaties_enabled) is not bool):
             raise ValueError("Invalid diagnostic cadence or budget")
         from examples.adventure.world_ledger import WorldLedger
         from examples.deep_time import simulation, model_setup
@@ -32,10 +34,14 @@ class MacroBinding:
         self.minutes_per_cycle = minutes_per_cycle
         self.seed = seed
         self.max_cycles = max_cycles
+        self.treaties_enabled = treaties_enabled
         self._broken = False
         self._closed = False
         self._sim, self._context = simulation.build_simulation(
-            "fire_and_iron", model_setup.make_models("mock"), seed=seed)
+            "fire_and_iron", model_setup.make_models("mock"), seed=seed,
+            overrides={"civilization":{"treaties":True}} if treaties_enabled else None)
+        if (self._context.planet.treaties is not None)!=treaties_enabled:
+            raise RuntimeError("Unexpected native treaty scenario configuration")
         if self._context.planet.tick != 0:
             raise RuntimeError("Unexpected initial native macro tick")
 
@@ -123,6 +129,8 @@ class MacroBinding:
             self._require_active()
             if notice.world is not self.world or self.cycle != self.due_cycle():
                 raise ValueError("Treaty report requires synchronized same world")
+            if not self.treaties_enabled:
+                raise ValueError("Native treaty feature not enabled in this saved profile")
             msg=self._context.bus.latest("civ.treaties")
             tick=self._context.bus.latest("world.tick")
             if (msg is None or tick is None or msg.source!="civilization"
@@ -194,6 +202,7 @@ class MacroBinding:
                     "minute":self.world.clock_minutes,"epoch":self.epoch,
                     "minutes_per_cycle":self.minutes_per_cycle,"seed":self.seed,
                     "max_cycles":self.max_cycles,"cycle":self.cycle,
+                    "treaties_enabled":self.treaties_enabled,
                     "native_checkpoint_json":json.dumps(self._sim.make_checkpoint_data(), default=str, allow_nan=True)}
 
     @classmethod
@@ -210,12 +219,15 @@ class MacroBinding:
             raise ValueError("Inconsistent macro checkpoint time")
         from examples.deep_time import simulation
         bound=cls(world,minutes_per_cycle=unit,scope=scope,seed=packet["seed"],
-                  max_cycles=packet["max_cycles"])
+                  max_cycles=packet["max_cycles"],
+                  treaties_enabled=packet.get("treaties_enabled",False))
         try:
             bound.epoch=epoch
             simulation.load_checkpoint(bound._sim,json.loads(packet["native_checkpoint_json"]))
             if bound.cycle!=cycle or bound.due_cycle()!=cycle:
                 raise ValueError("Native macro checkpoint cycle mismatch")
+            if (bound._context.planet.treaties is not None)!=bound.treaties_enabled:
+                raise ValueError("Native macro treaty profile mismatch")
             return bound
         except Exception:
             bound.close()

@@ -28,7 +28,8 @@ def generate(kind="market"):
         player_act_component=HumanActComponent(input_reader=lambda _: "Look."),
         enable_async_npc_plan=False,bible=bible)
     world=sim.ledger
-    macro=MacroBinding(world,minutes_per_cycle=60,scope="synthetic")
+    macro=MacroBinding(world,minutes_per_cycle=60,scope="synthetic",
+        treaties_enabled=(kind=="politics"))
     notice=NoticeBinding(world,[Channel(S,R,30),Channel(S,OTHER,15)],
                          scope="synthetic",simulation=sim,
                          recipient_entities={R:"Tarin",OTHER:"Mera"})

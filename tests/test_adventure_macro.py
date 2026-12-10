@@ -104,7 +104,7 @@ class MacroTests(unittest.TestCase):
         from examples.deep_time.world import publishing
         from core.turns import digest
         w=self.world()
-        macro=MacroBinding(w,minutes_per_cycle=60,scope="synthetic")
+        macro=MacroBinding(w,minutes_per_cycle=60,scope="synthetic",treaties_enabled=True)
         notice=NoticeBinding(w,[Channel(S,R,30),Channel("integration-test-granary-official",U,45)],
             scope="synthetic")
         other=None
@@ -144,6 +144,8 @@ class MacroTests(unittest.TestCase):
                 "notice":notice.snapshot()},allow_nan=False))
             fresh=self.world(); fresh.load_dict(saved["world"])
             restored=MacroBinding.restore(fresh,saved["macro"],scope="synthetic")
+            self.assertTrue(restored.treaties_enabled)
+            self.assertEqual(restored._context.planet.treaties.get_state(),t.get_state())
             other=NoticeBinding.restore(fresh,saved["notice"],scope="synthetic")
             fresh.advance_clock(15)
             public=other.received(R)
@@ -173,6 +175,27 @@ class MacroTests(unittest.TestCase):
             self.assertEqual(other.received(U),private)
         finally:
             if other: other.close()
+            if restored: restored.close()
+            notice.close()
+            macro.close()
+
+
+    def test_existing_macro_profile_does_not_silently_enable_treaties(self):
+        w=self.world()
+        macro=MacroBinding(w,minutes_per_cycle=60,scope="synthetic")
+        notice=NoticeBinding(w,[Channel(S,R,30)],scope="synthetic")
+        restored=None
+        try:
+            self.assertFalse(macro.treaties_enabled)
+            with self.assertRaisesRegex(ValueError,"not enabled"):
+                macro.public_treaty_report(notice,sender=S,recipient=R)
+            # Backward compatibility: old save has no new optional flag.
+            packet=macro.snapshot()
+            packet.pop("treaties_enabled")
+            restored=MacroBinding.restore(w,packet,scope="synthetic")
+            self.assertFalse(restored.treaties_enabled)
+            self.assertIsNone(restored._context.planet.treaties)
+        finally:
             if restored: restored.close()
             notice.close()
             macro.close()
