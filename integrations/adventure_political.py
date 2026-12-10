@@ -343,3 +343,42 @@ def review_death_notice(sim,*,deceased,viewer,evidence,scope):
         world.append_narrative_entry(kind="death_notice",actor=viewer,location_id=receipt.place,
             text=json.dumps({"deceased":deceased,"receipt":receipt.id,"evidence":evidence},sort_keys=True))
         return key
+
+
+def review_treaty_report(world,*,event_id,author,scope):
+    """Derive a historical diplomatic report from a retained native decision.
+
+    Trusted director calls this before using the existing NoticeBinding or
+    CourierBinding. It does not dispatch, grant a channel, infer what a
+    bystander knows, or assert the agreement is still in force. Only the
+    actual living decision maker can be the attributed author. Canonical
+    import and generic political rumor generation are not enabled here.
+    """
+    from examples.adventure.world_ledger import WorldLedger
+    if (scope!="synthetic" or not isinstance(world,WorldLedger)
+        or type(event_id) is not int or event_id<1 or not _name(author)):
+        raise ValueError("Expected reviewed synthetic treaty report")
+    with world.lock:
+        npc=world.get_npc(author)
+        if npc is None or npc.name!=author or npc.tier.value=="dead":
+            raise ValueError("Living decision maker required")
+        found=[e for e in world.get_narrative_log() if e["id"]==event_id]
+        if len(found)!=1 or found[0]["kind"]!="offscreen_resolution" or found[0]["actor"]!=author:
+            raise ValueError("Exact retained native decision required")
+        e=found[0]
+        d=json.loads(e["text"])
+        p=d.get("political",{})
+        t=p.get("terms")
+        loc=e["location_id"]
+        beat=d.get("beat")
+        if (p.get("kind")!="agreement_answer" or p.get("accepted") is not True
+            or not _terms(t,loc) or t["kind"]!="treaty" or t["recipient"]!=author
+            or p.get("terms_hash")!=digest(t)
+            or not _offscreen()._valid_id(beat)
+            or not _offscreen()._valid_id(p.get("offer"))
+            or not _offer_receipt(world,p["offer"],t,loc)
+            or not _answer_receipt(world,beat,p["offer"],t,loc)):
+            raise ValueError("No matching accepted bilateral treaty decision")
+        return {"claim":f"{author} reports having accepted agreement {t['id']} at {loc}: "
+                        f"{terms_text(t)}. This reports the past decision, not its current status.",
+                "evidence":f"native-political:{event_id}:{digest(e)}"}

@@ -1218,3 +1218,78 @@ class NativeTurnReviewTests(unittest.TestCase):
         finally:
             if fork is not None: close(fork)
             close(s)
+
+
+    def test_native_treaty_report_is_source_bound_delayed_and_historical(self):
+        import json
+        from integrations.adventure_checkpoint import restore
+        from integrations.adventure_political import review_treaty_report
+        from integrations.adventure_transport import Channel,NoticeBinding
+        from integrations.adventure_talemate_knowledge import export_received_report
+        from scripts.native_session_rehearsal import close,snapshot,factory
+        from examples.adventure.world_ledger import NpcTier
+        s=self._local_political_fixture(treaty=True)
+        fork=None
+        try:
+            sim,res,routes,old,macro=s
+            w=sim.ledger
+            # Third-party recipient travels on the original native route.
+            # Do not place an omniscient observer at the negotiation.
+            routes.set_open("watch_house","storehouse",True)
+            if w.get_npc("Oren").tier!=NpcTier.COLD:
+                sim.roster.hibernate_to_cold("Oren")
+            self.assertTrue(routes.journeys._depart("Oren","storehouse"))
+            w.advance_clock(240)
+            self.assertEqual(w.get_npc("Oren").location_id,"storehouse")
+            routes.set_open("watch_house","storehouse",False)
+            sender="integration-test-diplomatic-author"
+            recipient="integration-test-diplomatic-recipient"
+            old.close()
+            notices=NoticeBinding(w,[Channel(sender,recipient,30)],scope="synthetic",
+                                  simulation=sim,recipient_entities={recipient:"Oren"})
+            s=(sim,res,routes,notices,macro)
+            terms,key,h=self._install_local_agreement(s,"treaty")
+            self._political_execute(s,"Tarin","make_offer",native=True)
+            offer=next(e for e in reversed(w.get_narrative_log())
+                       if e["kind"]=="offscreen_resolution" and terms["id"] in e["text"])
+            with self.assertRaises(ValueError):
+                review_treaty_report(w,event_id=offer["id"],author="Tarin",scope="synthetic")
+            self._political_execute(s,"Mera","accept_offer",native=True)
+            answer=next(e for e in reversed(w.get_narrative_log())
+                        if e["kind"]=="offscreen_resolution" and terms["id"] in e["text"])
+            self.assertEqual(w.to_dict()["world_facts"][key],"signed:"+h)
+            for actor in ("Tarin","Oren"):
+                with self.assertRaises(ValueError):
+                    review_treaty_report(w,event_id=answer["id"],author=actor,scope="synthetic")
+            with self.assertRaises(ValueError):
+                review_treaty_report(w,event_id=answer["id"]+100000,author="Mera",scope="synthetic")
+            report=review_treaty_report(w,event_id=answer["id"],author="Mera",scope="synthetic")
+            self.assertIn(terms["terms"],report["claim"])
+            self.assertNotIn(terms["terms"],str(sim.observation_queue.get_all().get("Oren",[])))
+            sent=w.clock_minutes
+            mid=notices.send(sender=sender,recipient=recipient,**report)
+            self.assertEqual(notices.received(recipient),"")
+            # A new political decision does not rewrite the message in transit.
+            self._political_execute(s,"Mera","repudiate_offer",native=True)
+            self.assertEqual(w.to_dict()["world_facts"][key],"repudiated:"+h)
+            self.assertEqual(review_treaty_report(w,event_id=answer["id"],author="Mera",scope="synthetic"),report)
+            saved=snapshot(s)
+            fork=restore(json.loads(json.dumps(saved)),factory=lambda:factory([]),scope="synthetic")
+            fw,fn=fork[0].ledger,fork[3]
+            self.assertLess(fw.clock_minutes,sent+30)
+            fw.advance_clock(sent+29-fw.clock_minutes)
+            self.assertEqual(fn.received(recipient),"")
+            fw.advance_clock(1)
+            received=export_received_report(fn,run_id="integration-test-diplomatic-run",
+                                            recipient=recipient,message_id=mid,scope="synthetic")
+            self.assertEqual(received["packet"]["actor"],"Oren")
+            self.assertEqual(received["packet"]["report"]["claim"],report["claim"])
+            self.assertEqual(received["packet"]["report"]["evidence"],report["evidence"])
+            self.assertEqual(received["packet"]["report"]["sent_minute"],sent)
+            self.assertIn(terms["terms"],str(fork[0].observation_queue.get_all().get("Oren",[])))
+            self.assertNotIn(terms["terms"],str(fork[0].observation_queue.get_all().get(fw.player_name,[])))
+            self.assertEqual(fw.to_dict()["world_facts"][key],"repudiated:"+h)
+            self.assertEqual(notices.received(recipient),"")
+        finally:
+            if fork is not None: close(fork)
+            close(s)
