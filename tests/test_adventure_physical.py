@@ -36,7 +36,8 @@ class PhysicalTests(unittest.TestCase):
             w.player_name:{"holder":"body:player","abilities":{
                 "fire":ability(cost={"mana":4,"stamina":2}),"flight":ability("conditional"),
                 "sword":ability("forbidden"),"walk":ability()}},
-            "Tarin":{"holder":"body:tarin","abilities":{"strike":ability()}},
+            "Tarin":{"holder":"body:tarin","abilities":{"strike":ability(),
+                "shield_parry":ability(cost={"stamina":1})|{"requires_stock":{"equipment:shield":1}}}},
             "Oren":{"holder":"body:oren","abilities":{"walk":ability()}}
         },scope="synthetic")
         notices=NoticeBinding(w,[Channel("integration-test-s","integration-test-r",60)],scope="synthetic")
@@ -493,5 +494,47 @@ class PhysicalTests(unittest.TestCase):
             w.advance_clock(1)
             with self.assertRaisesRegex(ValueError,"Unresolved response"):
                 p.snapshot()
+        finally:
+            self.close(session)
+
+
+    def test_native_equipment_availability_disarm_and_recovery_of_item(self):
+        from integrations.adventure_physical import own_physical_report
+        session=self.session()
+        sim,res,routes,_,_=session
+        w=sim.ledger
+        p=routes.physical
+        try:
+            res.ledger.deposit("body:tarin","stamina",3)
+            self.assertEqual(p.eligibility("Tarin","shield_parry","world")["reason"],
+                             "required_stock_unavailable")
+            res.ledger.deposit("body:tarin","equipment:shield",1)
+            self.assertEqual(p.eligibility("Tarin","shield_parry","world")["status"],"eligible")
+            report=own_physical_report(w,"Tarin")
+            self.assertIn('"equipment:shield": 1',report)
+            kw=dict(id="integration-test-parry",actor="Tarin",ability="shield_parry",
+                    target=w.player_name,controller="world",action="Attempt parry.",
+                    evidence="fixture:parry")
+            p.attempt(**kw)
+            self.assertEqual(res.ledger.stock("body:tarin","equipment:shield"),1)
+            self.assertEqual(res.ledger.stock("body:tarin","stamina"),2)
+            # Trusted reviewed loss transfers the actual item, not an
+            # independent invented 'disarmed' flag in character state.
+            res.apply_resolved({"kind":"transfer","source":"body:tarin","target":"ground:river_station",
+                "resource":"equipment:shield","amount":1,"evidence":"fixture:reviewed-disarm"})
+            self.assertEqual(p.eligibility("Tarin","shield_parry","world")["reason"],
+                             "required_stock_unavailable")
+            self.assertIn("required_stock_unavailable",own_physical_report(w,"Tarin"))
+            with self.assertRaisesRegex(ValueError,"required_stock_unavailable"):
+                p.attempt(**(kw|{"id":"integration-test-disarmed-parry"}))
+            self.assertEqual(res.ledger.stock("body:tarin","stamina"),2)
+            self.assertEqual(res.ledger.stock("ground:river_station","equipment:shield"),1)
+            res.apply_resolved({"kind":"transfer","source":"ground:river_station","target":"body:tarin",
+                "resource":"equipment:shield","amount":1,"evidence":"fixture:reviewed-retrieval"})
+            self.assertEqual(p.eligibility("Tarin","shield_parry","world")["status"],"eligible")
+            p.attempt(**(kw|{"id":"integration-test-recovered-parry"}))
+            self.assertEqual(res.ledger.stock("body:tarin","stamina"),1)
+            self.assertEqual(res.ledger.stock("body:tarin","equipment:shield"),1)
+            self.assertTrue(res.ledger.is_conserved())
         finally:
             self.close(session)
