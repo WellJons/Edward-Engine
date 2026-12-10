@@ -899,3 +899,58 @@ complete native simulation factory (including removal of native
 starter inventory/opening defaults), player state, world politics,
 calendar, historical archive, real model and playable rehearsal remain
 outstanding. No source database, canon, main, local PC or site changes.
+
+
+## 2026-12-11 — opt-in resume boundary and active local native rehearsal
+
+All four required workflows for 0b9f49d2 (combined detached native
+migration assembly) passed: Engine 48639131424, External 48639131447,
+Native Adventure 48639131436, Native Talemate 48639131444. Coverage
+regression 1f953afa and documentation 2e48fcc4 passed their three
+triggered workflows.
+
+8324ef23 / cacc04d5 add a narrowly scoped pinned upstream patch
+concordia-reviewed-resume.patch. The original constructor accepts an
+explicit reviewed opening observation and player status, uses the
+exact authored inventory even if empty, starts a relative diagnostic
+clock at zero, and queues only that observation without recording a
+new intro or refreshing the opening voices. Normal fresh game startup
+is unchanged. aa173450 extends the verified profile installer; it can
+upgrade only the exact prior six-patch profile and still rejects other
+local edits. aa61f1fd / ab8f5571 forward the opt-in parameters through
+the existing emotional Adventure factory. 0a078261 wires the new patch
+into the native workflow. Engine/External/Native Adventure passed
+cacc04d5 (48640794468/48640794645/48640794558), Talemate pending at check.
+
+8ed021d9 creates open_rehearsal, which rederives the exact combined
+migration plan and explicit resume review (observation, inventory,
+status, reviewer/evidence). Reuses the qualified detached native
+assembly for map, stock and physical state; then builds actual original
+AdventureSimulation, PlayerEntity, GM and emotional NPCs from reviewed
+seeds. Local NPCs are hot; only reviewed actors are seeded. Initial
+exits are empty to avoid upstream auto-generated shortcuts; reviewed
+directed edges are installed afterward. Validate actual location,
+personal memory, inventory, condition, no intro, no elapsed time and
+no additional player observations. Scope is synthetic and model must
+be a trusted RichLocalMockModel fixture. Unresolved data are not inferred.
+No real provider, no canonical source writing or new canonical scene.
+
+ceb51f6b tests an actual independent local NPC action without consuming
+human input, then one real native human turn. f6943995 extracts the
+existing native roster verification for shared use; f8b82395 adds
+snapshot_local/restore_local with native checkpoint, resource and
+physical states, exact plan/resume hashes and local scope. Local receipt
+intentionally excludes any fabricated Deep Time world, pending archive
+or notice/journey layers. Restore validates identity, clock, journal,
+world records, native roster/emotional states and human memory. b2e601b3
+extends the test with fresh native restore and second human turn.
+d9b1b05f adds explicit resume contract regression. Engine and External
+passed b2e601b3; full native local gameplay/restore regression pending
+at inspection. Do not call it qualified or a playable canonical save
+until those tests and actual canonical integration pass.
+
+Next: verify latest CI and fix actual native issues; map player state,
+political/macro source data and historical Talemate archive, execute
+private source capture and real model checks. Actual source review and
+canon activation are not completed. Main, DB, Notion canon, local PC
+and site untouched.
