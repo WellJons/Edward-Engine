@@ -7,6 +7,7 @@ costs, injuries and mortality. No new XP system or maximum power tier.
 from __future__ import annotations
 
 import copy
+import json
 from core.turns import digest
 from integrations.adventure_talemate_checkpoint import native_journal
 from integrations.adventure_talemate_scene import _entry
@@ -30,28 +31,60 @@ def prepare(world,*,actor,reviewed_hashes,reviewer,scope):
         or any(type(i) is not int or not isinstance(v,str) for i,v in reviewed_hashes.items())):
         raise ValueError("Explicit private source review required")
     w,log=native_journal(world)
-    physical=w.get("physical")
-    if not physical or actor not in physical["profiles"] or any(d["actor"]==actor for d in physical["deaths"]):
-        raise ValueError("Expected living actor with reviewed physical profile")
+    from integrations.adventure_turn_review import _native_ledger
+    native=_native_ledger(w)
+    physical=w.get("physical") or {"profiles":{},"deaths":[],"injuries":[]}
+    npc=native["npcs"].get(actor)
+    is_player=actor==w["player"]
+    if (any(d["actor"]==actor for d in physical["deaths"])
+        or (is_player and actor not in physical["profiles"])
+        or (not is_player and (npc is None or npc.get("name")!=actor
+            or npc.get("tier") not in ("hot","warm","cold")))):
+        raise ValueError("Expected living established actor")
+    identity={k:copy.deepcopy(npc[k]) for k in ("role_summary","goal","traits","relationships","wound","secret")} if npc else {}
+    facts=native["world_facts"]
+    prior={}
+    for raw in log:
+        if raw["kind"]!="psychology_review" or raw["actor"]!=actor:
+            continue
+        r=json.loads(raw["text"])
+        if r["actor"]!=actor:
+            raise ValueError("Personal review actor mismatch")
+        key="edward.psychology."+digest({"actor":actor,"topic":r["topic"],"source":r["source_id"]})
+        if facts.get(key)!=digest(r):
+            raise ValueError("Unverified personal development receipt")
+        item={k:r[k] for k in ("topic","source_id","interpretation")}
+        if r["topic"] not in prior or prior[r["topic"]]["source_id"]<r["source_id"]:
+            prior[r["topic"]]=item
+    prior=sorted(prior.values(),key=lambda x:x["source_id"],reverse=True)[:4]
     sources=[]
     for raw in log:
         if raw["id"] not in reviewed_hashes:
             continue
         e=_entry(raw)
         allowed="scene_resolution" if actor==w["player"] else "npc_resolution"
-        if e["actor"]!=actor or e["kind"]!=allowed or digest(e)!=reviewed_hashes[e["id"]]:
+        personal=e["actor"]==actor and e["kind"]==allowed
+        if not personal and not is_player and e["kind"] in ("scene_resolution","npc_resolution","revelation"):
+            # Exact existing reviewed witness receipt, not co-location or
+            # inferred global knowledge. Reviewer rationale stays private.
+            witnesses=[json.loads(r["text"]) for r in log
+                if r["kind"]=="salience_review" and r["actor"]==actor]
+            personal=any(r["viewer"]==actor and r["source_id"]==e["id"]
+                and r["source_hash"]==digest(e) for r in witnesses)
+        if not personal or digest(e)!=reviewed_hashes[e["id"]]:
             raise ValueError("Progression source not an exact reviewed personal consequence")
         sources.append(e)
     if {e["id"] for e in sources}!=set(reviewed_hashes):
         raise ValueError("Progression source not retained")
-    own=physical["profiles"][actor]["abilities"]
+    own=physical["profiles"].get(actor,{}).get("abilities",{})
     known={k:{"status":v["status"],"limits":v["limits"]} for k,v in own.items()
            if v["status"] in ("established","conditional")}
     conditions=[{k:i[k] for k in ("description","kind","blocks","lost_parts")}
         for i in physical["injuries"] if i["actor"]==actor and i["recovered"] is None]
     return _seal({"scope":scope,"world":world["sha256"],"minute":w["minute"],
         "actor":actor,"is_player":actor==w["player"],"sources":sources,
-        "abilities":known,"own_conditions":conditions,"reviewer":reviewer})
+        "abilities":known,"own_conditions":conditions,"own_identity":identity,
+        "prior_development":prior,"reviewer":reviewer})
 
 def _check_brief(world,brief):
     p=brief["packet"]
@@ -113,7 +146,10 @@ async def propose(world,brief,*,scene,scope):
         raise ValueError("Native progression agents not attached to isolated scene")
     scene._agent_settings_opted_out=True
     character=Character(name=p["actor"],is_player=p["is_player"],
-        base_attributes={"ability: "+k:v["status"]+"; "+v["limits"] for k,v in p["abilities"].items()})
+        base_attributes={"ability: "+k:v["status"]+"; "+v["limits"] for k,v in p["abilities"].items()}
+            | {"own "+k:(v if isinstance(v,str) else json.dumps(v,ensure_ascii=False))
+                for k,v in p["own_identity"].items() if v}
+            | {x["topic"]:x["interpretation"] for x in p["prior_development"]})
     scene.character_data={character.name:character}
     for e in p["sources"]:
         msg=NarratorMessage(message=e["text"],source="edward-progression",
@@ -184,8 +220,10 @@ def stage_ability(world,brief,proposal,*,uid,profile,basis,source_id,reviewer,pr
         or not _text(name[9:],160) or not _text(c.get("result"),4000)):
         raise ValueError("Only a proposed new ability can enter physical review")
     source=next((e for e in b["sources"] if e["id"]==source_id),None)
-    if source is None or type(source_id) is not int:
-        raise ValueError("Acquisition requires actual reviewed consequence")
+    if (source is None or type(source_id) is not int or source["actor"]!=b["actor"]
+        or source["kind"]!=("scene_resolution" if b["is_player"] else "npc_resolution")
+        or b["actor"] not in world["packet"]["physical"]["profiles"]):
+        raise ValueError("Acquisition requires actual reviewed own consequence and physical profile")
     if not isinstance(profile,dict) or "source" in profile:
         raise ValueError("Director must provide explicit physical profile; source is derived")
     if model_profile(world["packet"])!={"mode":"fixture"}:
