@@ -76,7 +76,7 @@ def run_stage(label,python,args,*,cwd,env,timeout):
     return round(time.monotonic()-start,3)
 
 
-def rehearse(*,concordia,talemate,timeout=300):
+def rehearse(*,concordia,talemate,timeout=300,rollover=False):
     if type(timeout) is not int or not 1<=timeout<=1800:
         raise ValueError("Invalid per-stage diagnostic timeout")
     concordia=Path(concordia).absolute()
@@ -96,7 +96,7 @@ def rehearse(*,concordia,talemate,timeout=300):
         receipt=stage/"receipt.json"
         durations={}
         durations["world"]=run_stage("1/3 Native Adventure rehearsal",concordia,
-            ["-m","scripts.native_session_rehearsal","--out",turns],
+            ["-m","scripts.native_session_rehearsal","--out",turns]+(["--rollover"] if rollover else []),
             cwd=ROOT,env=cenv,timeout=timeout)
         tenv=worker_env(ROOT,{"EDWARD_NATIVE_SESSION":str(turns),
             "EDWARD_SESSION_OUTPUT":str(paired)})
@@ -126,7 +126,7 @@ def rehearse(*,concordia,talemate,timeout=300):
         report={"scope":"synthetic","status":"passed","model":"fixture",
                 "paired_revision":last["revision"],"resumed_revision":resumed["revision"],
                 "paired_minute":last["minute"],"resumed_minute":resumed["minute"],
-                "talemate_tests":3,"seconds":durations,"paired_sha256":pair["sha256"]}
+                "talemate_tests":3,"journal_rollover":rollover,"seconds":durations,"paired_sha256":pair["sha256"]}
         output=Path(tempfile.mkdtemp(prefix="run-",dir=runtime))
         try:
             (output/"paired.json").write_text(json.dumps(pair,ensure_ascii=False,allow_nan=False),encoding="utf-8")
@@ -144,9 +144,10 @@ def main():
     parser.add_argument("--concordia-python",type=Path,default=concordia_python())
     parser.add_argument("--talemate-python",type=Path,default=talemate_python())
     parser.add_argument("--timeout",type=int,default=300)
+    parser.add_argument("--rollover",action="store_true")
     args=parser.parse_args()
     output,report=rehearse(concordia=args.concordia_python,talemate=args.talemate_python,
-                           timeout=args.timeout)
+                           timeout=args.timeout,rollover=args.rollover)
     print(json.dumps(report,ensure_ascii=False,indent=2))
     print("Private diagnostic save:",output)
 
