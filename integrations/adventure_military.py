@@ -297,3 +297,62 @@ def stage_readiness(base, *, source_id, source_hash, formation, faction,
             "receipt":receipt,"status":"candidate_needs_director_review","publication_allowed":False})
     finally:
         close(session)
+
+
+def stage_commander_initiative(base, *, formation, recipient, message_id,
+                               run_id, boundary, scope, factory=None):
+    """Let an assigned native NPC react to a report actually received.
+
+    The native actor and resolver own the decision; the host selects neither
+    its content nor its outcome. No hidden current military stock is passed
+    to the actor. Only a reviewed candidate results, not an executed order.
+    """
+    import json
+    from integrations.adventure_talemate_knowledge import export_received_report
+    from integrations.adventure_turn_review import model_profile,advance_world_step,stage_autonomous
+    from scripts.native_session_rehearsal import snapshot,close,factory as fixture_factory
+    if (scope!="synthetic" or boundary!="continue_world"
+        or not isinstance(formation,str) or not _ID.fullmatch(formation)):
+        raise ValueError("Synthetic world-only command initiative required")
+    p,log=native_journal(base)
+    if model_profile(p)!={"mode":"fixture"}:
+        raise ValueError("Only fixture world forks are qualified")
+    session=restore(copy.deepcopy(base),factory=factory or (lambda:fixture_factory([])),scope=scope)
+    try:
+        sim,_,_,notice,_=session
+        w=sim.ledger
+        with w.lock:
+            facts=w.to_dict()["world_facts"]
+            report=export_received_report(notice,run_id=run_id,recipient=recipient,
+                message_id=message_id,scope=scope)["packet"]
+            actor=report["actor"]
+            r=report["report"]
+            if (facts.get("edward.military.commander."+formation)!=actor
+                or actor==w.player_name or not w.get_npc(actor)):
+                raise ValueError("Established world-controlled formation commander required")
+            evidence=r["evidence"]
+            if not isinstance(evidence,str) or not re.fullmatch(r"native-formation:[a-f0-9]{64}",evidence):
+                raise ValueError("Actual native historical formation report required")
+            receipt_hash=evidence.split(":")[1]
+            dispatch="edward.military.dispatch."+digest({"receipt":receipt_hash,"recipient":recipient})
+            if facts.get(dispatch)!=str(message_id):
+                raise ValueError("Report lacks matching verified dispatch")
+            records=[json.loads(e["text"]) for e in log if e["kind"]=="military_review"]
+            records=[x for x in records if digest(x)==receipt_hash and x["formation"]==formation]
+            if len(records)!=1:
+                raise ValueError("Exact retained formation record required")
+            rec=records[0]
+            key="edward.military.aftermath."+digest({"source":rec["source_id"],"formation":formation})
+            if facts.get(key)!=receipt_hash:
+                raise ValueError("Formation review no longer established")
+            used="edward.military.initiative."+digest({"formation":formation,"receipt":receipt_hash,"actor":actor})
+            if used in facts:
+                raise ValueError("Commander already considered this report")
+            w.set_world_fact(used,str(message_id))
+        step=advance_world_step(sim,actor=actor,military_initiative=True,scope=scope)
+        candidate=stage_autonomous(snapshot(session),base=base,scope=scope)
+        return _seal({"scope":scope,"base":base["sha256"],"candidate":candidate,"step":step,
+            "actor":actor,"report_hash":receipt_hash,"status":"candidate_needs_director_review",
+            "publication_allowed":False})
+    finally:
+        close(session)
