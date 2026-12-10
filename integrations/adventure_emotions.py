@@ -7,6 +7,20 @@ no second agent, personality formula, clock, memory bank or action engine.
 from __future__ import annotations
 
 SALIENT_TAG="[reviewed personal turning point]"
+DEVELOPMENT_TAG="Reviewed personal development: "
+
+
+def current_developments(memory):
+    """Read latest reviewed first-person changes from the original private bank."""
+    import json
+    latest={}
+    for raw in memory.scan(lambda m:m.startswith(DEVELOPMENT_TAG)):
+        item=json.loads(raw[len(DEVELOPMENT_TAG):])
+        previous=latest.get(item["topic"])
+        if previous is None or item["source_id"]>previous[0]:
+            latest[item["topic"]]=(item["source_id"],raw)
+    return [v[1] for v in sorted(latest.values(),key=lambda v:v[0],reverse=True)]
+
 SALIENT_KINDS=("extraordinary","danger","loss","revelation","relationship")
 
 def queue_reviewed_turning_point(sim,*,event_id,source_hash,viewer,kind,evidence,scope):
@@ -133,9 +147,12 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
             marked=list(dict.fromkeys(memory.scan(
                 lambda m:m.startswith(tag+SALIENT_TAG+" "))))[-3:]
             stable=memory.scan(lambda m:m.startswith("Own temperament and voice: "))
-            ordinary=[m for m in result if m not in marked and m not in stable]
+            development=current_developments(memory)[:4]
+            ordinary=[m for m in result if m not in marked and m not in stable
+                      and not m.startswith(DEVELOPMENT_TAG)]
             identity=stable[-1:]  # existing native persona, not a second profile
-            kept=identity+marked+ordinary[:max(0,limit-len(identity)-len(marked))]
+            kept=identity+marked+development
+            kept=kept[:limit]+ordinary[:max(0,limit-len(kept))]
             text="\n".join(kept)+"\n"
             self._logging_channel({"Key":self.get_pre_act_label(),"Value":text,
                                    "Query count":len(cues),"Personal turning points":len(marked)})
