@@ -63,8 +63,9 @@ class RouteBinding:
                 if key in self._routes:
                     raise RouteViolation("Duplicate directed route")
                 self._routes[key] = route
-            if not self._routes:
-                raise RouteViolation("At least one confirmed route is required")
+            # An empty reviewed route set is valid: no travel is authorized.
+            # Keep the guard installed, rather than fabricating a route or
+            # falling back to unguarded native movement.
             self._original_delta = world.apply_delta
             self._original_move = world.move_entity
             self._original_player_action = world.record_player_action
