@@ -284,6 +284,8 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
         p=agenda["packet"]
         if p["status"]!="ready":
             status=p["status"]
+            if status in ("player_decision","successor_choice"):
+                boundary=status
             break
         choice=p["options"][0]
         candidate=stage(current,agenda,choice=choice["id"],reviewer=reviewer,
@@ -309,6 +311,7 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
         kind=choice["kind"]
         payload=candidate["packet"]["result"]
         approval=None
+        approval_record=None
         if kind=="psychology_proposal":
             if d!="no_development":
                 if decision["visible"]:
@@ -322,6 +325,7 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
                 reason=decision["evidence"],reviewer=reviewer,scope=scope,factory=factory)
             world=resolved["packet"]["world"]
             approval=resolved["hash"]
+            approval_record=resolved
         elif d!="accept":
             raise ValueError("No-development decision requires a personal opportunity")
         elif kind=="formation_arrival":
@@ -329,6 +333,7 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
                 raise ValueError("Aggregate arrival review is private, not witnessed narration")
             world=payload["packet"]["world"]
             approval=payload["hash"]
+            approval_record=payload
         else:
             auto=(payload["packet"]["candidate"] if kind=="commander_initiative"
                   else payload["candidate"])
@@ -337,6 +342,7 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
                 reviewed_hashes=decision["visible"],boundary=decision["boundary"],
                 evidence=decision["evidence"],scope=scope)
             approval=approved["sha256"]
+            approval_record=approved
             visible.extend(approved["packet"]["visible"])
         old,old_log=native_journal(current)
         new,new_log=native_journal(world)
@@ -356,7 +362,7 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             raise ValueError("Living player cannot require successor selection")
         steps.append({"kind":kind,"choice":choice["id"],"base":current["sha256"],
             "candidate":candidate["hash"],"approval":approval,"review":copy.deepcopy(decision),
-            "world":world["sha256"]})
+            "world":world["sha256"],"approval_record":approval_record})
         current=copy.deepcopy(world)
         if boundary!="continue_world":
             status=boundary
