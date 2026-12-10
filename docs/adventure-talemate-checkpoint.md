@@ -1195,3 +1195,55 @@ source import, autonomous selection of emotional debts/opportunities,
 and a production caller that always uses this strict path remain open.
 Neither a hash, reviewer attestation, nor a passing fixture proves
 dramatic quality on a real model. No real saga content, DB or PC changes.
+
+
+## 2026-12-11 — extraordinary events, private identity, autonomous encounter
+
+Previous Talemate failure 48602802003 was a launcher contract error:
+all four pytest cases actually passed, but verify_junit still required
+three cases. 8baa0914 now requires the exact four named passing cases
+and rejects duplicates/skips/failures. All four workflows on 8baa0914
+passed, including 48604614473. No test was removed.
+
+00461fa6 extends existing native Adventure observation and Island
+emotional recall: a trusted stopped-boundary review of exact retained
+scene/npc/revelation source, verified by hash, can queue one personally
+perceived consequential observation to an existing living NPC at the
+actual place/time. A private native journal salience_review receipt
+records the source and makes retained-source replay idempotent.
+No broadcast, private reviewer text, new world outcome, inferred
+witness, forced fear or worship. Actual native observation delivery
+puts the marker into the original associative memory; up to three
+recent marked personal events and the native identity/voice context
+are retained in relevant-memory prompts even after ordinary churn.
+Older events remain in memory and normal cue retrieval. No extra
+emotion engine. Marking is trusted review, not automatic detection;
+the caller must establish that the exact source was perceived.
+The local initiative option selects an actual living local HOT NPC
+by pending consequential observation, address and last active tick;
+the native agent chooses its own action. No fictional player input.
+Prompt calls for action/speech driven by individual goals, not waiting
+for a question; introductions through immediate purpose and conduct,
+not revealing private character dossier. Stops remain director-reviewed.
+
+c6f5f5ef adds native tests for individual consequential memory after
+160 unrelated notes and checkpoint/rehydration, different fixture
+emotions on the same witnessed event, no automatic transfer, and a
+real autonomous native local action with no player question. General
+Engine and External smoke passed; 48605308358 still running when
+first recorded. These fixtures demonstrate wiring, not a real LLM's
+ability to produce believable fear.
+
+6e6ce2fd adds character_discovery and felt_danger to the existing
+quality criteria (now 13). The strict readout compares the director
+brief to exact actual current visible-event salience receipts in the
+final native checkpoint: a confirmed witness cannot silently be
+omitted. CLI prepare accepts the private world checkpoint, while the
+narrator receives no private receipt/dossier. Serious stakes should
+come from established uncertainty and consequences, not invented
+injury, forced player emotion or reduced power. Added two quality
+regressions. Current native/combined CI 48605638162 / 48605638304
+pending at this entry. No canonical scene, live model, PC or UI
+changed. The production integration still needs automatically
+qualified director/reviewer, source-based canon import, complete
+successor migration and military simulation.
