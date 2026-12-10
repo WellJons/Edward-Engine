@@ -103,7 +103,8 @@ def review_visible_local(base,candidate,capture,identities,plan,source,binding,*
             prior=chosen.get(d["translated_from"])
             prior_event=eligible.get(d["translated_from"])
             if (prior is None or prior_event is None or prior["channel"]!="untranslated"
-                or prior_event["actor"]==e["actor"] or actor["access"]!="same_room"):
+                or prior_event["actor"]==e["actor"] or actor["access"]!="same_room"
+                or actors[prior_event["actor"]]["actor"] not in actor["translation_sources"]):
                 raise ValueError("Translation requires a separately reviewed prior utterance")
         elif d["translated_from"] is not None:
             raise ValueError("Only a reviewed translation may reference an utterance")
