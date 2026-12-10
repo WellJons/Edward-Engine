@@ -28,3 +28,9 @@ Tests exercise native whole macro turns, no extra tick when local time is
 unchanged, native full macro save/restore, delayed selective reports, and
 repeatability of the original mock after loading. The existing local
 WorldLedger save is not yet a full Adventure agent/engine checkpoint.
+
+The original checkpoint test uses Python's JSON serialization with nonfinite
+values. The full macro native checkpoint contains NaN sentinels. Preserve its
+native JSON string (including those sentinels) inside the strict outer JSON
+checkpoint, rather than silently replacing unknown numerical values with zero
+or null. Native Python restoration uses the same json.loads behavior as upstream.

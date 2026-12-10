@@ -120,7 +120,7 @@ class MacroBinding:
                     "minute":self.world.clock_minutes,"epoch":self.epoch,
                     "minutes_per_cycle":self.minutes_per_cycle,"seed":self.seed,
                     "max_cycles":self.max_cycles,"cycle":self.cycle,
-                    "native_checkpoint":self._sim.make_checkpoint_data()}
+                    "native_checkpoint_json":json.dumps(self._sim.make_checkpoint_data(), default=str, allow_nan=True)}
 
     @classmethod
     def restore(cls, world, packet, *, scope):
@@ -139,7 +139,7 @@ class MacroBinding:
                   max_cycles=packet["max_cycles"])
         try:
             bound.epoch=epoch
-            simulation.load_checkpoint(bound._sim,packet["native_checkpoint"])
+            simulation.load_checkpoint(bound._sim,json.loads(packet["native_checkpoint_json"]))
             if bound.cycle!=cycle or bound.due_cycle()!=cycle:
                 raise ValueError("Native macro checkpoint cycle mismatch")
             return bound

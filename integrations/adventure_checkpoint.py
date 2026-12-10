@@ -1,0 +1,137 @@
+"""Bundle the original native checkpoints at a stopped Adventure boundary.
+
+The original Adventure Simulation and Deep Time Simulation own their own
+state serialization. The only new code here is packaging the adapters'
+native states together, validating identity/time, and atomic file storage.
+No attempt to serialize running threads, live UI requests or LLM callbacks.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+
+from integrations.adventure_resources import ResourceBinding
+from integrations.adventure_routes import Route, RouteBinding
+from integrations.adventure_transport import NoticeBinding
+from integrations.adventure_macro import MacroBinding
+
+
+def _json(value):
+    return json.dumps(value,ensure_ascii=False,sort_keys=True,
+                      separators=(",",":"),allow_nan=False)
+
+
+def _digest(value):
+    return hashlib.sha256(_json(value).encode("utf-8")).hexdigest()
+
+
+def capture(sim, *, resources, routes, notices, macro, scope):
+    """Director-only. Caller guarantees all native workers are quiescent."""
+    if scope!="synthetic":
+        raise ValueError("Canonical checkpoint not enabled")
+    from examples.adventure.adventure_prefab import AdventureSimulation
+    from examples.adventure.world_ledger import DEFAULT_WORLD_LEDGER_COMPONENT_KEY
+    if not isinstance(sim,AdventureSimulation):
+        raise TypeError("Expected original AdventureSimulation")
+    world=sim.ledger
+    if any(b.world is not world for b in (resources,routes,notices,macro)):
+        raise ValueError("All bindings must belong to the same world")
+    with world.lock:
+        # Capture uses only original component states; no additional agent
+        # reconstruction or world advancement. Macro must already be synced.
+        macro_state=macro.snapshot()
+        res=resources.snapshot()
+        native=sim.make_checkpoint_data()
+        saved_world=native["game_masters"][sim.game_master.name]["components"][DEFAULT_WORLD_LEDGER_COMPONENT_KEY]
+        if saved_world["clock_minutes"]!=world.clock_minutes:
+            raise ValueError("Native local checkpoint clock mismatch")
+        if res["world"]["clock_minutes"]!=world.clock_minutes:
+            raise ValueError("Resource checkpoint clock mismatch")
+        # No second copy of the authoritative local world in the envelope.
+        res.pop("world")
+        payload={"schema":1,"scope":scope,"minute":world.clock_minutes,
+                 "player":world.player_name,"native_adventure":native,
+                 "resources":res,"routes":routes.snapshot_routes(),
+                 "notices":notices.snapshot(),"macro":macro_state}
+        # Own a JSON-safe immutable-by-copy snapshot, no shared mutable references.
+        payload=json.loads(_json(payload))
+        return {"packet":payload,"sha256":_digest(payload)}
+
+
+def save(path, checkpoint):
+    """Atomic replacement of a private checkpoint file, not a public export."""
+    validate(checkpoint)
+    path=Path(path)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix=path.name+".",dir=path.parent)
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as file:
+            file.write(_json(checkpoint))
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def validate(checkpoint):
+    if (not isinstance(checkpoint,dict) or set(checkpoint)!={"packet","sha256"}
+        or not isinstance(checkpoint["packet"],dict)
+        or _digest(checkpoint["packet"])!=checkpoint["sha256"]):
+        raise ValueError("Changed or invalid checkpoint envelope")
+    packet=checkpoint["packet"]
+    if (packet.get("schema")!=1 or packet.get("scope")!="synthetic"
+        or type(packet.get("minute")) is not int
+        or packet["notices"]["minute"]!=packet["minute"]
+        or packet["macro"]["minute"]!=packet["minute"]):
+        raise ValueError("Inconsistent checkpoint scope or time")
+    return packet
+
+
+def restore(checkpoint, *, factory, scope):
+    """Create a fresh matching stopped native AdventureSimulation.
+
+    Never mutate the previous session. Caller supplies a trusted factory
+    with the same bible, player identity, model configuration and new human
+    input boundary. The original APIs restore agent/GM/roster state.
+    No publication occurs and partial restore is discarded on any error.
+    """
+    if scope!="synthetic":
+        raise ValueError("Canonical checkpoint not enabled")
+    from examples.adventure.adventure_prefab import AdventureSimulation
+    from examples.adventure.world_ledger import DEFAULT_WORLD_LEDGER_COMPONENT_KEY
+    packet=validate(checkpoint)
+    sim=factory()
+    if not isinstance(sim,AdventureSimulation):
+        raise TypeError("Expected original AdventureSimulation factory")
+    attached=[]
+    try:
+        if sim.ledger.player_name!=packet["player"]:
+            raise ValueError("Fresh player identity differs")
+        native=packet["native_adventure"]
+        saved_world=native["game_masters"][sim.game_master.name]["components"][DEFAULT_WORLD_LEDGER_COMPONENT_KEY]
+        if saved_world["clock_minutes"]!=packet["minute"] or saved_world["player_name"]!=packet["player"]:
+            raise ValueError("Native local checkpoint identity/time differs")
+        sim.load_from_checkpoint(native)
+        world=sim.ledger
+        if world.clock_minutes!=packet["minute"] or world.player_name!=packet["player"]:
+            raise ValueError("Native local restore did not match checkpoint")
+        res=ResourceBinding.restore(world,packet["resources"]|{"world":saved_world},
+                                   scope=scope,restore_world=False)
+        attached.append(res)
+        routes=RouteBinding(world,[Route(**r) for r in packet["routes"]],scope=scope)
+        attached.append(routes)
+        notices=NoticeBinding.restore(world,packet["notices"],scope=scope)
+        attached.append(notices)
+        macro=MacroBinding.restore(world,packet["macro"],scope=scope)
+        attached.append(macro)
+        return sim,res,routes,notices,macro
+    except Exception:
+        for binding in reversed(attached):
+            binding.close()
+        sim.stop()
+        raise

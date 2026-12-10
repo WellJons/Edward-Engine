@@ -56,6 +56,15 @@ jobs:
           PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
           PYTHONHASHSEED: "0"
         run: python -m unittest discover -s tests -p test_adventure_macro.py -v
+      - name: Original Adventure checkpoint and roster tests
+        working-directory: vendor/concordia
+        run: python -m pytest -n0 -q examples/adventure/adventure_test.py -k 'test_idiomatic_prefabs_components_checkpoint_and_dynamic_state or test_roster_tier_lifecycle_and_rehydration_preserves_memories_and_bus'
+      - name: Coordinated native checkpoint of local and macro state
+        env:
+          EDWARD_REQUIRE_NATIVE_CONCORDIA: "1"
+          PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
+          PYTHONHASHSEED: "0"
+        run: python -m unittest discover -s tests -p test_adventure_checkpoint.py -v
       - name: Preserve diagnostic reports
         if: always()
         uses: actions/upload-artifact@v4

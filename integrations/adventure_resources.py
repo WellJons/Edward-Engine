@@ -145,7 +145,7 @@ class ResourceBinding:
                 os.unlink(tmp)
 
     @classmethod
-    def restore(cls, world, packet, *, scope):
+    def restore(cls, world, packet, *, scope, restore_world=True):
         """Restore into a fresh quiescent WorldLedger, not a running simulation."""
         if scope != "synthetic" or not isinstance(packet, dict) or packet.get("schema") != 1 or packet.get("scope") != scope:
             raise ValueError("Invalid resource checkpoint")
@@ -164,7 +164,10 @@ class ResourceBinding:
             if any(not math.isfinite(x) or x < 0 for x in candidate.ledger.holdings(holder).values()):
                 raise ValueError("Invalid restored holdings")
         with world.lock:
-            world.load_dict(packet["world"])
+            if restore_world:
+                world.load_dict(packet["world"])
+            elif world.clock_minutes != clock:
+                raise ValueError("Already restored world clock mismatch")
             bound = cls(world, minutes_per_tick=unit, scope=scope)
             # Initial subscription above only observes the already-restored world.
             bound.component.set_state(packet["resources"])
