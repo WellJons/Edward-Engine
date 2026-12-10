@@ -5,33 +5,24 @@ import io
 import json
 from pathlib import Path
 from integrations.adventure_talemate_checkpoint import validate_session
-from integrations.adventure_checkpoint import restore,capture
-from scripts.native_session_rehearsal import factory,close,PRIVATE,REJECTED,INVALID
+from scripts.native_session_rehearsal import REJECTED,INVALID
+from scripts.native_turn import propose
+from integrations.adventure_turn_review import validate_candidate,ledger
 
 def verify(pair):
     data=validate_session(pair)
-    actions=["Look at the ferry gate."]
-    s=restore(data["world"],factory=lambda:factory(actions),scope="synthetic")
-    sim,resources,routes,notices,macro=s
-    try:
-        before=data["turns"][-1]["packet"]
-        assert sim.player_steps_completed==before["revision"]
-        assert sim.ledger.clock_minutes==before["minute"]
-        assert resources.ledger.stock("body:player","food")==4
-        sim.play(max_steps=before["revision"]+1,verbose=False)
-        assert not actions and sim.player_steps_completed==before["revision"]+1
-        assert routes.last_rejection is None
-        log=sim.ledger.get_narrative_log()
-        assert [e["text"] for e in log if e["kind"]=="player_action"][-1]=="Look at the ferry gate."
-        assert INVALID not in str(log) and REJECTED not in str(log)
-        macro.sync()
-        final=capture(sim,resources=resources,routes=routes,notices=notices,
-                      macro=macro,scope="synthetic")
-        assert final["packet"]["minute"]>before["minute"]
-        return {"paired_sha256":pair["sha256"],"previous_revision":before["revision"],
-                "revision":sim.player_steps_completed,"minute":final["packet"]["minute"]}
-    finally:
-        close(s)
+    before=data["turns"][-1]["packet"]
+    original=json.dumps(pair,sort_keys=True,allow_nan=False)
+    candidate=propose("Look at the ferry gate.",base=pair)
+    p=validate_candidate(candidate,pair)
+    w,log=ledger(p["world"])
+    assert p["revision"]==before["revision"]+1
+    assert w["minute"]>before["minute"]
+    assert [e["text"] for e in log if e["kind"]=="player_action"][-1]=="Look at the ferry gate."
+    assert INVALID not in str(log) and REJECTED not in str(log)
+    assert json.dumps(pair,sort_keys=True,allow_nan=False)==original
+    return {"paired_sha256":pair["sha256"],"previous_revision":before["revision"],
+            "revision":p["revision"],"minute":w["minute"]}
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
