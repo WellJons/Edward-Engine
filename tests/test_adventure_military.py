@@ -901,16 +901,35 @@ class MilitaryTests(unittest.TestCase):
 
 
     def test_native_migration_resume_uses_real_local_agents_without_default_story(self):
+        self._native_migration_resume(macro_enabled=False)
+
+    def test_native_migration_resume_with_reviewed_macro(self):
+        self._native_migration_resume(macro_enabled=True)
+
+    def _native_migration_resume(self,*,macro_enabled):
         import json
         from examples.adventure import runner
         from examples.adventure.roster_manager import extract_entity_memories
         from integrations.canon_migration_plan import prepare_plan
         from integrations.adventure_migration_session import (review_resume,open_rehearsal,close_rehearsal,
-            snapshot_local,restore_local)
+            snapshot_local,restore_local,sync_local_macro)
         from integrations.adventure_turn_review import advance_world_step
         from test_canon_migration_plan import fixture_inputs
-        args,placements=fixture_inputs()
+        args,placements=fixture_inputs(include_economy=macro_enabled)
         plan=prepare_plan(*args,placements=placements,reviewer="fixture")
+        macro_attachment=None
+        if macro_enabled:
+            from integrations.canon_migration_economy import (prepare_economy,review_macro_profile,prepare_macro_attachment)
+            c,_,g,_,_=args
+            economy=prepare_economy(c,g,reviewer="fixture")
+            decisions=[{"id":r["id"],"source_hash":digest(r),
+                "spec":{"key":r["id"],"name":r["name"],"home":"auto","population":5.0,
+                        "allocation":{"farm":0.8,"woodcut":0.2},"endowment":{"farming":1.0},
+                        "stocks":{"grain":20.0,"wood":2.0}},
+                "evidence":"Fictional diagnostic units only"} for r in economy["packet"]["records"]]
+            profile=review_macro_profile(c,g,economy,decisions=decisions,reviewer="fixture")
+            macro_attachment=prepare_macro_attachment(c,g,plan,economy,profile,minutes_per_cycle=5,
+                seed=0,max_cycles=12,treaties_enabled=True,reviewer="fixture")
         observation="REVIEWED_RESUME_MARKER_842: The sailor is waiting nearby."
         resume=review_resume(plan,observation=observation,inventory=[],
             status="Fixture: prior fatigue, not assessed as healthy.",evidence="fixture stopped boundary",
@@ -932,7 +951,7 @@ class MilitaryTests(unittest.TestCase):
             if not actions:
                 raise AssertionError("Unexpected human input")
             return actions.pop(0)
-        session=open_rehearsal(*args,plan,resume,input_reader=reader,model=Model(),scope="synthetic")
+        session=open_rehearsal(*args,plan,resume,input_reader=reader,model=Model(),scope="synthetic",macro_attachment=macro_attachment)
         try:
             sim,resources,guard=session
             w=sim.ledger
@@ -965,13 +984,23 @@ class MilitaryTests(unittest.TestCase):
             self.assertNotIn("storm-battered coastal skiff",str(log))
             self.assertNotIn("harbor writ",str(log))
             self.assertEqual(resources.ledger.stock("body:sailor","mana"),0)
+            if macro_enabled:
+                with self.assertRaises(ValueError):
+                    snapshot_local(session,scope="synthetic")
+                self.assertGreaterEqual(sync_local_macro(session,scope="synthetic"),1)
+                self.assertEqual(sync_local_macro(session,scope="synthetic"),0)
             saved=snapshot_local(session,scope="synthetic")
+            self.assertEqual("macro" in saved["packet"],macro_enabled)
             self.assertFalse(saved["packet"]["canonical_activation_allowed"])
             resumed=None
             next_actions=["I wait for the local reply."]
             try:
+                if macro_enabled:
+                    with self.assertRaises(ValueError):
+                        restore_local(saved,*args,plan,resume,input_reader=lambda _:next_actions.pop(0),
+                            model=Model(),scope="synthetic")
                 resumed=restore_local(saved,*args,plan,resume,input_reader=lambda _:next_actions.pop(0),
-                    model=Model(),scope="synthetic")
+                    model=Model(),scope="synthetic",macro_attachment=macro_attachment)
                 restored=resumed[0]
                 self.assertEqual(restored.ledger.get_narrative_log(),log)
                 self.assertEqual(restored.player_steps_completed,1)
@@ -984,6 +1013,13 @@ class MilitaryTests(unittest.TestCase):
                 self.assertEqual([e["text"] for e in restored.ledger.get_narrative_log() if e["kind"]=="player_action"],
                     ["I listen to the sailor.","I wait for the local reply."])
                 self.assertEqual(sim.player_steps_completed,1)
+                if macro_enabled:
+                    self.assertGreaterEqual(sync_local_macro(resumed,scope="synthetic"),1)
+                    next_save=snapshot_local(resumed,scope="synthetic")
+                    self.assertEqual(next_save["packet"]["macro"]["minute"],restored.ledger.clock_minutes)
+                    self.assertGreater(next_save["packet"]["macro"]["cycle"],saved["packet"]["macro"]["cycle"])
+                    self.assertEqual(sim._edward_migration_macro.cycle,saved["packet"]["macro"]["cycle"])
+                    self.assertNotIn("League",str(extract_entity_memories(restored.roster.get_live_entity("Моряк"))))
             finally:
                 if resumed: close_rehearsal(resumed)
         finally:
