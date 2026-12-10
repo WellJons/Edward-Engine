@@ -569,6 +569,10 @@ class PhysicalTests(unittest.TestCase):
             self.assertEqual(res.ledger.stock("body:tarin","stamina"),2)
             with self.assertRaises(ValueError):
                 p.react_to_perceived_cue(**(kw|{"actor":w.player_name}))
+            with self.assertRaisesRegex(ValueError,"No native reflex dispatch"):
+                p.respond(incoming=a.id,id=kw["id"],actor="Tarin",ability="shield_parry",
+                    controller="world",action="Trained reflex: shield_parry",cue=kw["cue"],
+                    evidence=kw["evidence"],reflex_id="integration-test-trained-parry")
             r=p.react_to_perceived_cue(**kw)
             self.assertEqual(r.reflex_id,"integration-test-trained-parry")
             self.assertEqual(r.ability,"shield_parry")
