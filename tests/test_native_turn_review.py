@@ -895,6 +895,25 @@ class NativeTurnReviewTests(unittest.TestCase):
     def _political_has(self,s,actor,id):
         return id in [x[0] for x in getattr(self._political_offer(s,actor),"offered",())]
 
+    def _agreement_diagnostic(self,s,terms,actor,id):
+        from integrations.adventure_political import _parties,_offer_receipt,plan
+        from integrations.adventure_offscreen import _allowed
+        w=s[0].ledger
+        npc=w.get_npc(actor)
+        b=w.story.storylets[id]
+        loc="watch_house"
+        return {"minute":w.clock_minutes,"expires":terms["expires"],
+            "parties":[(n,w.get_npc(n).tier.value,w.get_npc(n).location_id)
+                for n in (terms["proposer"],terms["recipient"])],
+            "parties_ok":_parties(w,terms,loc),
+            "receipt_ok":_offer_receipt(w,"make_offer",terms,loc),
+            "allowed":_allowed(b,npc),
+            "eligible":b in w.director.eligible("warm",location_id=loc,npc_name=actor),
+            "plan":plan(w,b,b.effects[1],actor,loc),
+            "facts":{k:v for k,v in w.to_dict()["world_facts"].items() if k.startswith("edward.offscreen.")},
+            "native_offer":w.story.storylets["make_offer"].effects,
+            "offer_log":[e for e in w.get_narrative_log() if e["kind"]=="offscreen_resolution"]}
+
     def _political_beat(self,w,id,actor,conditions,effect,tags):
         from examples.adventure.story_state import Storylet
         fact="edward.offscreen.event."+id
@@ -1038,7 +1057,8 @@ class NativeTurnReviewTests(unittest.TestCase):
                     self.assertFalse(self._political_has(fork,"Oren","accept_offer"))
                     self.assertEqual(fw.to_dict()["world_facts"][key],"pending:"+h)
                     continue
-                self.assertTrue(self._political_has(fork,"Oren",mode+"_offer"))
+                self.assertTrue(self._political_has(fork,"Oren",mode+"_offer"),
+                    self._agreement_diagnostic(fork,terms,"Oren",mode+"_offer"))
                 self._political_execute(fork,"Oren",mode+"_offer",native=True)
                 self.assertEqual(fw.to_dict()["world_facts"][key],
                                  ("signed:" if mode=="accept" else "declined:")+h)
@@ -1094,7 +1114,8 @@ class NativeTurnReviewTests(unittest.TestCase):
                 forks.append(fork)
                 fw=fork[0].ledger
                 move=self._political_offer(fork,"Mera")
-                self.assertTrue(self._political_has(fork,"Mera","accept_offer"))
+                self.assertTrue(self._political_has(fork,"Mera","accept_offer"),
+                    self._agreement_diagnostic(fork,terms,"Mera","accept_offer"))
                 if mode=="changed":
                     fw.story.storylets["accept_offer"].effects[1]["edward_answer"][1]["terms"]="Different terms."
                 elif mode=="expired":
