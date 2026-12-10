@@ -829,7 +829,7 @@ class NativeTurnReviewTests(unittest.TestCase):
                     self.assertFalse(offered(fork))
                 result=fr.resolve_warm(w.director,"Tarin",move,"EXECUTE "+beat.id,loc)
                 if recovered:
-                    self.assertFalse(result)
+                    self.assertEqual(json.loads(result)["status"],"blocked")
                     self.assertNotIn(control,w.to_dict()["world_facts"])
                     self.assertEqual(w.story.fired.get(beat.id,0),0)
                 else:
