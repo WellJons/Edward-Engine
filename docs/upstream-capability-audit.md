@@ -739,3 +739,50 @@ Full real source capture and mapping have not been executed on the PC;
 no real model inference, active canonical checkpoint, location/faction/
 physical migration or Talemate archive conversion. No main, DB,
 Notion canon, local PC or site modifications.
+
+
+## 2026-12-11 — exact geography and polity projection, empty route safety
+
+All four required workflows for b3070b5e (native personal memory import)
+passed: Engine 48635229085, External 48635228860, Native Adventure
+48635229114, Native Talemate 48635228906. The personal memory import
+and isolation regression is qualified on the synthetic native fixture.
+No canonical activation or actual installed model inference.
+
+f00d7e6f / bc586cef introduce a private geography projection from the
+exact old-engine capture. Preserve runtime places, actor position
+references, canonical place/polity bindings, model rows, affiliations,
+polity constituents, journeys, historical travel, and the original
+Russian geography/state/organization/religion/legal catalog categories.
+Canonical rules must match source ID/hash snapshots. Unknown positions
+are explicitly unresolved, not new map nodes or inferred current
+locations. Old political numerical model fields are retained with
+their original meaning and not activated as canonical stocks. No
+invented sovereignty, loyalty, trade, distances, or travel durations.
+Historical travel is not a current route. Current routes require exact
+source hash and independently reviewed positive duration; overlapping
+modes are rejected because the native RouteBinding has a single duration
+per directed edge. No reverse route synthesized.
+
+3070e0e6 allows an empty reviewed route set while retaining the original
+movement guard. af008687 / f4a06516 test local action allowed and all
+unreviewed movement rejected. 104757ea / 2075a686 build a detached
+original WorldLedger topology with explicit unique ASCII slugs because
+the pinned native normalize_location_id strips Cyrillic. Original
+display names survive; only explicitly reviewed edges are present.
+The detached native ledger is not a playable canonical checkpoint;
+no NPC placement, stocks, faction dispositions, calendar or memories
+are activated. It starts at a diagnostic zero minute. 7bc1c699 adds
+scripts.map_migration_geography, a local private CLI with explicit slug
+and route-review files, count-only stdout and new output outside the
+repository.
+
+Read-only source audit verified the actual 12 place/polity calibration
+bindings, source snapshots, and model references without mismatch.
+The current legacy source has no travel_routes rows; unresolved
+positions must not be resolved by guessing. Private counts are in the
+technical Notion page. Engine and External passed 2075a686; latest native
+route/topology regressions are pending. Full capture on the local PC,
+canonical location review, physical state/ability migration, faction
+stock/unit calibration and active-world construction remain outstanding.
+No DB, canon, main, local PC or site modifications.
