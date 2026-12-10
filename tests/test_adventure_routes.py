@@ -213,3 +213,37 @@ class NativeRouteTests(unittest.TestCase):
         finally:
             guard.close()
             world.bus.close()
+
+
+    def test_integrated_migration_assembles_native_roster_memory_and_physical_guard(self):
+        from test_canon_migration_plan import fixture_inputs
+        from integrations.canon_migration_plan import prepare_plan
+        from integrations.adventure_migration_assembly import assemble
+        args,placements=fixture_inputs()
+        plan=prepare_plan(*args,placements=placements,reviewer="fixture")
+        world,guard,resources=assemble(*args,plan,scope="synthetic")
+        try:
+            self.assertEqual(world.player_name,"Путник")
+            self.assertEqual(world.player_location_id,"harbor")
+            self.assertEqual(set(world.all_npcs()),{"Моряк"})
+            self.assertIsNone(world.get_npc("Писарь"))
+            rec=world.get_npc("Моряк")
+            self.assertEqual(rec.tier.value,"cold")
+            self.assertEqual(rec.goal,"Fixture goal n1")
+            self.assertIn("ONLY_A_FLASH",str(rec.formative_memories))
+            self.assertNotIn("OTHER_ACTOR_SECRET",str(rec.formative_memories))
+            self.assertEqual(rec.relationships["Писарь"],"own source")
+            self.assertEqual(guard.snapshot_routes(),[])
+            self.assertEqual(guard.physical.eligibility("Моряк","revive","world")["reason"],"forbidden")
+            self.assertEqual(guard.physical.eligibility("Моряк","flight","world")["status"],"needs_resolution")
+            self.assertEqual(guard.physical.eligibility("Моряк","spark","world")["reason"],"injury_blocks_ability")
+            self.assertEqual(resources.ledger.stock("body:sailor","mana"),0)
+            self.assertEqual(world.clock_minutes,0)
+            self.assertEqual(world.get_narrative_log(),[])
+            self.assertEqual(guard.physical.injuries("Моряк")[0].kind,"prior_condition")
+            with self.assertRaises(RouteViolation):
+                world.move_entity("Путник","hill")
+        finally:
+            guard.close()
+            resources.close()
+            world.bus.close()
