@@ -752,3 +752,96 @@ class NativeTurnReviewTests(unittest.TestCase):
         finally:
             for fork in reversed(forks): close(fork)
             close(session)
+
+
+    def test_native_contested_control_requires_reviewed_current_displacement(self):
+        import json
+        from examples.adventure.story_state import Storylet
+        from examples.adventure.world_ledger import NpcTier
+        from integrations.adventure_physical import PhysicalBinding
+        from integrations.adventure_checkpoint import restore
+        from scripts.native_session_rehearsal import initial,close,snapshot,factory
+        session=initial([])
+        forks=[]
+        try:
+            sim,resources,routes,notices,macro=session
+            world=sim.ledger
+            loc,dest="watch_house","storehouse"
+            routes.set_open(loc,dest,False)
+            world.apply_delta({"move_to":"north","advance_minutes":15},
+                              acting_entity="Tarin",narrative_event="")
+            sim.roster.rebalance_tiers()
+            for name in ("Oren","Tarin"):
+                sim.roster.rehydrate_from_cold(name,target_tier=NpcTier.WARM)
+            routes.physical.close()
+            physical=PhysicalBinding(routes,resources,{
+                "Tarin":{"holder":"body:tarin","abilities":{
+                    "diagnostic_contact":{"status":"established","source":"fixture:reviewed",
+                        "limits":"Synthetic local contact only","cost":{}}}},
+                "Oren":{"holder":"body:oren","abilities":{}}
+            },scope="synthetic")
+            faction,asset="ferrymen","road_watch_house_storehouse"
+            world.story.factions[faction].assets.append(asset)
+            title="edward.offscreen.mandate."+faction+"."+asset
+            control="edward.offscreen.control."+faction+"."+asset
+            decision="edward.offscreen.disputed_control"
+            world.set_world_fact(title,"Oren")
+            world.set_world_fact(decision,"open")
+            aid="integration-test-political-contact"
+            iid="integration-test-political-injury"
+            beat=Storylet(id="disputed_control",trigger="warm",once=True,
+                tags=["edward-offscreen","edward-reviewed-displacement"],
+                beat="Decide whether to assume disputed local control.",
+                preconditions=[{"npc_present":"Tarin"},{"npc_present":"Oren"},
+                    {"location_is":loc},{"fact_is":[decision,"open"]}],
+                effects=[{"set_fact":[decision,"disputed"]},
+                    {"edward_control_displacement":[faction,asset,"Oren","Tarin",aid,iid]}])
+            world.story.storylets[beat.id]=beat
+            def offer(s):
+                w=s[0].ledger
+                return w.director.choose_warm_move(w.get_npc("Tarin"))
+            def offered(s):
+                return beat.id in [x[0] for x in getattr(offer(s),"offered",())]
+            self.assertFalse(offered(session))
+            physical.attempt(id=aid,actor="Tarin",ability="diagnostic_contact",target="Oren",
+                controller="world",action="Attempt diagnostic contact.",evidence="fixture:attempt")
+            physical.respond(incoming=aid,id="integration-test-political-response",actor="Oren",
+                ability=None,controller="world",action="No response.",cue="Observed attempt.",
+                evidence="fixture:response")
+            self.assertFalse(offered(session))
+            physical.review_interaction(aid,result="contact",evidence="fixture:confirmed-contact")
+            self.assertFalse(offered(session))
+            physical.record_injury(id=iid,attempt=aid,description="Reviewed movement restriction.",
+                blocks=[],prevents_movement=True,evidence="fixture:reviewed-injury",
+                min_recovery_minutes=1)
+            self.assertTrue(offered(session))
+            self.assertNotIn(control,world.to_dict()["world_facts"])
+            saved=snapshot(session)
+            for recovered in (True,False):
+                fork=restore(json.loads(json.dumps(saved)),factory=lambda:factory([]),scope="synthetic")
+                forks.append(fork)
+                w,fr=fork[0].ledger,fork[2]
+                move=offer(fork)
+                self.assertTrue(offered(fork))
+                if recovered:
+                    w.advance_clock(1)
+                    fr.physical.recover(iid,evidence="fixture:reviewed-recovery")
+                    self.assertFalse(offered(fork))
+                result=fr.resolve_warm(w.director,"Tarin",move,"EXECUTE "+beat.id,loc)
+                if recovered:
+                    self.assertFalse(result)
+                    self.assertNotIn(control,w.to_dict()["world_facts"])
+                    self.assertEqual(w.story.fired.get(beat.id,0),0)
+                else:
+                    self.assertTrue(result)
+                    self.assertEqual(w.to_dict()["world_facts"][control],"Tarin")
+                    self.assertEqual(w.to_dict()["world_facts"][title],"Oren")
+                    self.assertEqual(json.loads(result)["political"]["physical_receipt"]["injury"],iid)
+                    self.assertEqual(w.story.fired[beat.id],1)
+                    self.assertFalse(offered(fork))
+                    self.assertNotIn("disputed_control",
+                        str(fork[0].observation_queue.get_all().get(w.player_name,[])))
+            self.assertNotIn(control,world.to_dict()["world_facts"])
+        finally:
+            for fork in reversed(forks): close(fork)
+            close(session)
