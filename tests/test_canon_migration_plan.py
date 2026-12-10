@@ -74,3 +74,24 @@ class IntegratedPlanTests(unittest.TestCase):
         changed["hash"]=digest(changed["packet"])
         with self.assertRaises(ValueError):
             prepare_plan(*args[:4],changed,placements=placements,reviewer="fixture")
+
+
+    def test_resume_requires_exact_explicit_inventory_status_and_observation(self):
+        from integrations.adventure_migration_session import review_resume
+        args,placements=fixture_inputs()
+        plan=prepare_plan(*args,placements=placements,reviewer="fixture")
+        kw=dict(observation="Fixture boundary; no new event.",inventory=[],status="Fixture unknown recovery",
+            evidence="fixture review",reviewer="fixture",scope="synthetic")
+        receipt=review_resume(plan,**kw)["packet"]
+        self.assertEqual(receipt["inventory"],[])
+        self.assertEqual(receipt["player_status"],kw["status"])
+        self.assertEqual(receipt["boundary"],plan["packet"]["boundary"])
+        self.assertFalse(receipt["canonical_activation_allowed"])
+        for bad in ({"inventory":None},{"status":""},{"observation":""},{"scope":"canonical"},
+                    {"inventory":["  invented whitespace  "]}):
+            with self.assertRaises(ValueError):
+                review_resume(plan,**(kw|bad))
+        changed=copy.deepcopy(plan)
+        changed["packet"]["player"]="Someone else"
+        with self.assertRaises(ValueError):
+            review_resume(changed,**kw)
