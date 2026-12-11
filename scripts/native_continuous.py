@@ -84,36 +84,37 @@ def _native_restorable_data(native, *, check_rebuilt_hashes=False):
             if not isinstance(value,dict):
                 raise ValueError("Invalid original native actor checkpoint")
             value.pop("component_info",None)
-            components=value.get("components")
-            if not isinstance(components,dict):
-                continue
-            context=components.get("context_components")
-            if not isinstance(context,dict):
-                continue
-            original_memory=context.get("__memory__")
-            if not isinstance(original_memory,dict):
-                continue
-            bank=original_memory.get("memory_bank")
-            if not isinstance(bank,dict) or "stored_hashes" not in bank:
-                continue
-            hashes=bank["stored_hashes"]
-            raw=bank.get("memory_bank")
-            if (not isinstance(hashes,list)
-                or any(type(h) is not int for h in hashes)
-                or not isinstance(raw,str)):
-                raise ValueError("Invalid upstream memory duplicate index")
-            if check_rebuilt_hashes:
-                try:
-                    decoded=json.loads(raw)
-                    texts=decoded["text"]
-                    if not isinstance(texts,dict):
-                        raise ValueError("Expected original associative text column")
-                    expected={hash((text,)) for text in texts.values()}
-                except (KeyError,ValueError,TypeError) as exc:
-                    raise ValueError("Malformed native associative memory") from exc
-                if set(hashes)!=expected:
-                    raise ValueError("Restored native memory duplicate index disagrees with text")
-            del bank["stored_hashes"]
+    def visit(node):
+        if isinstance(node,dict):
+            # Also normalize archived or hibernated WARM NPC live entity
+            # checkpoints nested inside the original RosterManager.
+            if isinstance(node.get("__memory__"),dict):
+                bank=node["__memory__"].get("memory_bank")
+                if isinstance(bank,dict) and "stored_hashes" in bank:
+                    hashes=bank["stored_hashes"]
+                    raw=bank.get("memory_bank")
+                    if (not isinstance(hashes,list)
+                        or any(type(h) is not int for h in hashes)
+                        or not isinstance(raw,str)):
+                        raise ValueError("Invalid upstream memory duplicate index")
+                    if check_rebuilt_hashes:
+                        try:
+                            decoded=json.loads(raw)
+                            texts=decoded["text"]
+                            if not isinstance(texts,dict):
+                                raise ValueError("Expected original associative text column")
+                            expected={hash((text,)) for text in texts.values()}
+                        except (KeyError,ValueError,TypeError) as exc:
+                            raise ValueError("Malformed native associative memory") from exc
+                        if set(hashes)!=expected:
+                            raise ValueError("Restored native memory duplicate index disagrees with text")
+                    del bank["stored_hashes"]
+            for val in node.values():
+                visit(val)
+        elif isinstance(node,list):
+            for val in node:
+                visit(val)
+    visit(clone)
     return clone
 
 
