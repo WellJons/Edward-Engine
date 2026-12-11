@@ -37,7 +37,7 @@ def validate(pair,record):
     new,after_log=native_journal(s["world"])
     if model_profile(new)!=model_profile(before) or new["player"]!=before["player"]:
         raise ValueError("Preparation changed world identity")
-    for field in ("physical","resources","minute","routes","notices","macro"):
+    for field in ("physical","resources","minute","routes","notices","macro","journeys","couriers"):
         if new[field]!=before[field]:raise ValueError("Preparation changed unrelated world state: "+field)
     old_ledger,new_ledger=_native_ledger(before),_native_ledger(new)
     added=match_journal_extension(log,after_log)
@@ -62,8 +62,9 @@ def validate(pair,record):
             raise ValueError("Native cold identity differs")
         key="edward.creation."+digest({"name":name.casefold()})
     else:
-        from integrations.adventure_talemate_progression import _check_brief
-        _check_brief(old,p["brief"])
+        from integrations.adventure_personal_followup import source
+        exact=source(pair,actor=b["actor"],source_ids=[e["id"] for e in b["sources"]],reviewer=b["reviewer"],scope="synthetic")
+        if exact["packet"]["brief"]!=p["brief"]:raise ValueError("Development brief differs from approved personal sources")
         if set(d)!={"attest","reviewer","uid","source_id"} or b["is_player"]:
             raise ValueError("Invalid NPC development decision")
         r=s["development"];name=b["actor"]
@@ -80,7 +81,7 @@ def validate(pair,record):
         key="edward.psychology."+digest({"actor":name,"topic":topic,"source":d["source_id"]})
     if added[0]["actor"]!=name or json.loads(added[0]["text"])!=r:
         raise ValueError("Preparation journal receipt changed")
-    if key in old_ledger["world_facts"] or new_ledger["world_facts"].get(key)!=digest(r):
+    if key in old_ledger["world_facts"] or new_ledger["world_facts"]!=old_ledger["world_facts"]|{key:digest(r)}:
         raise ValueError("Preparation receipt not retained in native facts")
     return s["world"]
 
@@ -109,6 +110,48 @@ def verify_followup(pair,record,world):
     if old[-1]["id"]<log[0]["id"]:raise ValueError("Preparation receipt was evicted")
     s=record["packet"]["staged"]["packet"]
     name=s["receipt"]["name"] if record["packet"]["kind"]=="creation" else s["development"]["actor"]
-    if name not in _native_ledger(new)["npcs"]:
+    final=_native_ledger(new)
+    if name not in final["npcs"]:
         raise ValueError("Prepared NPC missing from subsequent world")
+    before=_native_ledger(prepared["packet"])["world_facts"]
+    original=_native_ledger(pair["packet"]["world"]["packet"])["world_facts"]
+    keys=set(before)-set(original)
+    if len(keys)!=1 or any(final["world_facts"].get(k)!=before[k] for k in keys):
+        raise ValueError("Prepared private receipt not retained in next native world")
     return added
+
+
+def verify_native_memory(pair,record,world):
+    """Independently restore next native checkpoint and check actual NPC memory.
+
+    This runs only inside the original Concordia worker. Rehydration, if
+    needed, is on a disposable check scene, not a change to the candidate.
+    """
+    import copy
+    from integrations.adventure_checkpoint import restore
+    from integrations.adventure_emotions import DEVELOPMENT_TAG,current_developments
+    from scripts.native_session_rehearsal import close,factory
+    from concordia.components.agent.memory import DEFAULT_MEMORY_COMPONENT_KEY
+    from examples.adventure import roster_manager,world_ledger
+    verify_followup(pair,record,world)
+    p=record["packet"];s=p["staged"]["packet"]
+    session=restore(copy.deepcopy(world),factory=lambda:factory([]),scope="synthetic")
+    try:
+        sim=session[0];name=s["receipt"]["name"] if p["kind"]=="creation" else s["development"]["actor"]
+        npc=sim.ledger.get_npc(name)
+        if npc is None:raise ValueError("Prepared NPC unavailable after native restore")
+        live=sim.roster.get_live_entity(name)
+        if live is None:
+            live=sim.roster.rehydrate_from_cold(name,target_tier=world_ledger.NpcTier.WARM)
+        if p["kind"]=="psychology":
+            r=s["development"]
+            expected={k:r[k] for k in ("topic","source_id","interpretation")}
+            memory=live.get_component(DEFAULT_MEMORY_COMPONENT_KEY)
+            if not any(json.loads(x[len(DEVELOPMENT_TAG):])==expected for x in current_developments(memory)):
+                raise ValueError("Next native save lost the personal development")
+        else:
+            profile=p["proposal"]["packet"]["profile"];a=profile["attributes"]
+            if npc.goal!=a["goal"] or npc.secret!=a["secret"]:raise ValueError("Next native save lost new NPC identity")
+            own=str(roster_manager.extract_entity_memories(live))
+            if a["formative_memory"] not in own:raise ValueError("Next native save lost formative memory")
+    finally:close(session)
