@@ -184,6 +184,12 @@ jobs:
           PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
           PYTHONHASHSEED: "0"
         run: python -m unittest discover -s tests -p test_native_turn_review.py -v
+      - name: Native offscreen regional crisis lifecycle
+        env:
+          EDWARD_REQUIRE_REGIONAL_CRISIS: "1"
+          PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
+          PYTHONHASHSEED: "0"
+        run: python -m unittest discover -s tests -p test_adventure_regional_native.py -v
       - name: Preserve diagnostic reports
         if: always()
         uses: actions/upload-artifact@v4
