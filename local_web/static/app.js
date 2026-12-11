@@ -12,8 +12,10 @@ function el(tag,cls,text){
 async function api(path,body){
   const opts={credentials:"same-origin",cache:"no-store"};
   if(body!==undefined){opts.method="POST";opts.headers={"Content-Type":"application/json"};opts.body=JSON.stringify(body);}
-  const res=await fetch(path,opts);
-  const data=await res.json();
+  const controller=new AbortController();opts.signal=controller.signal;
+  const timer=setTimeout(()=>controller.abort(),15000);
+  let res,data;
+  try{res=await fetch(path,opts);data=await res.json();}finally{clearTimeout(timer);}
   if(!res.ok){
     if(res.status===401 && path!=="/api/login")showLogin();
     throw new Error(data.error||"Ошибка сервера");
@@ -22,6 +24,7 @@ async function api(path,body){
 }
 function showLogin(){
   authenticated=false; epoch++; rows.clear(); status=null;
+  if($("search-dialog").open)$("search-dialog").close();
   $("app").hidden=true; $("login").hidden=false;
 }
 function uuid(){
@@ -124,6 +127,7 @@ async function select(ch){
 async function start(){
   status=await api("/api/status");authenticated=true;epoch++;
   $("login").hidden=true;$("app").hidden=false;rows=new Map();active=null;hasMore=false;loading=true;
+  while(refreshing)await new Promise(r=>setTimeout(r,25));
   await refresh(true);
 }
 $("login-form").addEventListener("submit",async e=>{
@@ -178,5 +182,45 @@ $("export").addEventListener("click",async()=>{
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){$("feedback").textContent=e.message;}
 });
+let searchEpoch=0,searchTerm="",searchChannel="",searchBefore=null,searchBusy=false;
+$("search-open").addEventListener("click",()=>{
+  searchEpoch++;searchTerm="";searchBefore=null;searchChannel=channel;searchBusy=false;
+  $("query").value="";$("search-results").replaceChildren();$("search-info").textContent="Поиск по всем сохранённым сообщениям, не только текущей странице.";
+  $("search-more").hidden=true;$("search-dialog").showModal();$("query").focus();
+});
+$("search-close").addEventListener("click",()=>$("search-dialog").close());
+$("search-dialog").addEventListener("close",()=>{searchEpoch++;searchBusy=false;});
+function snippet(text,term){
+  const value=text||"",at=value.toLocaleLowerCase("ru").indexOf(term.toLocaleLowerCase("ru"));
+  if(value.length<=360)return value;
+  const start=Math.max(0,at-100);return (start?"…":"")+value.slice(start,start+360)+(start+360<value.length?"…":"");
+}
+async function search(more=false){
+  if(searchBusy)return;
+  if(!more){searchTerm=$("query").value.trim();searchBefore=null;$("search-results").replaceChildren();}
+  if(!searchTerm)return;
+  const g=++searchEpoch;searchBusy=true;$("search-more").disabled=true;
+  $("search-info").textContent="Поиск…";
+  try{
+    let url="/api/search?channel="+encodeURIComponent(searchChannel)+"&q="+encodeURIComponent(searchTerm);
+    if(searchBefore!==null)url+="&before="+searchBefore;
+    const data=await api(url);
+    if(g!==searchEpoch||!$("search-dialog").open)return;
+    for(const row of data.turns){
+      const box=el("article","result");box.append(el("div","meta","#"+row.id+" · "+formatDate(row.created_at)));
+      box.append(el("p","","Ты: "+snippet(row.user_text,searchTerm)));
+      if(row.reply)box.append(el("p","","Ответ: "+snippet(row.reply,searchTerm)));
+      const detail=el("details");detail.append(el("summary","","Открыть запись целиком"),el("p","",row.user_text));
+      if(row.reply)detail.append(el("p","",row.reply));box.append(detail);$("search-results").append(box);
+    }
+    if(data.turns.length)searchBefore=data.turns[data.turns.length-1].id;
+    $("search-info").textContent=$("search-results").children.length?
+      "Найдено записей: "+$("search-results").children.length+(data.has_more?" · есть ещё":""):"Ничего не найдено.";
+    $("search-more").hidden=!data.has_more;
+  }catch(err){if(g===searchEpoch)$("search-info").textContent=err.message;}
+  finally{if(g===searchEpoch){searchBusy=false;$("search-more").disabled=false;}}
+}
+$("search-form").addEventListener("submit",e=>{e.preventDefault();search();});
+$("search-more").addEventListener("click",()=>search(true));
 setInterval(()=>{if(authenticated&&!loading)refresh();},1600);
 start().catch(()=>showLogin());
