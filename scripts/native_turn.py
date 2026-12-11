@@ -44,8 +44,8 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
     try:
         sim,_,routes,_,_=session
         before=sim.player_steps_completed
-        if before>=MAX_SESSION_TURNS:
-            raise ValueError("Bounded diagnostic turn limit reached")
+        if before!=(len(old["turns"]) if old else 0):
+            raise ValueError("Native player-step counter differs from approved global revision")
         if destination is not None:
             routes.authorize_player_move(action,destination)
         sim.play(max_steps=before+1,verbose=False)
