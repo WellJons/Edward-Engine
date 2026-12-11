@@ -109,7 +109,7 @@ class Store:
         with self.db() as c:
             c.execute("BEGIN IMMEDIATE")
             row=c.execute("SELECT value FROM settings WHERE key='sandbox_provider'").fetchone()
-            if row and row["value"]!=identity and c.execute("SELECT 1 FROM turns WHERE channel='sandbox' LIMIT 1").fetchone():
+            if ((row and row["value"]!=identity) or (not row and identity.startswith("astra:"))) and c.execute("SELECT 1 FROM turns WHERE channel='sandbox' LIMIT 1").fetchone():
                 raise Conflict("Sandbox already bound to another provider; use another data directory")
             c.execute("INSERT INTO settings(key,value) VALUES('sandbox_provider',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(identity,))
     def change(self,ch,id,action):
@@ -226,3 +226,8 @@ class Store:
             stamp=now()
             c.execute("INSERT INTO notes(channel,body,revision,updated_at) VALUES(?,?,?,?) ON CONFLICT(channel) DO UPDATE SET body=excluded.body,revision=excluded.revision,updated_at=excluded.updated_at",(ch,body,revision+1,stamp))
         return {"body":body,"revision":revision+1,"updated_at":stamp}
+
+    def bookmark_ids(self,ch):
+        channel(ch)
+        with self.db() as c:
+            return [r[0] for r in c.execute("SELECT t.id FROM turns t JOIN bookmarks b ON t.id=b.turn_id WHERE t.channel=? ORDER BY t.id",(ch,))]
