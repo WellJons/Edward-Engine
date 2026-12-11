@@ -283,7 +283,12 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
     if (routes.last_rejection is not None or sim.player_steps_completed!=before
         or any(e["id"]>last and e["kind"]=="player_action" for e in w.get_narrative_log())):
         raise ValueError("Autonomous step attempted a rejected or invented human action")
-    return {"scope":scope,"actor":actor,"minute":w.clock_minutes,"human_steps":before}
+    casts=[]
+    if minutes is None:
+        from integrations.adventure_native_cast_requests import capture_resolved
+        casts=capture_resolved(sim,actor=actor,after_id=last,scope=scope)
+    return {"scope":scope,"actor":actor,"minute":w.clock_minutes,"human_steps":before,
+            "cast_requests":casts}
 
 
 def stage_autonomous(world,*,base,scope):
