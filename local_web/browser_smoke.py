@@ -169,7 +169,7 @@ def verify_native_progress(preview):
                 expect(page.locator("#director-stage")).to_contain_text("Обработчик вне сети")
                 jobs=Jobs(s);req=jobs.current()["request_id"]
                 jobs.begin(req,{"fixture":True});jobs.heartbeat("working")
-                expect(page.locator("#director-stage")).to_have_text("Расчёт мира")
+                expect(page.locator("#director-stage")).to_have_text("Расчёт событий и действий NPC")
                 jobs.move(req,"proposing","world_review",artifact={"private":"SECRET_UI_MARKER"})
                 jobs.heartbeat("world_review")
                 expect(page.locator("#director-stage")).to_have_text("Нужна проверка последствий")

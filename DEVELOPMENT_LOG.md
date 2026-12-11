@@ -253,3 +253,7 @@ Continue after user rejected raw GM/NPC prose. Reuse existing local_web.astra_na
 ## 12.12.2026 — story-play validation and honest live progress
 
 Added real native checked_context + review_draft structural regression: story-only rewrite accepted, exact-source-only and missing opt-in reject, altered NPC/action/history rejected, v3 plan generated with existing dramatic direction; timeout falls back to native source. Bridge client exposes fresh busy flag and per-active-game aggregate request counts only (no prompt/response, no identifier exposed to browser). UI distinguishes Astra generating, queued, stale bridge, submitted-vs-complete counts (not predicted total), removes misleading idle 'awaiting director review' and 'verified rehearsal' wording. Source archive untouched. New tests include aggregate request count isolation. No extra inference calls or changes to canonical data. Technical 3%, canonical 35%, autonomous maintenance 32% remaining; narrative experience still unqualified. CI pending.
+
+## 12.12.2026 — CI results for story mode and progress UI
+
+1287e23 Engine tests passed; browser smoke failed on the intentionally renamed progress label (expected "Расчёт мира", actual "Расчёт событий и действий NPC"). 9668405 Engine tests and Native continuous player loop passed, browser failed on same label. Update exact browser assertion to match new wording, preserving real Chromium lifecycle and privacy checks. Native web publication workflow for 1287e23 still pending at inspection. New final browser rerun pending. No user PC changes, no canon changes.
