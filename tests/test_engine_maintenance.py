@@ -151,7 +151,8 @@ class EngineMaintenanceTests(unittest.TestCase):
             "unit_process_exit_zero":True,"integration_verified":False,"native_qualified":False,"live_enabled":False}
         report={"packet":p,"hash":digest(p)}
         before=self.git("show-ref")
-        result=m.seal_candidate(package,report)["packet"]
+        candidate=m.seal_candidate(package,report)
+        result=candidate["packet"]
         commit=result["candidate_commit"]
         self.assertEqual(self.git("rev-parse","HEAD").strip(),base)
         self.assertEqual(self.git("show-ref"),before)
@@ -161,6 +162,14 @@ class EngineMaintenanceTests(unittest.TestCase):
             self.assertEqual(self.git("show",commit+":"+item["path"]),item["content"])
         self.assertFalse(result["live_enabled"]);self.assertFalse(result["native_qualified"])
         self.assertFalse(result["branch_updated"]);self.assertFalse(result["remote_pushed"])
+        retained=m.retain_candidate(package,report,candidate)
+        self.assertEqual(self.git("rev-parse",retained["packet"]["ref"]).strip(),commit)
+        self.assertEqual(m.retain_candidate(package,report,candidate),retained)
+        self.assertEqual(self.git("rev-parse","HEAD").strip(),base)
+        self.assertEqual(self.git("status","--porcelain"),"")
+        self.assertFalse(retained["packet"]["live_enabled"])
+        tampered=copy.deepcopy(candidate);tampered["packet"]["tree"]="a"*40;tampered["hash"]=digest(tampered["packet"])
+        with self.assertRaises(ValueError):m.retain_candidate(package,report,tampered)
         bad=copy.deepcopy(report);bad["packet"]["draft_hash"]="wrong";bad["hash"]=digest(bad["packet"])
         with self.assertRaises(ValueError):m.seal_candidate(package,bad)
         bad=copy.deepcopy(report);bad["packet"]["process"]["timed_out"]=True;bad["hash"]=digest(bad["packet"])
