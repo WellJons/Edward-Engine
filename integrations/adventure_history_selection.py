@@ -4,6 +4,7 @@ Selection is a private, source-bound projection, not a summary or a new
 grant of knowledge. The persistent native audience index stays disabled.
 """
 from core.turns import digest
+from integrations.adventure_talemate_scene import source_entries
 from integrations.adventure_narrative_context import checked_context,populate_history
 
 MAX_TOKENS=2048
@@ -12,7 +13,7 @@ MAX_CHARS=12000
 def entries(context):
     p=checked_context(context)
     return {e["id"]:e for t in p["prior"] for e in
-            [t["packet"]["action"],*t["packet"]["consequences"]]}
+            source_entries(t["packet"])}
 
 def validate(context,receipt):
     prior=entries(context)
@@ -45,7 +46,7 @@ def validate(context,receipt):
         if not isinstance(chosen,list) or len(chosen)>len(records) or len(set(chosen))!=len(chosen):
             raise ValueError("Invalid selected summaries")
         revision_by_id={e["id"]:t["packet"]["revision"] for t in checked_context(context)["prior"]
-                        for e in [t["packet"]["action"],*t["packet"]["consequences"]]}
+                        for e in source_entries(t["packet"])}
         last=0
         for h in chosen:
             if h not in records:raise ValueError("Selected unreviewed summary")
@@ -72,7 +73,7 @@ def material(context,receipt):
         represented={r["id"] for key in ("recent","recalled") for r in p[key]}
         for t in checked_context(context)["prior"]:
             if any(s["first"]<=t["packet"]["revision"]<=s["last"] for s in result["summaries"]):
-                represented.update(e["id"] for e in [t["packet"]["action"],*t["packet"]["consequences"]])
+                represented.update(e["id"] for e in source_entries(t["packet"]))
         result["represented_sources"]=len(represented)
     return result
 
