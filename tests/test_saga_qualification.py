@@ -23,7 +23,9 @@ class SagaQualificationTests(unittest.TestCase):
                     self.assertEqual(variant["player_action"],case["action"])
                     self.assertEqual([x for x in variant["blocks"] if x["verbatim"]],
                         [x for x in good["blocks"] if x["verbatim"]])
-                _,_,_,prompt=_plan(context)
+                _,_,_,prompt=_plan(context,style_version=2)
+                self.assertIn("в близком третьем лице",prompt)
+                self.assertNotEqual(prompt,_plan(context)[3])
                 self.assertNotIn(case["bad"],prompt)
                 self.assertNotIn(case["good"],prompt)
                 self.assertNotIn("expected_failed",prompt)
