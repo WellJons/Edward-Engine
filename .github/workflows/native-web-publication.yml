@@ -8,6 +8,7 @@ on:
       - 'local_web/quality_*.py'
       - local_web/director_evidence.py
       - local_web/planner_queue.py
+      - local_web/source_direction.py
       - 'local_web/world_review*.py'
       - tests/test_world_review.py
       - local_web/director.py
