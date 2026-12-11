@@ -94,8 +94,9 @@ class Store:
                 head=c.execute("SELECT revision FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
                 result["director"]={"mode":"native_rehearsal" if self._native_enabled(c) else "draft_queue",
                     "revision":head["revision"] if head else 0,"canonical":False,"automatic_director":False}
-                from local_web.jobs import public_job
+                from local_web.jobs import public_job,public_worker
                 result["director"]["job"]=public_job(c)
+                result["director"]["worker"]=public_worker(c)
                 world=c.execute("SELECT digest,body FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
                 result["world_digest"]=world["digest"] if world else None
                 if result["world_digest"]!=known_world or not world:
@@ -300,11 +301,11 @@ class Store:
         with self.db() as c:
             enabled=self._native_enabled(c)
             row=c.execute("SELECT revision FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
-            from local_web.jobs import public_job
-            job=public_job(c)
+            from local_web.jobs import public_job,public_worker
+            job=public_job(c);worker=public_worker(c)
         return {"mode":"native_rehearsal" if enabled else "draft_queue",
                 "revision":row["revision"] if row else 0,"canonical":False,
-                "automatic_director":False,"job":job}
+                "automatic_director":False,"job":job,"worker":worker}
 
     def native_base(self):
         """Private local CLI only, never returned by HTTP."""
