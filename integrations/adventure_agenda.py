@@ -139,6 +139,11 @@ def discover(base,*,boundary,scope,factory=None):
                         "source_id":r["source_id"],"source_hash":r["source_hash"]}))
                     if sum(x["kind"]=="psychology_proposal" for x in options)>=4:
                         break
+                # A remote actor may reconsider a belief or commitment
+                # only after its own actual fired native offscreen storylet.
+                from integrations.adventure_offscreen_development import opportunities as offscreen_development
+                for item in offscreen_development(sim,scope=scope):
+                    options.append(_option("offscreen_development",item))
                 # A native actor's resolved spawn_npc request is retained
                 # before its otherwise volatile casting queue is discarded.
                 # It is an opportunity to generate, not an automatic person.
@@ -214,7 +219,7 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     elif kind=="commander_initiative":
         result=stage_commander_initiative(base,run_id="integration-test-agenda",
             boundary="continue_world",scope=scope,factory=factory,**args)
-    elif kind=="psychology_proposal":
+    elif kind in ("psychology_proposal","offscreen_development"):
         result=prepare(base,actor=args["actor"],reviewed_hashes={args["source_id"]:args["source_hash"]},
             reviewer=reviewer,scope=scope)
     elif kind=="native_cast_proposal":
@@ -280,7 +285,7 @@ def stage_no_development(base,agenda,*,choice,reason,reviewer,scope,factory=None
     if agenda!=discover(base,boundary="continue_world",scope=scope,factory=factory):
         raise ValueError("Stale or changed private agenda")
     matches=[o for o in agenda["packet"]["options"] if o["id"]==choice
-        and o["kind"]=="psychology_proposal"]
+        and o["kind"] in ("psychology_proposal","offscreen_development")]
     if len(matches)!=1:
         raise ValueError("Expected one exact personal development opportunity")
     args=matches[0]["args"]
@@ -365,11 +370,12 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             status="npc_generation_pending"
             pending=candidate
             break
-        if kind=="psychology_proposal":
+        if kind in ("psychology_proposal","offscreen_development"):
             if d!="no_development":
                 if decision["visible"]:
                     raise ValueError("Psychology proposals are private")
-                status="psychology_proposal_pending"
+                status=("offscreen_development_pending"
+                        if kind=="offscreen_development" else "psychology_proposal_pending")
                 pending=candidate
                 break
             if decision["visible"]:
