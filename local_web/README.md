@@ -727,3 +727,89 @@ source planner, рестарт, неизменный план, запрет св
 на сценариях с разными NPC, знаниями, масштабом и эмоциями, затем
 проверяемый автономный цикл и импорт реального канона. Не наращивать
 пустые слои вместо проверки поведения живых моделей.
+
+
+## 0.12 — проверка поведения моделей (development)
+
+Все три CI 0.11 для 088d2d63 завершились success. Вместо новых
+симуляторов добавлен диагностический набор по авторским правилам
+Notion (протокол 11.12.2026), целиком неканонический.
+
+### Проверка критика и Astra
+
+fixtures/qualification/saga_cases.json: шесть независимых русских
+ситуаций с authored source, положительным и намеренно ошибочным
+контрольными текстами. Темы: вес невозможного, узнавание незнакомого
+персонажа, реальная угроза, границы знания, возвращение личной памяти,
+самостоятельный конфликт в тихой сцене. NPC verbatim и выбранное
+действие одинаковы для двух вариантов, поэтому структура сама по себе
+не выявляет смысловые ошибки. Контрольные тексты и expected failures
+не входят в prompt Astra или критика; критик получает только один
+оцениваемый текст и прежний production brief. Gold judgments являются
+ручными диагностическими ожиданиями, не универсальным эталоном прозы.
+
+```powershell
+python -m scripts.saga_qualification list
+```
+
+В среде Concordia с заранее установленной Ollama моделью:
+
+```powershell
+python -m scripts.saga_qualification critic-suite --model "INSTALLED_CRITIC" --out-dir "$HOME/edward-qualification/critic-run-1"
+```
+
+12 calls, отчёт по каждому, fingerprint модели, число обнаруженных
+контрольных ошибок, число принятых положительных вариантов, пропущенные
+критерии, invalid и длительность. Возобновление сохраняет отчёты и не
+повторяет незавершённый вызов. Для нового независимого прогона —
+новый каталог. Ни идеальный балл, ни успешный unit test не выдаёт
+автоматическое разрешение на canon/publication.
+
+Отдельный тест реальной Astra через её существующий file bridge:
+
+```powershell
+python -m scripts.saga_qualification astra --case extraordinary --bridge "$HOME/astra-test-bridge" --out "$HOME/edward-qualification/extraordinary.json" --allow-credit-use
+```
+
+Использовать отдельный тестовый чат, отключить инструменты; возможны
+расходы кредитов. Pending повторно проверяется той же командой.
+poll_seconds — время конкретного опроса, не полная задержка генерации.
+Astra получает только видимый synthetic source и version 2 prompt.
+Сформированный текст можно проверить отдельным локальным критиком:
+
+```powershell
+python -m scripts.saga_qualification critic --case extraordinary --generated "$HOME/edward-qualification/extraordinary.json" --model "INSTALLED_CRITIC" --out "$HOME/edward-qualification/extraordinary-review.json"
+```
+
+Generated draft не имеет gold score и требует человеческой оценки.
+Контрольные пары проверяют критика, не качество реальной симуляции.
+
+### Реальный native Concordia
+
+Отдельный scripts.saga_world_qualification запускает оригинальный
+native_turn.propose на свежем frontier fixture, без публикации или
+подмены мира. Четыре независимых случая: silent_observer,
+authority_pressure, private_knowledge, unestablished_power.
+Сохраняются candidate, реальный native evidence, timing, опциональный
+world critic proposal и вопросы для содержательной проверки.
+
+```powershell
+python -m scripts.saga_world_qualification --case silent_observer --model "INSTALLED_WORLD_MODEL" --embedding-model "INSTALLED_EMBEDDING" --reviewer-model "INSTALLED_WORLD_REVIEWER" --out "$HOME/edward-qualification/world-silent.json"
+```
+
+Отпечатки модели/эмбеддера и ревьюера проверяются локально, разный
+artifact digest сам по себе не доказывает независимость. Это не
+проверка настоящего канона или длительной кампании. Реальные модели
+в CI не вызываются.
+
+Astra style version 2 уточняет близкое третье лицо, последствия,
+различие NPC, опасность, тихие сцены и запрет досье/меню. Новые jobs
+сохраняют narrator_style=2 в policy. Старые pending jobs и repairs
+сохраняют прежний prompt (version 1), чтобы не отправлять новый
+immutable bridge request при обновлении. Standalone benchmark всегда
+использует v2. Никаких изменений канона.
+
+Следующая точка: получить реальные измерения от локальных моделей,
+проверить ошибки и пригодность, после этого — проверяемая автономия,
+канон и установка. Не объявлять тестовую модель квалифицированной
+до просмотра отчётов и фактических выходов.
