@@ -413,3 +413,28 @@ New private native adapters:
 - [Emotional memory from actual personal perception](docs/adventure-emotions.md).
 
 Native engine integrations remain `scope="synthetic"` pending full runtime and canonical migration qualification. A successful unit test does not make the feature live. No new canon scene or database mutation is implied by commits to `main`.
+
+
+### Локальный запуск оригинальных движков (Web 0.25)
+
+Старый ZIP-загрузчик сохранён только для legacy CLI. Для нового сайта,
+Concordia и Talemate требуется Git-клон с закреплёнными подмодулями.
+Обновлённый [tools/edward_update.py](tools/edward_update.py) можно сохранить
+в прежнем C:\EdwardDirector\edward_update.py. На Windows после установки
+Git, Python 3.12 и uv:
+
+```powershell
+py -3.12 C:\EdwardDirector\edward_update.py --native
+Set-Location (Get-Content C:\EdwardDirector\current.json -Raw | ConvertFrom-Json).path
+py -3.12 -m scripts.external_engines setup-local
+py -3.12 -m local_web.launch --fixture --check
+```
+
+`--native` выбирает отдельный releases/<SHA>-native, оставляя прежние
+версии. `--revision SHA` — точная официальная Git-версия, необязательно.
+Откат выбора к уже скачанной версии: `py -3.12 C:\EdwardDirector\edward_update.py --select-native SHA`.
+Это только выбор пути, не запуск, не откат базы. Остановить приложение,
+проверить окружение и совместимость архива перед использованием другой версии.
+Реальные модели и каноническая игра требуют отдельной квалификации.
+Подробности: [локальный сайт](local_web/README.md), [Astra maintenance](docs/astra-maintenance.md),
+[журнал](DEVELOPMENT_LOG.md).
