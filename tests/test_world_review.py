@@ -8,7 +8,7 @@ from unittest.mock import patch
 from core.turns import digest
 from local_web.store import Store,Conflict
 from local_web.jobs import Jobs
-from local_web.world_review import RULES,validate_report
+from local_web.world_review import RULES,validate_report,projection
 from local_web.world_review_queue import WorldQueue,tick
 
 
@@ -36,6 +36,22 @@ class ReviewContractTests(unittest.TestCase):
             if mutation=="missing":r["visibility"]=[]
             if mutation=="invented_reference":r["criteria"]["agency"]["refs"]=["journal:999"]
             with self.assertRaises(ValueError):validate_report(self.material,r)
+
+
+    def test_large_section_omission_is_explicit_and_not_citable(self):
+        material=copy.deepcopy(self.material)
+        material["packet"]["sections"]["ledger.large_memory"]={"text":"x"*150000}
+        material["hash"]=digest(material["packet"])
+        projected=projection(material)
+        self.assertEqual(projected["journal"],material["packet"]["journal"])
+        self.assertNotIn("ledger.large_memory",projected["sections"])
+        self.assertEqual(projected["omitted_sections"]["ledger.large_memory"]["hash"],
+                         digest(material["packet"]["sections"]["ledger.large_memory"]))
+        response=copy.deepcopy(self.response);response["evidence_hash"]=material["hash"]
+        report=validate_report(material,response)["packet"]
+        self.assertIn("ledger.large_memory",report["omitted_sections"])
+        response["criteria"]["knowledge"]["refs"]=["ledger.large_memory"]
+        with self.assertRaises(ValueError):validate_report(material,response)
 
 
 class DurableWorldReviewTests(unittest.TestCase):
@@ -69,3 +85,48 @@ class DurableWorldReviewTests(unittest.TestCase):
         with self.assertRaises(Conflict):self.jobs.move(self.req,"world_review","approved",artifact={})
         self.assertEqual(self.jobs.current()["stage"],"world_review")
         self.assertNotIn("candidate_hash",str(self.store.native_status()))
+
+
+    def reject(self,h):
+        p={"candidate_hash":h,"status":"world_rejected","world_changed":False,"publication_allowed":False}
+        with patch("local_web.world_review.assess",return_value={"packet":p,"hash":digest(p)}):
+            self.assertEqual(tick(self.store,self.profile,model_factory=lambda:None),"rejected")
+
+    def test_recalculation_keeps_player_action_and_archives_two_attempts(self):
+        from local_web.native_worker import step
+        q=WorldQueue(self.store)
+        for i in range(2):
+            h=self.jobs.current()["candidate"]["sha256"]
+            self.reject(h)
+            with self.assertRaises(Conflict):q.retry(self.req,candidate_hash="stale",reason="Incorrect review evidence.")
+            self.assertEqual(q.retry(self.req,candidate_hash=h,reason="Correct a rejected world calculation."),i+1)
+            self.assertEqual(self.jobs.current()["stage"],"retry_proposal")
+            self.assertIsNone(self.jobs.current()["candidate"])
+            self.store=Store(self.store.path);self.jobs=Jobs(self.store);q=WorldQueue(self.store)
+            candidate={"sha256":f"new-{i}","packet":{"world":{"sha256":f"world-{i}"},"base":None}}
+            def recalc(row,base,config,**kwargs):
+                self.assertEqual(row["request_id"],self.req)
+                self.assertEqual(row["user_text"],"Look at the gate.")
+                self.assertIsNone(base)
+                return candidate
+            with patch("local_web.native_worker.propose_local",side_effect=recalc):
+                self.assertEqual(step(self.store,{"fixture":True}),"world_review")
+        self.reject("new-1")
+        with self.assertRaises(Conflict):q.retry(self.req,candidate_hash="new-1",reason="Third retry exceeds the bound.")
+        history=q.retry_history(self.req)
+        self.assertEqual([x["candidate_hash"] for x in history],["candidate","new-0"])
+        self.assertEqual([x["review_stage"] for x in history],["rejected","rejected"])
+        self.assertIsNone(self.store.native_base())
+        self.assertNotIn("candidate_hash",str(self.store.native_status()))
+
+    def test_identical_rejected_branch_cannot_be_reviewed_again(self):
+        from local_web.native_worker import step
+        self.reject("candidate")
+        q=WorldQueue(self.store);q.retry(self.req,candidate_hash="candidate",reason="Repeat the original native calculation.")
+        with patch("local_web.native_worker.propose_local",return_value=self.candidate):
+            self.assertEqual(step(self.store,{"fixture":True}),"failed")
+        row=self.jobs.current()
+        self.assertEqual(row["error_code"],"world_repeat")
+        self.assertIsNone(row["candidate"])
+        self.assertEqual(len(q.retry_history(self.req)),1)
+        with self.assertRaises(Conflict):self.jobs.retry_proposal(self.req)
