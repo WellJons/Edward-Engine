@@ -1,0 +1,146 @@
+"""Private append-only native Talemate Plan/Beat ledger.
+
+Reviewed opportunities are not future facts. The original source history
+is authoritative; every change cites the immediate next approved episode.
+No publication, inference, or forced world event occurs here.
+"""
+import json
+from core.turns import digest
+from local_web.store import Conflict
+from local_web.archive_storage import unpack
+from local_web.jobs import sealed
+from integrations.adventure_talemate_checkpoint import validate_session
+
+DDL="""CREATE TABLE IF NOT EXISTS native_arc_reviews(
+    revision INTEGER PRIMARY KEY REFERENCES native_publications(revision),
+    pair_digest TEXT NOT NULL, previous_hash TEXT, review_json TEXT NOT NULL,
+    receipt_json TEXT NOT NULL, record_hash TEXT NOT NULL UNIQUE);"""
+
+def _seal(p):
+    return {"packet":p,"hash":digest(p)}
+
+def _checked(value):
+    if not isinstance(value,dict) or set(value)!={"packet","hash"} or digest(value["packet"])!=value["hash"]:
+        raise ValueError("Changed arc review packet")
+    return value["packet"]
+
+def _head(c,*,stopped=True):
+    if stopped and c.execute("SELECT 1 FROM turns WHERE channel='chronicles' AND status IN ('queued','running')").fetchone():
+        raise Conflict("Resolve pending turn before reviewing arcs")
+    row=c.execute("SELECT revision,pair_digest,private_json,bundle_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+    if row is None:raise Conflict("Approved native history required")
+    pair=unpack(c,row["private_json"],row["bundle_digest"])["pair"]
+    data=validate_session(pair)
+    if pair["sha256"]!=row["pair_digest"] or len(data["turns"])!=row["revision"]:
+        raise ValueError("Invalid arc source head")
+    return row["revision"],pair["sha256"],data["turns"]
+
+def _context(turns,revision):
+    if not 1<=revision<=len(turns):raise ValueError("Unknown approved arc revision")
+    return _seal({"scope":"synthetic","turn":turns[revision-1],"prior":turns[:revision-1]})
+
+def records(c):
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_arc_reviews'").fetchone():return []
+    result=[];previous=None;last=None
+    for row in c.execute("SELECT * FROM native_arc_reviews ORDER BY revision"):
+        r={"revision":row["revision"],"pair":row["pair_digest"],"previous":row["previous_hash"],
+            "review":json.loads(row["review_json"]),"receipt":json.loads(row["receipt_json"])}
+        if digest(r)!=row["record_hash"] or r["previous"]!=previous or (last is not None and r["revision"]!=last+1):
+            raise ValueError("Discontinuous private arc ledger")
+        _checked(r["receipt"]);_checked(r["review"])
+        result.append(r|{"hash":row["record_hash"]});previous=row["record_hash"];last=r["revision"]
+    return result
+
+def _package(c):
+    head,pair,turns=_head(c)
+    chain=records(c)
+    prior=chain[-1] if chain else None
+    # A new plan may start at the current approved boundary. Subsequent
+    # revisions must catch up in order: never jump across consequences.
+    revision=prior["revision"]+1 if prior else head
+    if revision>head:raise Conflict("Arc plan already reviewed at current head")
+    target=c.execute("SELECT pair_digest FROM native_publications WHERE revision=?",(revision,)).fetchone()
+    if not target:raise ValueError("Missing arc source publication")
+    ctx=_context(turns,revision)
+    p={"head":pair,"head_revision":head,"revision":revision,"pair":target["pair_digest"],
+       "previous":prior["hash"] if prior else None,"context":ctx,
+       "previous_receipt":prior["receipt"] if prior else None,
+       "status":"needs_semantic_review","canonical":False}
+    return _seal(p),turns,prior
+
+def export(store):
+    with store.db() as c:
+        c.execute("BEGIN")
+        return _package(c)[0]
+
+def accept(store,package,*,specs,outcomes,reviewer,attest,scene):
+    """Reuse native Plan and its detached storage, then atomic head CAS."""
+    if attest is not True:raise ValueError("Explicit trusted arc review required")
+    p=_checked(package)
+    from integrations.adventure_talemate_arcs import prepare,revise,store_private
+    with store.db() as c:
+        c.execute("BEGIN")
+        exact,turns,prior=_package(c)
+        if exact!=package:raise Conflict("Stale arc review package")
+    if prior is None:
+        if outcomes!=[]:raise ValueError("First arc has no previous outcomes")
+        receipt=prepare(p["context"],specs=specs,reviewer=reviewer,scope="synthetic")
+    else:
+        receipt=revise(_context(turns,p["revision"]-1),p["context"],prior["receipt"],
+            outcomes=outcomes,new_specs=specs,reviewer=reviewer,scope="synthetic")
+    store_private(scene,receipt,scope="synthetic")
+    review=_seal({"package":package,"specs":specs,"outcomes":outcomes,"reviewer":reviewer})
+    # Persist exact semantic inputs, not merely a hash of a model claim.
+    record={"revision":p["revision"],"pair":p["pair"],"previous":p["previous"],
+            "review":review,"receipt":receipt}
+    h=digest(record)
+    with store.db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        if _package(c)[0]!=package:raise Conflict("Arc source or review changed before save")
+        c.execute("INSERT INTO native_arc_reviews VALUES(?,?,?,?,?,?)",
+            (record["revision"],record["pair"],record["previous"],sealed(review),sealed(receipt),h))
+    return record|{"hash":h}
+
+def audit(c,turns):
+    """Structural check usable without importing the Talemate runtime.
+
+    Semantic decisions remain trusted. Native Plan replay is separate.
+    """
+    chain=records(c)
+    for r in chain:
+        row=c.execute("SELECT pair_digest FROM native_publications WHERE revision=?",(r["revision"],)).fetchone()
+        if row is None or row["pair_digest"]!=r["pair"]:raise ValueError("Arc source publication differs")
+        review=_checked(r["review"]);p=_checked(review["package"]);receipt=_checked(r["receipt"])
+        if (p["context"]!=_context(turns,r["revision"]) or p["revision"]!=r["revision"]
+            or p["pair"]!=r["pair"] or p["previous"]!=r["previous"]
+            or receipt["context"]!=p["context"]["hash"] or receipt["scope"]!="synthetic"
+            or receipt["reviewer"]!=review["reviewer"] or receipt["publication_allowed"] is not False
+            or receipt["world_changed"] is not False or p["canonical"] is not False):
+            raise ValueError("Arc receipt differs from original approved source")
+        head=c.execute("SELECT pair_digest FROM native_publications WHERE revision=?",(p["head_revision"],)).fetchone()
+        if head is None or head["pair_digest"]!=p["head"] or p["head_revision"]<r["revision"]:
+            raise ValueError("Arc review head differs")
+    for previous,current in zip(chain,chain[1:]):
+        if current["review"]["packet"]["package"]["packet"]["previous_receipt"]!=previous["receipt"]:
+            raise ValueError("Arc plan predecessor differs")
+    if chain and chain[0]["review"]["packet"]["package"]["packet"]["previous_receipt"] is not None:
+        raise ValueError("Arc initial review has predecessor")
+    return len(chain)
+
+def replay(store,*,scene_factory):
+    """Reconstruct every original native Plan decision in a private runtime."""
+    from integrations.adventure_talemate_arcs import prepare,revise,store_private
+    with store.db() as c:
+        c.execute("BEGIN")
+        _,_,turns=_head(c,stopped=False)
+        audit(c,turns);chain=records(c)
+    for i,r in enumerate(chain):
+        q=r["review"]["packet"];ctx=q["package"]["packet"]["context"]
+        if i==0:
+            expected=prepare(ctx,specs=q["specs"],reviewer=q["reviewer"],scope="synthetic")
+        else:
+            expected=revise(_context(turns,r["revision"]-1),ctx,chain[i-1]["receipt"],
+                outcomes=q["outcomes"],new_specs=q["specs"],reviewer=q["reviewer"],scope="synthetic")
+        if expected!=r["receipt"]:raise ValueError("Native Plan replay differs from saved review")
+        store_private(scene_factory(),expected,scope="synthetic")
+    return len(chain)
