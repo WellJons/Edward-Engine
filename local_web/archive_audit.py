@@ -12,6 +12,7 @@ from pathlib import Path
 import sqlite3
 from hashlib import sha256
 from local_web.store import Store
+from local_web.archive_storage import unpack,audit_index,FORMAT,encode
 from local_web.native_publication import prepare_publication
 from integrations.adventure_talemate_checkpoint import MAX_SESSION_TURNS,NATIVE_JOURNAL_LIMIT,native_journal,segment_turns
 
@@ -42,7 +43,7 @@ def audit(path):
             raise ValueError("Archive contains broken references")
         if not Store._native_enabled(c):raise ValueError("Expected native rehearsal archive")
         quality=Store._quality_required(c)
-        previous=None;head=None;revision=0;largest=0;total=0
+        previous=None;head=None;revision=0;largest=0;total=0;stored_bytes=0;normalized=0
         # The stored chat, reviewed source, paired world, atlas and quality
         # receipts must all agree. No model is asked to interpret the past.
         rows=c.execute("""SELECT p.*,t.channel,t.user_text,t.reply,t.status,
@@ -58,11 +59,10 @@ def audit(path):
             if (r["revision"]!=revision or r["channel"]!="chronicles" or r["status"]!="done"
                 or r["native_request"] is None or r["base_pair"]!=expected_pair or r["base_world"]!=expected_world):
                 raise ValueError("Discontinuous publication or request chain at revision "+str(revision))
-            raw=r["private_json"]
-            size=len(raw.encode("utf-8"));largest=max(largest,size);total+=size
-            if size>MAX_BUNDLE_BYTES or sha256(raw.encode("utf-8")).hexdigest()!=r["bundle_digest"]:
-                raise ValueError("Private bundle digest mismatch at revision "+str(revision))
-            bundle=json.loads(raw)
+            stored=r["private_json"];stored_bytes+=len(stored.encode("utf-8"))
+            if json.loads(stored).get("format")==FORMAT:normalized+=1
+            bundle=unpack(c,stored,r["bundle_digest"])
+            size=len(encode(bundle).encode("utf-8"));largest=max(largest,size);total+=size
             if quality and "quality" not in bundle:raise ValueError("Missing strict quality receipt")
             ready=prepare_publication(bundle,base=base,action=r["user_text"],previous=previous)
             if (ready["revision"]!=revision or ready["pair_digest"]!=r["pair_digest"]
@@ -94,6 +94,12 @@ def audit(path):
             segment_number=(revision-1)//MAX_SESSION_TURNS+1
             world,log=native_journal(data["world"])
             journal_count=len(log);minute=world["minute"]
+        has_index=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_archive_turns'").fetchone()
+        index=audit_index(c) if has_index else {"indexed_turns":0,"indexed_events":0,"objects":0,"object_bytes":0}
+        if normalized and index["indexed_turns"]!=revision:
+            raise ValueError("Normalized source index differs from global head")
+        if not normalized and index["indexed_turns"]:
+            raise ValueError("Unexpected source index without normalized publications")
         return {"schema":1,"scope":"synthetic","status":"integrity_verified",
             "canonical":False,"semantic_quality_verified":False,"revision":revision,
             "quality_required":quality,"pending_stage":pending[0]["stage"] if pending else None,
@@ -105,7 +111,8 @@ def audit(path):
                 "automatic_segment_rollover":True,
                 "native_journal_entries":journal_count,"retained_journal_limit":NATIVE_JOURNAL_LIMIT,
                 "largest_bundle_bytes":largest,"total_private_bundle_bytes":total,
-                "bundle_limit_bytes":MAX_BUNDLE_BYTES}}
+                "bundle_limit_bytes":MAX_BUNDLE_BYTES},
+            "storage":{"normalized_publications":normalized,"manifest_bytes":stored_bytes,**index}}
 
 
 def verified_backup(source,destination):
