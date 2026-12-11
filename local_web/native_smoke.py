@@ -85,6 +85,7 @@ def verify_two_turn_publication(first_candidate,first_approval,first_pair,candid
 
     verify_quality_publication(first_bundle,second_bundle)
     verify_quality_queue(first_bundle)
+    verify_world_delta(second_bundle,first_pair)
 
 
 def verify_quality_publication(first_bundle,second_bundle):
@@ -186,6 +187,8 @@ def verify_quality_queue(original):
     """Real native source + fixture critic + actual filesystem repair bridge."""
     import time
     from local_web.jobs import Jobs
+    from local_web.world_review import evidence as world_evidence,validate_report,RULES
+    from local_web.world_review_queue import WorldQueue,tick as world_tick
     from local_web.native_quality import build_brief
     from local_web.quality_queue import QualityQueue
     from local_web.quality_worker import tick
@@ -196,12 +199,40 @@ def verify_quality_queue(original):
     with tempfile.TemporaryDirectory() as folder:
         root=Path(folder);path=root/"quality-queue.sqlite3";bridge=root/"bridge";bridge.mkdir()
         (bridge/"ready.json").write_text(json.dumps({"status":"ready","time":time.time()}),encoding="utf-8")
-        store=Store(path);store.enable_native();store.enable_quality()
+        store=Store(path);store.enable_native();store.enable_quality();store.enable_world_review()
         bundle=copy.deepcopy(original)
         req=str(uuid.uuid4());store.send("chronicles",req,bundle["candidate"]["packet"]["action"])
         jobs=Jobs(store);jobs.begin(req,{"narrator":"astra","bridge":str(bridge)})
         jobs.move(req,"proposing","world_review",artifact=bundle["candidate"])
-        jobs.approve(req,bundle["approval"]);jobs.move(req,"approved","drafting")
+        try:jobs.approve(req,bundle["approval"])
+        except Conflict:pass
+        else:raise AssertionError("World gate bypassed before critic")
+        material=world_evidence(bundle["candidate"],None)
+        assert material["packet"]["baseline_known"] is False
+        selected={x["id"] for x in bundle["approval"]["packet"]["turn"]["packet"]["consequences"]}
+        response={"evidence_hash":material["hash"],
+            "criteria":{k:{"verdict":"pass","reason":"Fixture advisory judgment of projected evidence.","refs":["coverage"]} for k in RULES},
+            "visibility":[{"id":x["entry"]["id"],"hash":x["hash"],
+                "verdict":"visible" if x["entry"]["id"] in selected else "private",
+                "reason":"Fixture visibility selection from trusted original review.",
+                "refs":["journal:"+str(x["entry"]["id"])]} for x in material["packet"]["selectable"]]}
+        uncertain=copy.deepcopy(response);uncertain["criteria"]["knowledge"]["verdict"]="uncertain"
+        assert validate_report(material,uncertain)["packet"]["status"]=="world_rejected"
+        omitted=copy.deepcopy(response);omitted["visibility"].pop()
+        try:validate_report(material,omitted)
+        except ValueError:pass
+        else:raise AssertionError("Incomplete visibility accepted")
+        class WorldCritic:
+            def sample_text(self,prompt,**kwargs):return json.dumps(response)
+        world_profile={"fixture":"world"}
+        assert world_tick(store,world_profile,model_factory=WorldCritic)=="passed"
+        store=Store(path);jobs=Jobs(store)
+        def no_world_model():raise AssertionError("World critic regenerated result after restart")
+        assert world_tick(store,world_profile,model_factory=no_world_model)=="passed"
+        assert jobs.current()["stage"]=="world_review"
+        assert not list(bridge.glob("inbox/*.json"))
+        assert WorldQueue(store).accept(req,evidence_text=bundle["approval"]["packet"]["evidence"])==bundle["approval"]
+        jobs.move(req,"approved","drafting")
         ctx=export_context(bundle["candidate"],bundle["approval"],base=None)
         inputs={"witnesses":[],"motifs":[],"previous_pressure":None,"recent_modes":[]}
         brief=build_brief(ctx,bundle["candidate"]["packet"]["world"],inputs,previous=None)
@@ -306,6 +337,17 @@ def verify_quality_queue(original):
         assert store.native_status()["quality_job"] is None
         assert queue.current() is None
         assert store.native_previous()["quality"]==bundle["quality"]
+
+
+def verify_world_delta(bundle,base):
+    from local_web.world_review import evidence
+    material=evidence(bundle["candidate"],base)["packet"]
+    assert material["baseline_known"] is True
+    assert material["minute_before"]<=material["minute_after"]
+    assert [e["text"] for e in material["journal"] if e["kind"]=="player_action"]==[bundle["candidate"]["packet"]["action"]]
+    assert material["requires_full_trusted_review"]
+    assert "native_adventure" not in material["sections"]
+    assert all(v["baseline_known"] for v in material["sections"].values())
 
 
 async def verify_worker_pipeline(scene_factory,concordia_python):
