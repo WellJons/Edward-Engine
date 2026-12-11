@@ -183,6 +183,12 @@ def export_source(path,entry_id,out):
         if r is None:raise ValueError("Reviewed source is not indexed")
         head=c.execute("SELECT revision FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
         if head is None or r["revision"]>head["revision"]:raise ValueError("Source outside published history")
+        published=c.execute("SELECT private_json,bundle_digest FROM native_publications WHERE revision=?",(r["revision"],)).fetchone()
+        if published is None:raise ValueError("Source publication missing")
+        bundle=unpack(c,published["private_json"],published["bundle_digest"])
+        t=bundle["pair"]["packet"]["turns"][-1]["packet"]
+        if t["revision"]!=r["revision"] or r["entry"] not in [t["action"],*t["consequences"]]:
+            raise ValueError("Indexed source does not match exact published evidence")
     target.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     fd=os.open(target,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     with os.fdopen(fd,"w",encoding="utf-8") as file:
