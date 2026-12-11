@@ -73,7 +73,11 @@ def verify(data,proposal):
         for attr in ("player_location_id","player_inventory","player_status"):
             assert old_state[attr]==new_state[attr]
         for name in old_state["npcs"]:
-            assert old_state["npcs"][name]==new_state["npcs"][name]
+            for key in ("name", "role_summary", "goal", "traits", "relationships",
+                        "formative_memories", "secret", "wound", "faction"):
+                assert old_state["npcs"][name][key]==new_state["npcs"][name][key]
+        # Native RosterManager may rebalance tier/hibernation states when the
+        # new resident arrives. Those lifecycle updates are not new identity.
         assert "PRIVATE_UNRELATED_NPC_SECRET_592" not in repr(new)
         # Repeated use of the same original offer cannot create a double.
         try:
