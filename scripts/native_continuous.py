@@ -303,6 +303,11 @@ def world_review(root,req,world_hash,evidence):
     return review(root,req,world_hash=world_hash,evidence=evidence)
 
 
+def world_inspect(root,req):
+    from scripts.native_world_prelude import inspect
+    return inspect(root,req)
+
+
 def _review_choice(p,*,items,evidence,fixture_review=False):
     """Explicit source IDs or an intentionally limited, documented fixture gate."""
     from integrations.adventure_turn_review import _native_ledger,model_profile
@@ -710,6 +715,8 @@ def main():
     w.add_argument("--request",required=True)
     w.add_argument("--choice",required=True)
     w.add_argument("--reviewer",required=True)
+    wi=sub.add_parser("world-inspect")
+    wi.add_argument("--request",required=True)
     wr=sub.add_parser("world-review")
     wr.add_argument("--request",required=True)
     wr.add_argument("--world-hash",required=True)
@@ -757,6 +764,8 @@ def main():
         report=world_discover(args.root)
     elif args.command=="world-stage":
         report=world_stage(args.root,args.request,args.choice,args.reviewer)
+    elif args.command=="world-inspect":
+        report=world_inspect(args.root,args.request)
     elif args.command=="world-review":
         report=world_review(args.root,args.request,args.world_hash,args.evidence)
     elif args.command=="astra-health":
