@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import json
 from integrations.adventure_checkpoint import validate as validate_world,_digest
-from integrations.adventure_talemate_scene import checked_turn,_entry
+from integrations.adventure_talemate_scene import checked_turn,_entry,source_entries,first_source_id
 from core.turns import digest
 
 # Native Talemate scene segment bound. Full reviewed source history remains
@@ -36,7 +36,7 @@ def _match_world(world_checkpoint,turn,*,historical=False):
     if ledger["clock_minutes"]!=w["minute"] or ledger["player_name"]!=w["player"]:
         raise ValueError("Native ledger boundary mismatch")
     indexed={e["id"]:e for e in ledger["narrative_log"]}
-    for e in [p["action"],*p["consequences"]]:
+    for e in source_entries(p):
         if e["id"] not in indexed or _entry(indexed[e["id"]])!=e:
             raise ValueError("Reviewed source does not match native saved world")
     return p
@@ -70,7 +70,7 @@ def archive_reviewed_source(scene, turn, *, scope):
 def _append_entries(scene,turn,p):
     from talemate.knowledge.perspectives import set_source_perspectives
     from talemate.scene_message import NarratorMessage
-    for e in [p["action"],*p["consequences"]]:
+    for e in source_entries(p):
         msg=NarratorMessage(message=e["text"],source="edward-adventure",
             meta={"edward_source":{"run_id":p["run_id"],"entry_id":e["id"],
                    "kind":e["kind"],"source_hash":digest(e),"turn_hash":turn["hash"]}},
@@ -90,7 +90,7 @@ def _check_scene_data(data,p,turn_hash):
         or data.get("ts")!=p["minute"]*60 or data.get("start_ts")!=p["minute"]*60):
         raise ValueError("Incompatible native scene boundary or external references")
     history=data["history"]
-    expected=[p["action"],*p["consequences"]]
+    expected=source_entries(p)
     if len(history)!=len(expected):
         raise ValueError("Unexpected archive history")
     for e,m in zip(expected,history):
@@ -172,7 +172,7 @@ def _session_turns(turns,*,first_revision=1,limit=MAX_SESSION_TURNS):
         if (p["viewer"]!=first["viewer"] or p["run_id"]!=first["run_id"]
             or p["revision"]!=previous["revision"]+1
             or p["minute"]<previous["minute"]
-            or p["action"]["id"]<=previous["consequences"][-1]["id"]):
+            or first_source_id(p)<=previous["consequences"][-1]["id"]):
             raise ValueError("Discontinuous reviewed turn sequence")
     return packets
 
@@ -203,7 +203,7 @@ def _match_session_world(world_checkpoint,turns,*,segmented=False):
     for p in packets:
         if p["viewer"]!=w["player"] or p["minute"]>w["minute"]:
             raise ValueError("World and reviewed turn boundary mismatch")
-        for e in [p["action"],*p["consequences"]]:
+        for e in source_entries(p):
             if e["id"]<first and p is not packets[-1]:
                 # Older sources were validated before eviction when archived.
                 # This is not authentication of an arbitrary re-sealed save.
@@ -212,7 +212,7 @@ def _match_session_world(world_checkpoint,turns,*,segmented=False):
                 raise ValueError("Reviewed source does not match retained native journal")
     _match_world(world_checkpoint,turns[-1])
     actual=[_entry(e) for e in log if e["kind"]=="player_action"]
-    if actual!=[p["action"] for p in packets if p["action"]["id"]>=first]:
+    if actual!=[p["action"] for p in packets if p["action"] is not None and p["action"]["id"]>=first]:
         raise ValueError("Unreviewed or missing player turn in retained journal")
     return packets
 
@@ -273,7 +273,7 @@ def _check_session_scene(data,turns,*,first_revision=1):
                     "from":turns[i-1]["hash"],"to":turn["hash"]}):
                 raise ValueError("Changed native time passage")
             view(m,_time_message(packets[i-1],p),p)
-        for e in [p["action"],*p["consequences"]]:
+        for e in source_entries(p):
             m=take()
             if (m.get("typ")!="narrator" or (m.get("meta") or {}).get("edward_source")!={
                 "run_id":p["run_id"],"entry_id":e["id"],"kind":e["kind"],
