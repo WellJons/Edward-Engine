@@ -574,6 +574,27 @@ def astra_readout(root,req):
         return readout(pair,receipt)
 
 
+def astra_status(root,req,bridge):
+    """Report Astra queue and human-approval states without any NPC secrets."""
+    from providers.astra.native_scene import request_id
+    from providers.astra.client import AstraClient
+    client=AstraClient(bridge)
+    with store.locked(root) as directory:
+        pair=_astra_pair(directory,req)
+        name=request_id(pair)
+        drafted=_astra_draft(directory,pair)
+        reviewed=_astra_file(directory,pair,"approval").is_file()
+        if reviewed:
+            # Even a status call must reject a forged approval.
+            from providers.astra.native_scene import readout
+            readout(pair,store._read(_astra_file(directory,pair,"approval")))
+    return {"scope":"synthetic","astra_bridge":client.bridge_health(),
+            "queue":client.status(name),"request":name,
+            "draft_ready":drafted is not None,
+            "independently_approved":reviewed,
+            "publication_allowed":reviewed}
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root",type=Path,default=DEFAULT_ROOT)
@@ -598,10 +619,11 @@ def main():
     t.add_argument("--talemate-python",type=Path,required=True)
     t.add_argument("--timeout",type=int,default=600)
     for name in ("astra-submit","astra-collect","astra-preview",
-                 "astra-approve","astra-readout"):
+                 "astra-approve","astra-readout","astra-health","astra-status"):
         cmd=sub.add_parser(name)
-        cmd.add_argument("--request",required=True)
-        if name in ("astra-submit","astra-collect"):
+        if name!="astra-health":
+            cmd.add_argument("--request",required=True)
+        if name in ("astra-submit","astra-collect","astra-health","astra-status"):
             cmd.add_argument("--bridge",type=Path,required=True)
         if name=="astra-collect":
             cmd.add_argument("--timeout",type=int,default=0)
@@ -615,6 +637,11 @@ def main():
         report=_output_current(args.root,include_source=True)
     elif args.command=="verify":
         report=verify(args.root)
+    elif args.command=="astra-health":
+        from providers.astra.client import AstraClient
+        report=AstraClient(args.bridge).bridge_health()
+    elif args.command=="astra-status":
+        report=astra_status(args.root,args.request,args.bridge)
     elif args.command=="astra-submit":
         report=astra_submit(args.root,args.request,args.bridge)
     elif args.command=="astra-collect":
