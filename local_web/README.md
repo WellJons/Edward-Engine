@@ -435,3 +435,85 @@ judgments, не оценивает качество настоящей моде�
 подготовка grounded witness/motif inputs, независимая квалификация
 критика, решение world review и безопасный repair loop. После
 этого — реальная Astra, импорт живого канона, LAN-установка.
+
+
+## 0.8 — устойчивая очередь критика и ограниченное исправление (development)
+
+В строгой synthetic quality летописи дополнительно можно запускать отдельный
+локальный процесс критика. Он использует уже установленный Ollama artifact
+с проверкой digest перед и после инференса. Никаких автоматических скачиваний
+моделей, новых симуляторов, доступа к браузеру или live canon.
+
+```powershell
+python -m local_web.launch --quality --fixture --data "$HOME/.edward-quality" --concordia-python "C:\EdwardDirector\director-venv\Scripts\python.exe" --critic-model "INSTALLED_MODEL"
+```
+
+Доверенный режиссёр по-прежнему готовит reviewed witness/motif inputs и план
+direction/continuity. После появления native narrative_review ставит точную
+задачу в очередь из среды Concordia:
+
+```powershell
+python -m local_web.quality_worker --data "$HOME/.edward-quality" enqueue --request "UUID" --inputs "$HOME/inputs.json" --plan "$HOME/plan.json" --model "INSTALLED_MODEL"
+```
+
+Отдельный запуск вместо launcher:
+
+```powershell
+python -m local_web.quality_worker --data "$HOME/.edward-quality" run --model "INSTALLED_MODEL"
+```
+
+Точное повторное enqueue ожидающей задачи идемпотентно; перезапуск после
+assessing не повторяет инференс, отмечает failed. Повторный enqueue
+потребует явного действия. Не более 3 проверок на один ход, не более 2
+исправлений. Все попытки, исходные черновики, report, fingerprint, inputs,
+plan и исправленный черновик сохраняются локально. Browser получает
+только stage и номер попытки. При отмене хода результат не прикрепляется
+к новому действию.
+
+Если действительно подключён существующий Astra bridge, можно дополнительно
+явно указать --astra-bridge с реальным приватным путём и --auto-repair.
+Это синтетический режим, возможен расход кредитов; локальность Astra
+не доказана. Автоматически исправляются только отказы по immersion/variety.
+Отказ, связанный с причинностью, недостающими действиями мира, знаниями,
+NPC или свободой героя, не решается автоматической литературной подменой.
+Явная команда repair допускается только для отклонённого черновика,
+когда режиссёр установил, что ошибка относится к изложению:
+
+```powershell
+python -m local_web.quality_worker --data "$HOME/.edward-quality" repair --request "UUID"
+```
+
+При ремонте Astra получает только approved source, собственный предыдущий
+отклонённый текст и перечень стандартных критериев; не private critic reasons
+или full world. Новая immutable bridge request связана с request UUID и
+номером попытки. Pending продолжает опрашивать тот же запрос после
+перезапуска. NPC verbatim, выбранное действие и история защищены.
+Замена draft и запись попытки происходят одной SQLite транзакцией,
+candidate/approval не меняются. Повторная проверка автоматически ставится
+в очередь только если прежний plan всё ещё структурно применим к новому
+тексту. Иначе нужен новый reviewed plan. Неудачный repair не позволяет
+перепроверить старый отклонённый текст как новый.
+
+```powershell
+python -m local_web.quality_worker --data "$HOME/.edward-quality" export --request "UUID" --out "$HOME/critic-attempt.json"
+```
+
+Этот private export позволяет доверенному reviewer подготовить judgment
+для существующего native_quality publish без повторного вызова модели.
+Ни passed модели, ни repair не дают автоматического разрешения на
+публикацию. Когда для хода создана очередь, native_publish блокирует
+публикацию до passed и требует те же draft, brief, direction и continuity
+плюс штатный trusted quality receipt. При исчерпании попыток ход остаётся
+неопубликованным. Не менять мир или удалять обязательства ради прохождения.
+
+CI проверяет реальный native fixture, отказ критика, ремонт через
+файловую фикстуру Astra, перезапуск и единственный request, повторный
+критик, неизменность candidate/approval, запрет подмены плана и
+публикацию только с trusted receipt; unit-тесты проверяют interrupted
+assessment, отмену и лимит попыток. Это не квалификация реальной Astra
+или смысловой независимости критика.
+
+Следующий этап: автоматическое получение обоснованных witness/motif inputs
+и плана, independent world review и квалификация моделей. После этого —
+перенос подтверждённого канона и локальное развёртывание. Не считать
+очередь автоматически действующим полноценным режиссёром.
