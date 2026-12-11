@@ -19,6 +19,16 @@ from core.turns import digest
 RUN="integration-test-native-session"
 
 
+class WorldContinuationRequiresReview(ValueError):
+    """An eligible control boundary, not a generic model or worker failure."""
+    def __init__(self,code):
+        messages={"specialist_review_required":"Specialized or remote agenda work requires review",
+                  "player_decision_required":"A real player decision is due"}
+        if code not in messages:raise ValueError("Invalid continuation blocker")
+        self.code=code
+        super().__init__(messages[code])
+
+
 def ledger(checkpoint):
     return native_journal(checkpoint)
 

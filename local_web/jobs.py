@@ -60,7 +60,7 @@ class Jobs:
         field={"world_review":"candidate","approved":"approval","narrative_review":"draft"}.get(next_stage)
         if bool(field)!=(artifact is not None):raise ValueError("Expected exact transition artifact")
         if next_stage=="failed":
-            if error_code not in ("proposal_failed","proposal_interrupted","draft_failed","worker_configuration"):
+            if error_code not in ("proposal_failed","proposal_interrupted","draft_failed","worker_configuration","specialist_review_required","player_decision_required"):
                 raise ValueError("Invalid public failure code")
         elif error_code is not None:raise ValueError("Unexpected error")
         with self.store.db() as c:

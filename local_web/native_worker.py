@@ -13,6 +13,7 @@ import time
 import threading
 from core.turns import digest
 from integrations.adventure_talemate_scene import action_text
+from integrations.adventure_turn_review import WorldContinuationRequiresReview
 from local_web.store import Store,Conflict
 from local_web.jobs import Jobs,sealed
 from local_web.server import process_lock
@@ -42,6 +43,8 @@ def propose_local(row,base,config,*,timeout=300,preparation=None):
             cwd=ROOT,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=timeout)
         if out.stat().st_size>64*1024*1024:raise ValueError("Native output too large")
         candidate=json.loads(out.read_text(encoding="utf-8"))
+    if isinstance(candidate,dict) and set(candidate)=={"proposal_blocked"} and action is None:
+        raise WorldContinuationRequiresReview(candidate["proposal_blocked"])
     p=validate_candidate(candidate,base)
     if p["action"]!=action or p.get("preparation")!=preparation:raise ValueError("Native proposal action or preparation changed")
     return candidate
@@ -80,6 +83,9 @@ def step(store,config,*,timeout=300):
                 from local_web.native_preparation import for_request
                 base=store.native_base();preparation=for_request(store,req,base)
                 candidate=propose_local(row,base,config,timeout=timeout,**({"preparation":preparation} if preparation is not None else {}))
+            except WorldContinuationRequiresReview as exc:
+                jobs.move(req,"proposing","failed",error_code=exc.code)
+                return "failed"
             except Exception:
                 jobs.move(req,"proposing","failed",error_code="proposal_failed")
                 return "failed"

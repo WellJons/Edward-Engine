@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 import sys
 
-from integrations.adventure_turn_review import stage,approve,validate_candidate,validate_approval
+from integrations.adventure_turn_review import stage,approve,validate_candidate,validate_approval,WorldContinuationRequiresReview
 from integrations.adventure_talemate_checkpoint import validate_session,MAX_SESSION_TURNS
 from integrations.adventure_checkpoint import restore,_digest
 from scripts.native_session_rehearsal import initial,factory,close,snapshot
@@ -98,7 +98,7 @@ def propose_world(*,base,preparation=None,model_name=None,embedding_model=None):
     if preparation is not None and model_name is not None:
         raise ValueError("Private preparation remains fixture-only")
     if old["turns"][-1]["packet"].get("boundary")=="player_decision":
-        raise ValueError("A real player decision is due")
+        raise WorldContinuationRequiresReview("player_decision_required")
     from integrations.adventure_preparation import validate as validate_preparation
     start_world=validate_preparation(base,preparation) if preparation is not None else old["world"]
     kwargs={}
@@ -113,7 +113,7 @@ def propose_world(*,base,preparation=None,model_name=None,embedding_model=None):
         raise ValueError("Local model artifacts changed during speculative turn")
     if result.get("kind")=="local_initiative":raw=result["result"]["candidate"]
     elif result.get("kind")=="commander_initiative":raw=result["result"]["packet"]["candidate"]
-    else:raise ValueError("Specialized agenda work or control boundary requires review")
+    else:raise WorldContinuationRequiresReview("specialist_review_required")
     return stage_world_turn(raw["packet"]["world"],base=base,scope="synthetic",preparation=preparation)
 
 def read(path):

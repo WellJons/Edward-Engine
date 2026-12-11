@@ -12,7 +12,7 @@ from core.turns import digest
 from integrations.adventure_checkpoint import restore
 from integrations.adventure_talemate_checkpoint import native_journal
 from integrations.adventure_talemate_scene import _entry
-from integrations.adventure_turn_review import model_profile,next_local_initiative
+from integrations.adventure_turn_review import model_profile,next_local_initiative,WorldContinuationRequiresReview
 from integrations.adventure_physical import deceased
 
 def _seal(p):
@@ -284,7 +284,7 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None,local_profile=None):
     item=selected[0]
     kind,args=item["kind"],item["args"]
     if local_profile is not None and kind!="local_initiative":
-        raise ValueError("Real local model agenda supports visible local initiative only; specialist or remote work needs review")
+        raise WorldContinuationRequiresReview("specialist_review_required")
     if kind=="formation_arrival":
         result=stage_arrival(base,reviewer=reviewer,scope=scope,factory=factory,**args)
     elif kind=="commander_initiative":
