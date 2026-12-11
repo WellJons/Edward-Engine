@@ -291,6 +291,10 @@ def verify_quality_queue(original):
         root=Path(folder);path=root/"quality-queue.sqlite3";bridge=root/"bridge";bridge.mkdir()
         (bridge/"ready.json").write_text(json.dumps({"status":"ready","time":time.time()}),encoding="utf-8")
         store=Store(path);store.enable_native();store.enable_quality();store.enable_world_review();enable_direction(store)
+        import sys
+        from local_web.source_direction import configure_history,history_config,select_history
+        native_config=history_config(sys.executable)
+        configure_history(store,native_config)
         bundle=copy.deepcopy(original)
         req=str(uuid.uuid4());store.send("chronicles",req,bundle["candidate"]["packet"]["action"])
         jobs=Jobs(store);jobs.begin(req,{"narrator":"astra","bridge":str(bridge)})
@@ -345,22 +349,24 @@ def verify_quality_queue(original):
                 assert "native_adventure" not in prompt
                 return json.dumps(source_plan)
         planner_profile={"fixture":"planner"}
-        import sys
-        from local_web.source_direction import configure_history,history_config,select_history
-        # The timeline configuration must be chosen BEFORE any Chronicle turn.
-        # This fixture is already mid-turn, so test the native selector in a
-        # detached process here; existing legacy source-plan path stays intact.
-        native_config=history_config(sys.executable)
-        native_receipt=select_history(ctx,native_config)
-        assert native_receipt["packet"]["total_sources"]==0
-        assert native_receipt["packet"]["recent"]==[]
-        try:configure_history(store,native_config)
-        except Conflict:pass
-        else:raise AssertionError("Native history enabled mid-timeline")
-        assert planner_tick(store,planner_profile,model_factory=SourcePlanner)=="source_ready"
+        history_calls=[]
+        def native_selector(context):
+            history_calls.append(context["hash"])
+            receipt=select_history(context,native_config)
+            assert receipt["packet"]["total_sources"]==0 and receipt["packet"]["recent"]==[]
+            return receipt
+        assert planner_tick(store,planner_profile,model_factory=SourcePlanner)=="source_configuration_mismatch"
+        assert planner_tick(store,planner_profile,model_factory=SourcePlanner,history_selector=native_selector)=="source_ready"
         store=Store(path);jobs=Jobs(store)
-        assert planner_tick(store,planner_profile,model_factory=no_world_model)=="source_ready"
-        assert saved_direction(store,req,ctx)==source_plan
+        configure_history(store,native_config)
+        try:configure_history(store,None)
+        except Conflict:pass
+        else:raise AssertionError("Native history silently disabled")
+        assert planner_tick(store,planner_profile,model_factory=no_world_model,history_selector=no_world_model)=="source_ready"
+        actual_plan=saved_direction(store,req,ctx)
+        assert actual_plan|{"history":None}==source_plan|{"history":None}
+        assert actual_plan["history"]["packet"]["total_sources"]==0
+        assert history_calls==[ctx["hash"]]
         bad=copy.deepcopy(source_plan);bad["beats"][0]["emphasis"]="Invent new event."
         try:validate_direction(ctx,bad)
         except ValueError:pass
@@ -370,6 +376,7 @@ def verify_quality_queue(original):
         initial=next((bridge/"inbox").glob("*.json"))
         message=json.loads(initial.read_bytes())
         assert "Редакторские акценты" in message["prompt"]
+        assert "prior_visible_notice" in message["prompt"]
         assert "REMOTE_PRIVATE_SESSION_478" not in message["prompt"]
         assert "native_adventure" not in message["prompt"]
         inputs={"witnesses":[],"motifs":[],"previous_pressure":None,"recent_modes":[]}
