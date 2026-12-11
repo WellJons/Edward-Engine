@@ -21,6 +21,8 @@ on:
       - integrations/adventure_personal_followup.py
       - scripts/native_development_followup.py
       - integrations/adventure_talemate_creator.py
+      - integrations/adventure_preparation.py
+      - local_web/native_preparation.py
       - scripts/native_creator_handoff.py
       - local_web/native_arc_catalog.py
       - integrations/adventure_talemate_arcs.py
@@ -147,3 +149,10 @@ jobs:
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_web_development.py
       - name: Native next world candidate retains personal development
         run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_development_followup --pair "${{ runner.temp }}/development-pair.json" --input "${{ runner.temp }}/development-proposal.json" --out "${{ runner.temp }}/development-followup.json"
+      - name: Prepared native character retained through ordinary strict web continuation
+        working-directory: vendor/talemate
+        env:
+          EDWARD_CONTINUATION_DB: "${{ runner.temp }}/continuation.sqlite3"
+          EDWARD_PREPARED_CREATOR: "${{ runner.temp }}/creator-proposal.json"
+        run: |
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_mixed_session.py -k typed_world_command_publication
