@@ -5,7 +5,7 @@ import unittest
 
 from core.turns import digest
 from integrations.adventure_political_initiative import (
-    rank_offers, _political_receipts)
+    rank_offers, _political_receipts, private_history)
 
 
 def offer(actor, tick=0, kind="control_displacement"):
@@ -48,6 +48,29 @@ class PoliticalChoicesTests(unittest.TestCase):
         self.assertEqual(digest(log[2]),found[0]["entry_hash"])
         self.assertEqual(original,log)
         self.assertEqual([],_political_receipts(log,actor="Incumbent",after_id=3))
+
+    def test_history_requires_fired_native_actor_and_stays_historical(self):
+        import threading
+        from types import SimpleNamespace
+        log=[receipt(11,"Challenger",{"kind":"control_displacement",
+                    "before":"A","after":"B"},beat="armed_takeover")]
+        world=SimpleNamespace(
+            lock=threading.RLock(),
+            get_narrative_log=lambda:copy.deepcopy(log),
+            story=SimpleNamespace(fired={"armed_takeover":1},
+                fired_log=[{"storylet_id":"armed_takeover","source":"Challenger"}]))
+        data=private_history(world,scope="synthetic")
+        self.assertEqual(1,len(data))
+        self.assertEqual("control_displacement",data[0]["kind"])
+        self.assertTrue(data[0]["historical_not_current"])
+        self.assertNotIn("A",data[0].values())
+        world.story.fired["armed_takeover"]=0
+        with self.assertRaises(ValueError):
+            private_history(world,scope="synthetic")
+        world.story.fired["armed_takeover"]=1
+        world.story.fired_log=[]
+        with self.assertRaises(ValueError):
+            private_history(world,scope="synthetic")
 
     def test_malformed_political_receipt_and_impossible_actor_rejected(self):
         for candidate in (
