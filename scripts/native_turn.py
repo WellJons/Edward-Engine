@@ -64,6 +64,26 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         close(session)
 
 
+def propose_world(*,base):
+    """One bounded fixture world initiative, not another human input.
+
+    Original agenda priority is retained. Specialized arrival/development
+    work must be reviewed through its own contract rather than skipped.
+    """
+    from integrations.adventure_agenda import stage_next
+    from integrations.adventure_turn_review import stage_world_turn,model_profile
+    old=validate_session(base)
+    if model_profile(old["world"]["packet"])!={"mode":"fixture"}:
+        raise ValueError("World-only worker not qualified for real model profiles")
+    if old["turns"][-1]["packet"].get("boundary")=="player_decision":
+        raise ValueError("A real player decision is due")
+    result=stage_next(old["world"],boundary="continue_world",
+        reviewer="fixture world proposal, not approval",scope="synthetic")["packet"]
+    if result.get("kind")=="local_initiative":raw=result["result"]["candidate"]
+    elif result.get("kind")=="commander_initiative":raw=result["result"]["packet"]["candidate"]
+    else:raise ValueError("Specialized agenda work or control boundary requires review")
+    return stage_world_turn(raw["packet"]["world"],base=base,scope="synthetic")
+
 def read(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
