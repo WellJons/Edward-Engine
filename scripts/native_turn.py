@@ -19,7 +19,7 @@ from integrations.adventure_checkpoint import restore,_digest
 from scripts.native_session_rehearsal import initial,factory,close,snapshot
 
 
-def propose(action,*,base=None,model_name=None,embedding_model=None,destination=None):
+def propose(action,*,base=None,model_name=None,embedding_model=None,destination=None,preparation=None):
     if not isinstance(action,str) or not action.strip() or len(action)>16000:
         raise ValueError("Explicit nonempty human action required")
     if (model_name is None)!=(embedding_model is None):
@@ -36,8 +36,13 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
     if model_name is not None:
         models,embedders=factories(model_name,embedding_model)
         model,embedder=models("diagnostic-world"),embedders("diagnostic-world")
+    if preparation is not None:
+        from integrations.adventure_preparation import validate as validate_preparation
+        if old is None or profile!={"mode":"fixture"}:raise ValueError("Preparation requires approved fixture base")
+        start_world=validate_preparation(base,preparation)
+    else:start_world=old["world"] if old else None
     if old is not None:
-        session=restore(copy.deepcopy(old["world"]),
+        session=restore(copy.deepcopy(start_world),
             factory=lambda:factory(actions,model=model,embedder=embedder),scope="synthetic")
     else:
         session=initial(actions,model=model,embedder=embedder)
@@ -59,12 +64,12 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         world["packet"]["diagnostic_model_mode"]=profile["mode"]
         world["packet"]["diagnostic_model_profile"]=profile
         world["sha256"]=_digest(world["packet"])
-        return stage(world,base=base,action=action,scope="synthetic")
+        return stage(world,base=base,action=action,scope="synthetic",preparation=preparation)
     finally:
         close(session)
 
 
-def propose_world(*,base):
+def propose_world(*,base,preparation=None):
     """One bounded fixture world initiative, not another human input.
 
     Original agenda priority is retained. Specialized arrival/development
@@ -77,12 +82,14 @@ def propose_world(*,base):
         raise ValueError("World-only worker not qualified for real model profiles")
     if old["turns"][-1]["packet"].get("boundary")=="player_decision":
         raise ValueError("A real player decision is due")
-    result=stage_next(old["world"],boundary="continue_world",
+    from integrations.adventure_preparation import validate as validate_preparation
+    start_world=validate_preparation(base,preparation) if preparation is not None else old["world"]
+    result=stage_next(start_world,boundary="continue_world",
         reviewer="fixture world proposal, not approval",scope="synthetic")["packet"]
     if result.get("kind")=="local_initiative":raw=result["result"]["candidate"]
     elif result.get("kind")=="commander_initiative":raw=result["result"]["packet"]["candidate"]
     else:raise ValueError("Specialized agenda work or control boundary requires review")
-    return stage_world_turn(raw["packet"]["world"],base=base,scope="synthetic")
+    return stage_world_turn(raw["packet"]["world"],base=base,scope="synthetic",preparation=preparation)
 
 def read(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
