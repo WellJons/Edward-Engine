@@ -1,5 +1,7 @@
 """Independent reviewer transport and exact draft gates (no real model in CI)."""
 import json
+import tempfile
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -72,6 +74,59 @@ class LocalReviewTests(unittest.TestCase):
         record["sha256"] = digest(p)
         with self.assertRaises(ValueError):
             review._checked_receipt(self.packet, record)
+
+
+    def test_durable_review_does_not_publish_without_opt_in(self):
+        from core.turns import digest
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pair = {"sha256": "d" * 64}
+            draft = {"blocks": []}
+            captured = {"scope": "synthetic", "pair_sha256": pair["sha256"],
+                        "draft": draft, "draft_hash": digest(draft), "turn_hash": "e" * 64}
+            self.verdict["draft_hash"] = captured["draft_hash"]
+            client = FakeClient(self.verdict)
+            with patch.object(review.runner, "_astra_pair", return_value=pair), \
+                 patch.object(review.runner, "_astra_draft", return_value=captured), \
+                 patch.object(review, "public_view", return_value={"turn_hash": "e" * 64}), \
+                 patch.object(review, "request_id", return_value="review-test"), \
+                 patch.object(review.runner, "_astra_file", return_value=root / "draft.json"), \
+                 patch.object(review.runner, "astra_approve", return_value={"status": "approved_readout"}) as approve:
+                first = review.review_saved(root, "first", "qwen", client=client)
+                self.assertEqual("local_review_passed", first["status"])
+                self.assertEqual(first, review.review_saved(root, "first", "qwen", client=client))
+                self.assertEqual(1, len(client.calls))
+                approve.assert_not_called()
+                published = review.review_saved(root, "first", "qwen", publish=True, client=client)
+                self.assertEqual("synthetic_readout_approved", published["status"])
+                self.assertEqual(1, len(client.calls))
+                approve.assert_called_once()
+                self.assertFalse((root / "HEAD.json").exists())
+                with self.assertRaises(ValueError):
+                    review.review_saved(root, "first", "different", client=client)
+
+    def test_negative_review_cannot_publish(self):
+        from core.turns import digest
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pair = {"sha256": "d" * 64}
+            draft = {"blocks": []}
+            captured = {"scope": "synthetic", "pair_sha256": pair["sha256"],
+                        "draft": draft, "draft_hash": digest(draft), "turn_hash": "e" * 64}
+            self.verdict["draft_hash"] = captured["draft_hash"]
+            self.verdict["checks"]["knowledge_boundary"] = False
+            client = FakeClient(self.verdict)
+            with patch.object(review.runner, "_astra_pair", return_value=pair), \
+                 patch.object(review.runner, "_astra_draft", return_value=captured), \
+                 patch.object(review, "public_view", return_value={"turn_hash": "e" * 64}), \
+                 patch.object(review, "request_id", return_value="review-test"), \
+                 patch.object(review.runner, "_astra_file", return_value=root / "draft.json"), \
+                 patch.object(review.runner, "astra_approve") as approve:
+                report = review.review_saved(root, "first", "qwen", publish=True, client=client)
+                self.assertEqual("local_review_rejected", report["status"])
+                self.assertFalse(report["publication_allowed"])
+                approve.assert_not_called()
+                self.assertFalse((root / "HEAD.json").exists())
 
 
 if __name__ == "__main__":
