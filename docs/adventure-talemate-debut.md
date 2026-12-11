@@ -41,6 +41,36 @@ Qualifying across both environments:
   absence of duplicate registrations. These steps are wired into the
   existing **Native Talemate smoke** workflow.
 
+## Path A2 — spontaneous native casting request from a resolved NPC
+
+The original `WorldLedger.apply_delta` can produce a `spawn_npc`
+request. The pinned `WorldLedger.pop_spawn_requests()` is the supported
+native way to drain this queue, but the queue itself is **not part of
+`WorldLedger.to_dict()`**. Without immediate handling, it is lost on
+checkpoint/restore.
+
+The existing `advance_world_step` now calls
+`adventure_native_cast_requests.capture_resolved` after the original
+NPC resolver has finished and before taking a candidate snapshot. It
+requires exactly one retained native resolution caused by that actor,
+the established same location and an unused requested name; it persists
+the request and its exact source hash as a private `npc_cast_review`
+receipt and native world fact. No person is created by the receipt.
+
+`adventure_agenda.discover` reoffers genuinely pending requests, ahead
+of endlessly eligible local initiative. The normal director sequence
+**pauses** with `npc_generation_pending` rather than pretending an
+unreviewed model biography is already a world fact. The Talemate
+generation brief receives the native requested name, and a proposed
+name change is rejected. Only independent review plus the original
+Concordia `RosterManager` can complete the new individual's debut.
+
+The queue is currently captured for original NPC world-only resolution
+steps, not every possible player/resolver path. Its source entry must
+still be retained; after the native 2000-entry journal rolls over, an
+unreviewed request without the original causal source is blocked rather
+than reconstructed as fiction.
+
 ## Path B — the original FrontierArchitect
 
 The upstream `FrontierArchitectWorker.expand_stub_sync` already expands
