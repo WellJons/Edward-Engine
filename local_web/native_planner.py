@@ -114,6 +114,7 @@ def main():
     p.add_argument("--request",required=True)
     sub=p.add_subparsers(dest="command",required=True)
     e=sub.add_parser("evidence");e.add_argument("--out",type=Path,required=True)
+    x=sub.add_parser("export");x.add_argument("--out",type=Path,required=True)
     m=sub.add_parser("propose");m.add_argument("--model",required=True);m.add_argument("--out",type=Path,required=True)
     a=sub.add_parser("accept");source=a.add_mutually_exclusive_group(required=True)
     source.add_argument("--file",type=Path);source.add_argument("--saved",action="store_true")
@@ -128,6 +129,12 @@ def main():
     if not store.quality_required():p.error("Strict quality rehearsal required")
     if args.command=="evidence":
         result=snapshot(store,args.request)[-1]
+    elif args.command=="export":
+        from local_web.planner_queue import PlannerQueue
+        task=PlannerQueue(store).current()
+        if not task or task["request_id"]!=args.request or task["stage"]!="ready":
+            raise Conflict("No exact saved planning proposal")
+        result=task["proposal"]
     else:
         from integrations.concordia_local import installed_profile,local_endpoint,_tag
         if args.command=="accept":
