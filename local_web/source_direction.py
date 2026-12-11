@@ -53,7 +53,7 @@ def propose(context,*,model,history=None):
         "Never invent events, character states or facts. Labels guide style only. "
         "Use neutral if unsure. No free text, no narration, no approval.",
         {"context_hash":context["hash"],"current":p["turn"],"prior":prior,
-         "prior_truncated":len(p["prior"])>3,"allowed_modes":sorted(MODES),
+         "prior_truncated":(prior["selected_sources"]<prior["total_sources"] if history is not None else len(p["prior"])>3),"allowed_modes":sorted(MODES),
          "allowed_emphasis":list(EMPHASIS)})
     if "history" in plan:raise ValueError("Model cannot select or replace native history receipt")
     if history is not None:plan["history"]=history
