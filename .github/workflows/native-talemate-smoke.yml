@@ -2,7 +2,7 @@ name: Native Talemate smoke
 on:
   workflow_dispatch:
   push:
-    branches: [integration/concordia-talemate]
+    branches: [main, integration/concordia-talemate]
     paths:
       - 'patches/concordia-*.patch'
       - 'integrations/adventure_*.py'
@@ -30,6 +30,9 @@ on:
       - vendor/talemate
       - 'fixtures/adventure/**'
       - .github/workflows/native-talemate-smoke.yml
+concurrency:
+  group: native-talemate-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
