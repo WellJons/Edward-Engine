@@ -109,4 +109,37 @@ class EngineMaintenanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"stale"):m.stage(package,dest)
         self.assertFalse(dest.exists())
 
+    def test_sandbox_uses_fresh_readonly_public_source_no_runtime_data(self):
+        image="sha256:"+"a"*64;package=self.package()
+        secret=self.root/"untracked-private-save.json";secret.write_text("PRIVATE",encoding="utf-8")
+        original_run=subprocess.run
+        def docker_inspect(cmd,*args,**kwargs):
+            if cmd[0]=="docker":return subprocess.CompletedProcess(cmd,0,image+"\n","")
+            return original_run(cmd,*args,**kwargs)
+        def sandbox(command,*,name,timeout):
+            self.assertEqual(command[-7:],["python",image,"-m","unittest","discover","-s","tests","-v"][-7:])
+            self.assertIn("--pull=never",command)
+            self.assertEqual(command[command.index("--network")+1],"none")
+            self.assertEqual(command[command.index("--cap-drop")+1],"ALL")
+            self.assertIn("--read-only",command)
+            self.assertEqual(command[command.index("--user")+1],"65534:65534")
+            mount=command[command.index("--mount")+1]
+            self.assertTrue(mount.endswith(",target=/candidate,readonly"))
+            root=Path(mount.split("source=",1)[1].split(",target=",1)[0])
+            self.assertFalse((root/".git").exists())
+            self.assertFalse((root/secret.name).exists())
+            self.assertEqual((root/self.path).read_text(encoding="utf-8"),package["response"]["changes"][0]["content"])
+            self.assertTrue((root/self.test).is_file())
+            return {"exit_code":0,"timed_out":False,"cleanup_failed":False,"log_truncated":False,"log":"fixture"}
+        with patch("integrations.engine_maintenance.subprocess.run",side_effect=docker_inspect), \
+             patch.object(m,"_test_process",side_effect=sandbox) as test:
+            report=m.qualify(package,image=image,timeout=60)["packet"]
+            test.assert_called_once()
+            self.assertTrue(report["unit_process_exit_zero"])
+            self.assertFalse(report["integration_verified"])
+            self.assertFalse(report["native_qualified"])
+            self.assertFalse(report["live_enabled"])
+            with self.assertRaises(ValueError):m.qualify(package,image="python:latest")
+        self.assertEqual((self.root/self.path).read_text(encoding="utf-8"),"def old():\n    return 1\n")
+
 if __name__=="__main__":unittest.main()
