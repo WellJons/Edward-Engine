@@ -186,7 +186,7 @@ $("composer").addEventListener("submit",async e=>{
   if(!text)return;
   // Retain request ID on a network failure so retry cannot duplicate a turn.
   let record=pending[ch];
-  if(!record||record.text!==text)record=pending[ch]={request_id:uuid(),text};
+  if(!record||record.text!==text)record=pending[ch]={request_id:uuid(),text,...(ch==="chronicles"&&text.toLocaleLowerCase("ru")==="продолжай"?{command:"continue_world"}:{})};
   submitting=true;state();$("feedback").textContent="";
   try{
     const r=await api("/api/send",{channel:ch,...record});
