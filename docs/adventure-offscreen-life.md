@@ -63,6 +63,38 @@ Talemate's original development system provide the only sources of change.
   review. The branch does not advance merely because real wall-clock time
   passed while ChatGPT was closed.
 
+## 4. Scheduled native NPC journeys
+
+The original `JourneyBinding` already contains native `SimTimeScheduler`
+callbacks, checkpointed transit records, road closure/resumption,
+route-leg duration, and optional conserved stock costs. These behaviors
+are not replaced.
+
+`adventure_journey_arrivals` lets the host offer a real **remote**
+arrival already present in that original journey scheduler. It checks
+the actual actor in the isolated transit location, original directed
+route, arrival time, destination and still-open road. A blocked trip
+does not appear as a completed arrival. If the original clock has a
+known earlier authored deadline, that must be considered first.
+
+The selected arrival is run on a disposable restored checkpoint with
+`advance_world_step(minutes=due-now)`. Actual native scheduler callbacks
+must put every same-minute traveler at their established destination,
+with the native arrival trace; otherwise the proposed fork is discarded.
+The actor never teleports directly via an Edward API. Simultaneous
+arrivals are grouped so one fork does not smuggle an unrelated arrival.
+No fake player choice or automatic knowledge transfer is permitted.
+
+`adventure_agenda.discover` offers a near-due arrival ahead of routine
+local work; a more distant arrival is available to an explicitly
+choosing trusted host. A journey arriving in Ed's current location
+remains excluded from this **offscreen** path: such an event requires
+ordinary witnessed-scene review.
+
+Native test: `test_adventure_journey_arrivals_native.py` (original
+scheduled departure, saved in-transit actor, arrival, independent
+restore, closure/resume, no player rumor).
+
 ## Tests and limits
 
 - Pure contract tests:
