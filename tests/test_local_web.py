@@ -507,3 +507,21 @@ class NativeWorkerTests(unittest.TestCase):
         self.assertEqual(review[1:3],["-m","local_web.native_review"])
         self.assertNotIn("--astra-bridge",review)
         self.assertEqual(review[-1],str(a.data.resolve()))
+
+
+class StrictQualityModeTests(unittest.TestCase):
+    def test_strict_mode_requires_fresh_timeline_and_survives_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s=Store(Path(folder)/"quality.sqlite3")
+            with self.assertRaises(Conflict):s.enable_quality()
+            s.enable_native();s.enable_quality();s.enable_quality()
+            row=s.send("chronicles",rid(),"Human choice")
+            s=Store(s.path)
+            self.assertTrue(s.quality_required())
+            with self.assertRaises(Conflict):s.native_publish(row["request_id"],{})
+            self.assertIsNone(s.native_base())
+            self.assertEqual(s.page("chronicles")["active"]["request_id"],row["request_id"])
+            old=Store(Path(folder)/"old.sqlite3");old.enable_native()
+            old.send("chronicles",rid(),"Another choice")
+            with self.assertRaises(Conflict):old.enable_quality()
+            self.assertFalse(old.quality_required())
