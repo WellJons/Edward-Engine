@@ -13,7 +13,7 @@ from integrations.adventure_talemate_checkpoint import (
     validate_session,_match_world,_match_session_world,archive_reviewed_source,
     append_reviewed_source,pair_session_checkpoint,native_journal,match_journal_extension,MAX_SESSION_TURNS,next_segment,segment_turns,
 )
-from integrations.adventure_talemate_scene import _entry,_KINDS,_reviewed_log_turn
+from integrations.adventure_talemate_scene import _entry,_KINDS,_reviewed_log_turn,checked_turn
 from core.turns import digest
 
 RUN="integration-test-native-session"
@@ -129,17 +129,20 @@ def archive_candidate(scene,candidate,approval,*,base,scope):
     if scope!="synthetic":
         raise ValueError("Canonical archive not approved")
     r=validate_approval(candidate,approval,base)
-    w=candidate["packet"]["world"]
+    return _archive_turn(scene,candidate["packet"]["world"],r["turn"],base=base,scope=scope)
+
+
+def _archive_turn(scene,w,turn,*,base,scope):
     previous=validate_session(base)["turns"] if base else []
     segment,rollover=next_segment(base)
     if previous and not rollover:
         if [m.id for m in scene.history]!=[m["id"] for m in base["packet"]["native_scene"]["history"]]:
             raise ValueError("Restored scene message identities differ from approved base")
         active=segment_turns(previous,segment)
-        append_reviewed_source(scene,active,r["turn"],world_checkpoint=w,scope=scope,all_turns=[*previous,r["turn"]] if segment else None)
+        append_reviewed_source(scene,active,turn,world_checkpoint=w,scope=scope,all_turns=[*previous,turn] if segment else None)
     else:
-        archive_reviewed_source(scene,r["turn"],scope=scope)
-    return pair_session_checkpoint(w,[*previous,r["turn"]],scene,scope=scope,segment=segment)
+        archive_reviewed_source(scene,turn,scope=scope)
+    return pair_session_checkpoint(w,[*previous,turn],scene,scope=scope,segment=segment)
 
 
 def _native_ledger(packet):
@@ -353,3 +356,33 @@ def prepare_successor(world,*,successor,scope):
         "terminal_receipt":digest(death),"successor":successor,
         "successor_record":digest(npc),"successor_physical_profile":digest(physical),
         "minute":packet["minute"],"controller_migrated":False})
+
+
+def autonomous_source(candidate,approval,*,base,scope):
+    """Project one reviewed visible native world step into mixed source history.
+
+    Use the original autonomous validator, not a fictional human action.
+    Remote-only time passage and successor transitions need a distinct
+    archive contract; refuse them here rather than invent a visible event.
+    """
+    if scope!="synthetic" or base is None:raise ValueError("Approved synthetic base required")
+    old=validate_session(base)
+    r=approval["packet"]
+    expected=approve_autonomous(candidate,base=old["world"],world_hash=r["world"],
+        reviewed_hashes={e["id"]:digest(e) for e in r["visible"]},boundary=r["boundary"],
+        evidence=r["evidence"],scope=scope)
+    if expected!=approval:raise ValueError("Changed autonomous approval")
+    if not r["visible"] or r["boundary"]=="successor_choice":
+        raise ValueError("No visible autonomous scene or successor transition")
+    p={"scope":scope,"run_id":old["turns"][-1]["packet"]["run_id"],"viewer":r["viewer"],
+        "minute":r["minute"],"revision":len(old["turns"])+1,"action":None,
+        "consequences":copy.deepcopy(r["visible"]),"boundary":r["boundary"]}
+    turn={"packet":p,"hash":digest(p)}
+    checked_turn(turn)
+    _match_session_world(candidate["packet"]["world"],[*old["turns"],turn],segmented=True)
+    return turn
+
+
+def archive_autonomous(scene,candidate,approval,*,base,scope):
+    turn=autonomous_source(candidate,approval,base=base,scope=scope)
+    return _archive_turn(scene,candidate["packet"]["world"],turn,base=base,scope=scope)
