@@ -195,12 +195,15 @@ def preflight_local():
     check_adventure()
     probes = (
         (concordia_python(), "import sys; assert sys.version_info[:2] == (3, 12); import ollama; from examples.adventure.adventure_prefab import AdventureSimulation; print('Concordia Adventure + Ollama imported')"),
-        (talemate_python(), "import sys; assert sys.version_info[:2] == (3, 12); from talemate import Scene; print('Talemate Scene imported')"),
+        (talemate_python(), "import sys; assert sys.version_info[:2] == (3, 12); from talemate.tale_mate import Scene; print('Talemate Scene imported')"),
     )
+    from scripts.native_session import worker_env
     for py, probe in probes:
         if not py.is_file():
             raise SystemExit(f"Missing environment: {py}; run setup-local")
-        run(py, "-c", probe)
+        pythonpath = os.pathsep.join(map(str, (ROOT, ROOT / "vendor/concordia"))) if py == concordia_python() else str(ROOT)
+        subprocess.run([str(py), "-c", probe], cwd=ROOT, env=worker_env(pythonpath),
+                       check=True, timeout=120)
     print("Original engine sources and isolated environments verified. No model or canon qualified.")
 
 
