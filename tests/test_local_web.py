@@ -499,3 +499,11 @@ class NativeWorkerTests(unittest.TestCase):
         server,worker=commands(a)
         self.assertNotIn("--astra-bridge",server)
         self.assertIn("--astra-bridge",worker)
+        from local_web.launch import reviewer_command
+        self.assertIsNone(reviewer_command(a))
+        a.talemate_python=Path("talemate-venv")/"bin"/"python"
+        review=reviewer_command(a)
+        self.assertEqual(review[0],str(a.talemate_python.absolute()))
+        self.assertEqual(review[1:3],["-m","local_web.native_review"])
+        self.assertNotIn("--astra-bridge",review)
+        self.assertEqual(review[-1],str(a.data.resolve()))
