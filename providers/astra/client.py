@@ -44,6 +44,36 @@ class AstraClient:
     def _read(path):
         return json.loads(path.read_text(encoding='utf-8-sig'))
 
+    def bridge_health(self, max_age_seconds=15):
+        """Real Astra plugin heartbeat, not proof of NPC isolation.
+
+        An inbox file alone does not mean Astra is running. The plugin
+        writes ready.json each polling pass; stale hearts must not be
+        presented as a connected model to the future LAN interface.
+        """
+        if (type(max_age_seconds) is not int
+            or not 1<=max_age_seconds<=300):
+            raise ProviderError('Invalid Astra heartbeat freshness bound')
+        path=self.root/'ready.json'
+        if not path.is_file() or path.is_symlink():
+            return {'status':'offline','isolated_context':False}
+        try:
+            row=self._read(path)
+        except (ValueError,OSError) as exc:
+            raise ProviderError('Unreadable Astra plugin heartbeat') from exc
+        if (not isinstance(row,dict)
+            or row.get('status') not in ('ready','error')
+            or type(row.get('time')) not in (int,float)
+            or type(row.get('pid')) is not int):
+            raise ProviderError('Invalid Astra plugin heartbeat')
+        age=time.time()-row['time']
+        if age < -30 or age > max_age_seconds:
+            status='stale'
+        else:
+            status='connected' if row['status']=='ready' else 'error'
+        return {'status':status,'isolated_context':False,
+                'protocol_version':row.get('version') if isinstance(row.get('version'),str) else None}
+
     def status(self, ident):
         self._id(ident)
         if self._path('outbox',ident).exists():
