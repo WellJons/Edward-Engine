@@ -137,6 +137,7 @@ def restore(checkpoint, *, factory, scope):
         if saved_world.get("journey_policy") != sim.ledger.to_dict().get("journey_policy"):
             raise ValueError("Incompatible native journey policy; explicit migration required")
         sim.load_from_checkpoint(native)
+        restore_native_voice_winners(sim,native,saved_world)
         verify_native_roster(sim,native)
         world=sim.ledger
         if world.clock_minutes!=packet["minute"] or world.player_name!=packet["player"]:
@@ -171,6 +172,44 @@ def restore(checkpoint, *, factory, scope):
         raise
 
 
+def restore_native_voice_winners(sim,native,saved_world):
+    """Preserve the exact saved native council winner after component load.
+
+    In the pinned upstream, individual NpcSubMindComponent.set_state calls
+    WorldLedger.update_npc_sub_minds without last_winning_voice, which
+    recomputes dominance. A later per-voice setter can overwrite the
+    already loaded council winner. Restore the authoritative saved value
+    through the original ledger API, ONLY when the two saved native copies
+    agree and all other restored council fields still match. No inference.
+    """
+    from examples.adventure.roster_manager import DEFAULT_ROSTER_COMPONENT_KEY
+    from examples.adventure.adventure_specific_components import DEFAULT_NPC_SUBMIND_COUNCIL_COMPONENT_KEY
+    roster=native["game_masters"][sim.game_master.name]["components"]["context_components"][DEFAULT_ROSTER_COMPONENT_KEY]
+    key=DEFAULT_NPC_SUBMIND_COUNCIL_COMPONENT_KEY
+    for name,state in roster["live_entity_states"].items():
+        council=state["context_components"].get(key)
+        if council is None:continue
+        saved=saved_world["npcs"].get(name)
+        if not isinstance(saved,dict) or not isinstance(council,dict):
+            raise ValueError("Missing native NPC council checkpoint")
+        winner=saved.get("last_winning_voice")
+        if (not isinstance(winner,str) or not winner.strip()
+            or council.get("last_winning_voice")!=winner
+            or council.get("sub_minds")!=saved.get("sub_minds")):
+            raise ValueError("Saved native NPC council and ledger disagree")
+        current=sim.ledger.get_npc(name)
+        if current is None:raise ValueError("Missing restored native NPC council")
+        actual=current.to_dict()
+        if (actual["sub_minds"]!=saved["sub_minds"]
+            or actual["active_voice_options"]!=saved["active_voice_options"]
+            or winner not in current.sub_minds):
+            raise ValueError("Native NPC voices changed during restore")
+        if actual["last_winning_voice"]!=winner:
+            sim.ledger.update_npc_sub_minds(name,last_winning_voice=winner)
+        if sim.ledger.get_npc(name).to_dict()!=saved:
+            raise ValueError("Native NPC council record did not restore exactly")
+
+
 def verify_native_roster(sim,native):
     """Verify native restore actually retained actor component state."""
     # Native EntityAgent.set_state logs and skips unknown component keys
@@ -178,6 +217,7 @@ def verify_native_roster(sim,native):
     # instead of assuming that the factory preserved all NPC capabilities.
     from examples.adventure.roster_manager import DEFAULT_ROSTER_COMPONENT_KEY
     from integrations.adventure_emotions import EMOTIONAL_KEYS
+    from examples.adventure.adventure_specific_components import DEFAULT_NPC_SUBMIND_COUNCIL_COMPONENT_KEY
     expected_roster=native["game_masters"][sim.game_master.name]["components"]["context_components"][DEFAULT_ROSTER_COMPONENT_KEY]
     restored_roster=sim.roster.get_state()
     expected_live=expected_roster["live_entity_states"]
@@ -189,6 +229,6 @@ def verify_native_roster(sim,native):
         actual=actual_live[name]["context_components"]
         if set(wanted)!=set(actual):
             raise ValueError("Native NPC component layout mismatch")
-        for key in EMOTIONAL_KEYS:
+        for key in (*EMOTIONAL_KEYS,DEFAULT_NPC_SUBMIND_COUNCIL_COMPONENT_KEY):
             if key in wanted and _json(wanted[key])!=_json(actual[key]):
-                raise ValueError("Native emotional component restore mismatch")
+                raise ValueError("Native emotional/council component restore mismatch")
