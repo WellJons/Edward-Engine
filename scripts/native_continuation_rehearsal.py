@@ -24,6 +24,35 @@ def verify(store,*,notice_out=None,continuation_out=None):
         return factory([],model=Model())
     old=store.native_base()
     public=store.page("chronicles",include_world=True)
+    # Exercise the new configured-model route on original native engines
+    # using fixture inference only. Never change the published profile.
+    import copy
+    from unittest.mock import patch
+    from integrations.adventure_checkpoint import _digest
+    from integrations.adventure_turn_review import validate_candidate,model_profile
+    from scripts.native_turn import propose_world
+    test_pair=copy.deepcopy(old)
+    profile={"mode":"local_ollama","endpoint":"http://127.0.0.1:11434",
+        "model":"fixture:latest","model_digest":"a"*64,
+        "embedding_model":"fixture-embed:latest","embedding_digest":"b"*64}
+    saved=test_pair["packet"]["world"]
+    saved["packet"]["diagnostic_model_mode"]=profile["mode"]
+    saved["packet"]["diagnostic_model_profile"]=profile
+    saved["sha256"]=_digest(saved["packet"])
+    test_pair["sha256"]=_digest(test_pair["packet"])
+    before=copy.deepcopy(test_pair)
+    with patch("integrations.concordia_local.installed_profile",return_value=profile), \
+         patch("integrations.concordia_local.factories",return_value=(lambda _:Model(),lambda _:None)):
+        local=propose_world(base=test_pair,model_name="fixture",embedding_model="fixture-embed")
+    p=validate_candidate(local,test_pair)
+    assert p["action"] is None and p["entries"]
+    assert model_profile(p["world"]["packet"])==profile
+    _,prior_log=native_journal(saved)
+    _,new_log=native_journal(p["world"])
+    assert not any(e["kind"]=="player_action" for e in match_journal_extension(prior_log,new_log))
+    assert test_pair==before and store.native_base()==old
+    assert store.page("chronicles",include_world=True)==public
+
     session=continuation.start(store,boundary="continue_world",reviewer="fixture independent director")
     assert session["packet"]["human_action"] is None
     for boundary in ("continue_world","player_decision"):
