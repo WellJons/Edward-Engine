@@ -170,15 +170,60 @@ def launch_talemate():
         "--port", "8765", cwd=path)
 
 
+def talemate_python():
+    return ROOT / "vendor/talemate/.venv" / (
+        "Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _local_requirements():
+    # Fail before touching the checkout or installing packages.
+    if sys.version_info[:2] != (3, 12):
+        raise SystemExit("Local setup requires Python 3.12")
+    if not shutil.which("git"):
+        raise SystemExit("Git is required; a ZIP checkout is insufficient")
+    if not (ROOT / ".git").exists():
+        raise SystemExit("Use a Git clone of Edward Engine, not a ZIP release")
+    uv_path()
+
+
+def preflight_local():
+    """Check exact original sources and BOTH existing Python environments.
+
+    No installation, model calls, session changes or canonical access.
+    The import checks are necessary, not a full native or model smoke test.
+    """
+    check_adventure()
+    probes = (
+        (concordia_python(), "import sys; assert sys.version_info[:2] == (3, 12); import ollama; from examples.adventure.adventure_prefab import AdventureSimulation; print('Concordia Adventure + Ollama imported')"),
+        (talemate_python(), "import sys; assert sys.version_info[:2] == (3, 12); from talemate import Scene; print('Talemate Scene imported')"),
+    )
+    for py, probe in probes:
+        if not py.is_file():
+            raise SystemExit(f"Missing environment: {py}; run setup-local")
+        run(py, "-c", probe)
+    print("Original engine sources and isolated environments verified. No model or canon qualified.")
+
+
+def setup_local():
+    """Explicit installation only; reuse the pinned engine installers."""
+    _local_requirements()
+    fetch()
+    prepare_adventure()
+    install_concordia()
+    install_talemate()
+    preflight_local()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["fetch", "check", "install-concordia",
                                             "install-talemate", "launch-talemate",
-                                            "prepare-adventure", "check-adventure"])
+                                            "prepare-adventure", "check-adventure", "setup-local", "preflight-local"])
     command = parser.parse_args().command
     {"fetch": fetch, "check": check, "install-concordia": install_concordia,
      "install-talemate": install_talemate, "launch-talemate": launch_talemate,
-     "prepare-adventure": prepare_adventure, "check-adventure": check_adventure}[command]()
+     "prepare-adventure": prepare_adventure, "check-adventure": check_adventure,
+     "setup-local": setup_local, "preflight-local": preflight_local}[command]()
 
 
 if __name__ == "__main__":
