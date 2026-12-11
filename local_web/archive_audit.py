@@ -46,7 +46,7 @@ def audit(path):
         # The stored chat, reviewed source, paired world, atlas and quality
         # receipts must all agree. No model is asked to interpret the past.
         rows=c.execute("""SELECT p.*,t.channel,t.user_text,t.reply,t.status,
-            n.base_pair,n.base_world,w.digest AS ref_digest,w.body AS ref_body
+            n.base_pair,n.base_world,n.request_id AS native_request,w.digest AS ref_digest,w.body AS ref_body
             FROM native_publications p LEFT JOIN turns t ON t.request_id=p.request_id
             LEFT JOIN native_requests n ON n.request_id=p.request_id
             LEFT JOIN world_reference w ON w.revision=p.revision ORDER BY p.revision""")
@@ -56,7 +56,7 @@ def audit(path):
             expected_pair=head["pair_digest"] if head else None
             expected_world=head["world_digest"] if head else None
             if (r["revision"]!=revision or r["channel"]!="chronicles" or r["status"]!="done"
-                or r["base_pair"]!=expected_pair or r["base_world"]!=expected_world):
+                or r["native_request"] is None or r["base_pair"]!=expected_pair or r["base_world"]!=expected_world):
                 raise ValueError("Discontinuous publication or request chain at revision "+str(revision))
             raw=r["private_json"]
             size=len(raw.encode("utf-8"));largest=max(largest,size);total+=size
@@ -112,6 +112,10 @@ def verified_backup(source,destination):
     try:
         with closing(readonly(source)) as src, closing(sqlite3.connect(target)) as dst:
             src.backup(dst)
+        # A standalone transport archive must not rely on a sidecar WAL.
+        with closing(sqlite3.connect(target)) as dst:
+            if dst.execute("PRAGMA journal_mode=DELETE").fetchone()[0].lower()!="delete":
+                raise ValueError("Could not finalize standalone backup")
         result=audit(target)
         # No restore is performed; an exact byte digest allows subsequent
         # transport verification. Reopening with Store could change bytes.
