@@ -6,6 +6,7 @@ NPC memory or canonical mutation. Director-only, never sent to Astra.
 """
 import json
 from core.turns import digest,canonical_json
+from integrations.adventure_talemate_scene import source_entries
 from integrations.adventure_narrative_context import checked_context
 from integrations.adventure_talemate_checkpoint import native_journal,validate_session
 from integrations.adventure_talemate_scene import _entry
@@ -19,7 +20,7 @@ def inventory(context,world,history,*,indexed=False):
     turn=c["turn"]["packet"]
     current={e["id"]:e for e in turn["consequences"]}
     prior={e["id"]:e for t in c["prior"] for e in
-           [t["packet"]["action"],*t["packet"]["consequences"]]}
+           source_entries(t["packet"])}
     p,log=native_journal(world)
     points=turning_points_from_world(context,world)
     count=0
