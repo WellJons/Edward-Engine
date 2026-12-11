@@ -142,8 +142,12 @@ def main():
     rev.add_argument("--boundary",required=True,choices=("continue_world","player_decision","successor_choice"))
     rev.add_argument("--attest-reviewed",action="store_true",required=True)
     rev.add_argument("--evidence",required=True);rev.add_argument("--out",required=True,type=Path)
+    se=sub.add_parser("summary-source");se.add_argument("--first",type=int,required=True);se.add_argument("--last",type=int,required=True)
+    se.add_argument("--child",action="append",default=[]);se.add_argument("--out",required=True,type=Path)
+    sa=sub.add_parser("summary-accept");sa.add_argument("--file",required=True,type=Path);sa.add_argument("--text-file",required=True,type=Path)
+    sa.add_argument("--reviewer",required=True);sa.add_argument("--evidence",required=True);sa.add_argument("--attest-reviewed",action="store_true",required=True)
     args=parser.parse_args()
-    paths=[args.data]+[getattr(args,k) for k in ("out","file","session","offer","proposal") if hasattr(args,k)]
+    paths=[args.data]+[getattr(args,k) for k in ("out","file","session","offer","proposal","text_file") if hasattr(args,k)]
     if any(v.resolve().is_relative_to(ROOT) for v in paths):parser.error("Use private paths outside checkout")
     if not (args.data/"chat.sqlite3").is_file():parser.error("Existing rehearsal database required")
     store=Store(args.data/"chat.sqlite3")
@@ -181,6 +185,17 @@ def main():
         write_private(args.out,result)
         print(json.dumps(status|{"canonical":False,"publication_allowed":False},ensure_ascii=False));return
     if not store.quality_required():parser.error("Strict quality rehearsal required")
+    if args.command in ("summary-source","summary-accept"):
+        from local_web import reviewed_summary_catalog as catalog
+        if args.command=="summary-source":
+            value=catalog.export(store,args.first,args.last,children=args.child)
+            write_private(args.out,value)
+            print(json.dumps({"status":"needs_semantic_review","hash":value["hash"],"canonical":False}));return
+        if args.file.stat().st_size>64*1024*1024 or args.text_file.stat().st_size>64000:parser.error("Summary review input exceeds limit")
+        value=catalog.accept(store,json.loads(args.file.read_text(encoding="utf-8-sig")),
+            text=args.text_file.read_text(encoding="utf-8-sig").strip(),reviewer=args.reviewer,
+            reason=args.evidence,attest=args.attest_reviewed)
+        print(json.dumps({"status":"summary_reviewed","hash":value["hash"],"canonical":False}));return
     if args.command=="status":
         print(json.dumps(store.native_status(),ensure_ascii=False,indent=2));return
     if args.command=="export":
