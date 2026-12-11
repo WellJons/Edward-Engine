@@ -139,6 +139,12 @@ def discover(base,*,boundary,scope,factory=None):
                         "source_id":r["source_id"],"source_hash":r["source_hash"]}))
                     if sum(x["kind"]=="psychology_proposal" for x in options)>=4:
                         break
+                # Preserve native offscreen crises as private reviewed history.
+                # Reading a macro crisis does not make it known to the player.
+                from integrations.adventure_regional_events import scan_session
+                for event in scan_session(session,scope=scope)[:4]:
+                    options.append(_option("regional_crisis_review",{
+                        "event_id":event["event_id"],"status":event["status"]}))
                 try:
                     actor=next_local_initiative(sim,scope=scope)
                 except ValueError:
@@ -166,6 +172,7 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     from integrations.adventure_military import stage_commander_initiative
     from integrations.adventure_formation_travel import stage_arrival
     from integrations.adventure_talemate_progression import prepare
+    from integrations.adventure_regional_events import prepare as prepare_region,stage as stage_region
     from integrations.adventure_turn_review import advance_world_step,stage_autonomous
     from scripts.native_session_rehearsal import snapshot,close
     if scope!="synthetic" or not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>256:
@@ -187,6 +194,10 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     elif kind=="psychology_proposal":
         result=prepare(base,actor=args["actor"],reviewed_hashes={args["source_id"]:args["source_hash"]},
             reviewer=reviewer,scope=scope)
+    elif kind=="regional_crisis_review":
+        regional=prepare_region(base,scope=scope,factory=factory)
+        result=stage_region(base,regional,event_id=args["event_id"],reviewer=reviewer,
+            scope=scope,factory=factory)
     elif kind=="local_initiative":
         session=_session(base,factory)
         try:
@@ -329,9 +340,9 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             approval_record=resolved
         elif d!="accept":
             raise ValueError("No-development decision requires a personal opportunity")
-        elif kind=="formation_arrival":
+        elif kind in ("formation_arrival","regional_crisis_review"):
             if decision["visible"]:
-                raise ValueError("Aggregate arrival review is private, not witnessed narration")
+                raise ValueError("Private offscreen review cannot assert player observations")
             world=payload["packet"]["world"]
             approval=payload["hash"]
             approval_record=payload
