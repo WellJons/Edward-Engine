@@ -43,7 +43,7 @@ def model_json(model,instruction,material):
 
 def propose(store,request,*,model):
     row,context,world,previous,evidence=snapshot(store,request)
-    p=project_for_planner(evidence);draft=row["draft"]
+    p=project_for_planner(evidence,relevance=8);draft=row["draft"]
     inputs=model_json(model,
         "You are a private story director preparing a REVIEW PROPOSAL, not canon. "
         "Return exactly evidence_hash, witnesses, motifs. Copy evidence_hash. "
@@ -84,7 +84,7 @@ def propose(store,request,*,model):
     fresh=snapshot(store,request)
     if fresh[0]!=row or fresh[-1]!=evidence:raise Conflict("Scene changed during planning")
     packet={"scope":"synthetic","request":request,"evidence_hash":evidence["hash"],
-        "brief_hash":brief["hash"],"draft_hash":digest(draft),"projection_hash":digest(p),"inputs":inputs,"plan":plan,
+        "brief_hash":brief["hash"],"draft_hash":digest(draft),"projection_hash":digest(p),"projection_version":2,"inputs":inputs,"plan":plan,
         "status":"plan_proposal","publication_allowed":False,"world_changed":False}
     return {"packet":packet,"hash":digest(packet)}
 
@@ -100,7 +100,10 @@ def accept(store,request,proposal,*,profile):
         or p["publication_allowed"] is not False or p["world_changed"] is not False
         or p["evidence_hash"]!=evidence["hash"] or p["draft_hash"]!=digest(row["draft"])):
         raise Conflict("Planning proposal no longer matches pending scene")
-    projection=project_for_planner(evidence)
+    version=p.get("projection_version",1)
+    if type(version) is not int or version not in (1,2):raise ValueError("Unknown planning projection version")
+    projection=project_for_planner(evidence,relevance=8 if version==2 else 0)
+    if version==2 and "projection_hash" not in p:raise ValueError("Missing versioned projection hash")
     if "projection_hash" in p and p["projection_hash"]!=digest(projection):raise ValueError("Changed planning history projection")
     inputs=validate_projected_inputs(p["inputs"],evidence,projection) if "projection_hash" in p else validate_inputs(p["inputs"],evidence)
     if build_brief(context,world,inputs,previous=previous)["hash"]!=p["brief_hash"]:
