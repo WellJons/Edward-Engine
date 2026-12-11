@@ -131,8 +131,11 @@ def validate(offer,response):
             raise ValueError("Stale, unchanged or invalid generated source")
         # Parse only, no import/exec/test invocation. This is not a security
         # review; valid Python is still untrusted executable code.
-        try:ast.parse(src,filename=path)
+        try:tree=ast.parse(src,filename=path)
         except SyntaxError as exc:raise ValueError("Generated Python does not parse") from exc
+        if path==allowed[1] and not any(isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))
+                and n.name.startswith("test_") for n in ast.walk(tree)):
+            raise ValueError("Draft must include an actual named regression test")
         changes[path]={"path":path,"before_hash":item["before_hash"],
             "after_hash":digest(src),"content":src}
     return _seal({"scope":"synthetic","brief_hash":offer["hash"],"base_commit":p["base_commit"],
