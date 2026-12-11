@@ -1,6 +1,7 @@
-"""Read-only pinned engine discovery and Astra capability routing."""
+"""Pinned engine discovery, Astra capability routing and detached technical drafts."""
 import argparse
 import json
+from pathlib import Path
 from integrations.engine_capabilities import (catalog,discover,inspect_source,verify_catalog,request,ask_astra,qualify,qualify_selection,research_astra,stage_selected_world_step,stage_selected_macro_report,stage_selected_agenda,NEEDS)
 
 def main():
@@ -34,6 +35,13 @@ def main():
     r.add_argument("--offset",type=int,default=0)
     r.add_argument("--bridge",required=True)
     r.add_argument("--timeout",type=int,default=45)
+    m=sub.add_parser("astra-draft",help="Draft selected adapter and regression test from pinned discovery")
+    m.add_argument("--discovery",required=True,type=Path);m.add_argument("--adapter",required=True)
+    m.add_argument("--topic",required=True);m.add_argument("--bridge",required=True,type=Path)
+    m.add_argument("--out",required=True,type=Path);m.add_argument("--timeout",type=int,default=45)
+    m.add_argument("--allow-credit-use",action="store_true",required=True)
+    t=sub.add_parser("stage-draft",help="Stage untrusted Python source in a new detached worktree without running it")
+    t.add_argument("--file",required=True,type=Path);t.add_argument("--workspace",required=True,type=Path)
     stage=sub.add_parser("stage-initiative",help="Run one existing adapter on a private fixture fork")
     for field in ("selection","base","world-hash","out"):
         stage.add_argument("--"+field,required=True)
@@ -57,6 +65,28 @@ def main():
     elif args.command=="request": result=request(args.need,scope="synthetic")
     elif args.command=="qualify":
         result=qualify(args.capability,scope="synthetic",python=args.python,timeout=args.timeout)
+    elif args.command in ("astra-draft","stage-draft"):
+        from integrations import engine_maintenance as maintenance
+        from scripts.external_engines import ROOT
+        source=args.discovery if args.command=="astra-draft" else args.file
+        extra=(args.out,args.bridge) if args.command=="astra-draft" else (args.workspace,)
+        if any(path.resolve().is_relative_to(ROOT) for path in (source,*extra)):
+            parser.error("Use private technical paths outside the running checkout")
+        if source.stat().st_size>2*1024*1024:parser.error("Technical package exceeds size limit")
+        packet=json.loads(source.read_text(encoding="utf-8-sig"))
+        if args.command=="stage-draft":
+            result=maintenance.stage(packet,args.workspace)
+        else:
+            if not 0<=args.timeout<=180:parser.error("timeout must be 0..180")
+            if args.out.exists():parser.error("Use a new draft output path")
+            from providers.astra.client import AstraClient
+            from local_web.review_console import write_private
+            package=maintenance.request(AstraClient(args.bridge),packet,adapter=args.adapter,topic=args.topic,timeout=args.timeout)
+            if package.get("status")=="pending":result=package
+            else:
+                write_private(args.out,package)
+                result={"status":"technical_draft_saved","hash":package["draft"]["hash"],
+                    "code_executed":False,"tests_passed":False,"live_enabled":False}
     elif args.command=="stage-agenda":
         from scripts.native_turn import read,write_new
         import contextlib,sys
