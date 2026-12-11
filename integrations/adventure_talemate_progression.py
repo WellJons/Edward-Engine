@@ -63,7 +63,11 @@ def prepare(world,*,actor,reviewed_hashes,reviewer,scope):
             continue
         e=_entry(raw)
         allowed="scene_resolution" if actor==w["player"] else "npc_resolution"
-        personal=e["actor"]==actor and e["kind"]==allowed
+        # An independently resolved remote NPC consequence is personally
+        # experienced by its OWN actor. It is not a witnessed event for
+        # everybody else and must never become player knowledge by proximity.
+        personal=(e["actor"]==actor and
+            (e["kind"]==allowed or (not is_player and e["kind"]=="offscreen_resolution")))
         if not personal and not is_player and e["kind"] in ("scene_resolution","npc_resolution","revelation"):
             # Exact existing reviewed witness receipt, not co-location or
             # inferred global knowledge. Reviewer rationale stays private.
