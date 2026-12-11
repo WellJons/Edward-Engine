@@ -10,7 +10,7 @@ class RegionalNativeTests(unittest.TestCase):
         from scripts.native_session_rehearsal import initial, snapshot, close, factory
         from integrations.adventure_checkpoint import restore
         from integrations.adventure_agenda import discover, stage
-        from integrations.adventure_regional_events import prepare, PREFIX, KIND
+        from integrations.adventure_regional_events import prepare, _state_key, KIND
         session = initial([])
         reopened = None
         try:
@@ -40,7 +40,7 @@ class RegionalNativeTests(unittest.TestCase):
             reopened = restore(p["world"], factory=lambda: factory([]), scope="synthetic")
             saved = reopened[0].ledger
             self.assertEqual(p["receipt"]["event_id"], first["event_id"])
-            self.assertIn(PREFIX + first["event_id"], saved.to_dict()["world_facts"])
+            self.assertIn(_state_key(polity, first["event_id"]), saved.to_dict()["world_facts"])
             self.assertEqual(1, len([e for e in saved.get_narrative_log()
                                      if e["kind"] == KIND]))
             self.assertNotIn(first["event_id"], {e["event_id"] for e in
