@@ -42,6 +42,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS native_jobs(request_id TEXT PRIMARY KEY REFERENCES native_requests(request_id),stage TEXT NOT NULL,policy TEXT NOT NULL,candidate TEXT,approval TEXT,draft TEXT,error_code TEXT,updated_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_world_retries(request_id TEXT NOT NULL REFERENCES native_jobs(request_id),attempt INTEGER NOT NULL,candidate_hash TEXT NOT NULL,candidate TEXT NOT NULL,report TEXT,review_stage TEXT NOT NULL,reason TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(request_id,attempt),UNIQUE(request_id,candidate_hash));
             CREATE TABLE IF NOT EXISTS native_world_reviews(request_id TEXT NOT NULL REFERENCES native_jobs(request_id),candidate_hash TEXT NOT NULL,stage TEXT NOT NULL,profile TEXT NOT NULL,report TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(request_id,candidate_hash));
+            CREATE TABLE IF NOT EXISTS native_source_directions(request_id TEXT PRIMARY KEY REFERENCES native_jobs(request_id),context_hash TEXT NOT NULL,approval_hash TEXT NOT NULL,profile TEXT NOT NULL,stage TEXT NOT NULL,plan TEXT,updated_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_planner_jobs(request_id TEXT NOT NULL REFERENCES native_jobs(request_id),draft_hash TEXT NOT NULL,stage TEXT NOT NULL,profile TEXT NOT NULL,proposal TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(request_id,draft_hash));
             CREATE TABLE IF NOT EXISTS native_quality_attempts(request_id TEXT NOT NULL REFERENCES native_jobs(request_id),attempt INTEGER NOT NULL,stage TEXT NOT NULL,original_draft TEXT NOT NULL,brief_hash TEXT NOT NULL,inputs TEXT NOT NULL,plan TEXT NOT NULL,profile TEXT NOT NULL,report TEXT,repaired_draft TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(request_id,attempt));
             CREATE TABLE IF NOT EXISTS world_reference(revision INTEGER PRIMARY KEY,digest TEXT NOT NULL UNIQUE,body TEXT NOT NULL,created_at TEXT NOT NULL);
@@ -108,6 +109,8 @@ class Store:
                 result["director"]["planner_job"]=public_planner(c)
                 from local_web.world_review_queue import public_world_review
                 result["director"]["world_review_job"]=public_world_review(c)
+                from local_web.source_direction import public_status
+                result["director"]["source_direction_job"]=public_status(c)
                 world=c.execute("SELECT digest,body FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
                 result["world_digest"]=world["digest"] if world else None
                 if result["world_digest"]!=known_world or not world:
@@ -350,9 +353,11 @@ class Store:
             planner_job=public_planner(c)
             from local_web.world_review_queue import public_world_review
             world_review_job=public_world_review(c)
+            from local_web.source_direction import public_status
+            source_direction_job=public_status(c)
         return {"mode":"native_rehearsal" if enabled else "draft_queue",
                 "revision":row["revision"] if row else 0,"canonical":False,
-                "automatic_director":False,"job":job,"worker":worker,"quality_required":quality,"quality_job":quality_job,"planner_job":planner_job,"world_review_job":world_review_job}
+                "automatic_director":False,"job":job,"worker":worker,"quality_required":quality,"quality_job":quality_job,"planner_job":planner_job,"world_review_job":world_review_job,"source_direction_job":source_direction_job}
 
     def native_previous(self):
         """Private local review only; never exposed through the HTTP API."""
