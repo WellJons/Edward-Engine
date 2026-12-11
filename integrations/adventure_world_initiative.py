@@ -46,6 +46,7 @@ def rank_candidates(rows, *, limit=3):
 def opportunities(sim, *, scope, limit=3):
     """Inspect one stopped native Adventure state; never choose the action."""
     from examples.adventure.adventure_prefab import AdventureSimulation
+    from examples.adventure.world_ledger import NpcTier
     from integrations.adventure_physical import deceased
     if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
         or sim.is_turn_busy() or type(limit) is not int or not 1<=limit<=8):
@@ -56,10 +57,13 @@ def opportunities(sim, *, scope, limit=3):
             return []
         rows=[]
         observations=sim.observation_queue.get_all()
-        npc_list=w.all_npcs()
+        # Native roster tiers are already bounded by attention/memory limits.
+        # Thousands of COLD background residents must not block their active
+        # neighbors from deciding things independently.
+        npc_list=(w.npcs_in_tier(NpcTier.HOT)+w.npcs_in_tier(NpcTier.WARM))
         if len(npc_list)>512:
-            raise ValueError("Too many native NPCs for bounded individual review")
-        for npc in npc_list.values():
+            raise ValueError("Too many simultaneously active native NPCs")
+        for npc in npc_list:
             if (npc.name==w.player_name or npc.tier.value not in ("hot","warm")
                 or npc.location_id.startswith("edward_transit_")
                 or w.get_location(npc.location_id) is None
