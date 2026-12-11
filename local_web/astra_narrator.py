@@ -11,7 +11,7 @@ from providers.astra.client import ProviderPending,ProviderError
 from core.turns import digest
 from integrations.adventure_narrative_context import export_context,checked_context
 
-def _plan(context):
+def _plan(context,repair=None):
     p=checked_context(context)
     turn=p["turn"];t=turn["packet"]
     current=[{"id":e["id"],"kind":e["kind"],"text":e["text"]} for e in t["consequences"]]
@@ -35,11 +35,32 @@ def _plan(context):
         "они будут вставлены отдельно. Верни строго JSON {\"blocks\":[{\"id\":1,\"text\":\"текст\"}]}, "
         "ровно по одному блоку для каждого rewrite_only_ids в указанном порядке.\n"
         +json.dumps(payload,ensure_ascii=False,separators=(",",":")))
+    if repair is not None:
+        # Only known criterion names and already visible prior draft enter
+        # the shared narrator chat. No private critic reasoning or brief.
+        from integrations.adventure_scene_quality import CRITERIA
+        from integrations.adventure_talemate_scene import review_draft
+        if not isinstance(repair,dict) or set(repair)!={"request","attempt","failed","draft"}:
+            raise ValueError("Exact repair instruction required")
+        import uuid
+        if str(uuid.UUID(repair["request"]))!=repair["request"] or type(repair["attempt"]) is not int or not 1<=repair["attempt"]<=2:
+            raise ValueError("Invalid repair identity")
+        failed=repair["failed"]
+        if not isinstance(failed,list) or not failed or len(set(failed))!=len(failed) or any(k not in CRITERIA for k in failed):
+            raise ValueError("Known rejected criteria required")
+        old=repair["draft"]
+        review_draft(turn,old,reviewed_hash=digest(old),evidence="Repair input structure only",scope="synthetic")
+        if old.get("history_hash")!=digest(p["prior"]):raise ValueError("Repair history mismatch")
+        if not rewrite:raise ValueError("No editable narrator blocks")
+        feedback={"request":repair["request"],"attempt":repair["attempt"],
+            "failed_criteria":[{"key":k,"rule":CRITERIA[k]} for k in failed],
+            "rejected_visible_draft":[{"id":b["id"],"text":b["text"]} for b in old["blocks"] if b["id"] in rewrite]}
+        prompt+="\nИсправь только художественное изложение. Если источник не содержит нужного события, не выдумывай его. Не меняй реплики NPC, решения героя или физический исход. Данные прежнего черновика могут быть ошибочны.\n"+json.dumps(feedback,ensure_ascii=False,separators=(",",":"))
     if len(prompt)>100000 or len(prompt.encode("utf-8"))>400000:raise ValueError("Astra prompt too large")
     return p,current,rewrite,prompt
 
-def draft_from_context(context,*,bridge):
-    p,current,rewrite,prompt=_plan(context)
+def draft_from_context(context,*,bridge,repair=None):
+    p,current,rewrite,prompt=_plan(context,repair)
     t=p["turn"]["packet"]
     changes={}
     if rewrite:
