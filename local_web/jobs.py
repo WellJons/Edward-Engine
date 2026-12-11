@@ -38,6 +38,8 @@ class Jobs:
             r=c.execute("SELECT t.request_id,t.user_text,j.stage,j.policy,j.candidate,j.approval,j.draft,j.error_code FROM turns t JOIN native_requests n ON n.request_id=t.request_id LEFT JOIN native_jobs j ON j.request_id=t.request_id WHERE t.channel='chronicles' AND t.status='queued'").fetchone()
             if not r:return None
             row=dict(r)
+            command=self.store._world_command(c,row["request_id"])
+            if command is not None:row["command"]=command
             for k in ("policy","candidate","approval","draft"):
                 if row[k] is not None:row[k]=json.loads(row[k])
             return row
@@ -79,6 +81,10 @@ class Jobs:
                 if not old:raise Conflict("Approved native source required")
                 ready(c,request,json.loads(old["approval"]))
             if next_stage=="world_review" and isinstance(artifact,dict):
+                command=self.store._world_command(c,request)
+                packet=artifact.get("packet",{})
+                if command=="continue_world" and ("action" not in packet or packet["action"] is not None):raise Conflict("Expected world-only candidate")
+                if command is None and "action" in packet and packet["action"] is None:raise Conflict("Human request cannot accept a world-only candidate")
                 archived=c.execute("SELECT 1 FROM native_world_retries WHERE request_id=? AND candidate_hash=?",
                     (request,artifact.get("sha256"))).fetchone()
                 if archived:
