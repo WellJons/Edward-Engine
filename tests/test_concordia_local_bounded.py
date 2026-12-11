@@ -31,6 +31,11 @@ class BoundedNativeModelTests(unittest.TestCase):
         client=FakeClient("Short")
         self.text(client,max_tokens=20)
         self.assertEqual(client.calls[0]["options"]["num_predict"],20)
+    def test_explicit_instruct_no_thinking_control(self):
+        client=FakeClient("I am feeling calm.")
+        self.assertEqual(_text(client,"qwen3:4b-instruct","system","NPC prompt",max_tokens=64,terminators=(),temperature=.5,top_p=.95,top_k=64,seed=None),"I am feeling calm.")
+        self.assertNotIn("think",client.calls[0])
+        self.assertEqual(client.calls[0]["messages"][1]["content"],"NPC prompt")
     def test_reasoning_not_forwarded(self):
         self.assertEqual(self.text(FakeClient("<think>private</think> action")),"action")
         with self.assertRaises(ValueError):self.text(FakeClient("<think>unfinished"))
