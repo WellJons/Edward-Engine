@@ -1502,3 +1502,44 @@ Engine/native success; 98252b94 Engine/browser success, native pending.
 Extended creation-to-strict-publication and preparation memory checks
 in b11c4c17/b5ba7a8a awaiting final native CI. Tests use actual original
 engine operations and fixture model responses, not real local inference.
+
+
+## 0.22 — local launch preflight and optional automatic plan handoff
+
+The unified main checkout now uses the installer-selected Concordia interpreter
+by default. Install the original pinned environments first:
+
+```powershell
+py -3.12 -m scripts.external_engines setup-local
+py -3.12 -m local_web.launch --fixture --check
+```
+
+The existing launcher checks the pinned engines and actual configured Python
+interpreters, installed loopback Ollama artifacts (if requested), and the
+existing Astra plugin heartbeat (if requested) before opening the session.
+`--check` exits before creating a Store, acquiring the session launch lock,
+prompting for the web password, or starting child processes. It does not
+submit a model request, download models, or prove narrative quality.
+Explicit interpreter paths remain supported. Run the same command with the
+intended model tags, bridge path and other launch options to check that
+configuration, then remove `--check` to launch. The presence of a model
+artifact does not establish that it generates correctly or fits in VRAM.
+
+In a strict synthetic rehearsal with both local planner and critic,
+`--auto-plan` opts into handing the already saved, structurally validated
+plan to the existing critic queue. The planner worker revalidates exact
+draft, evidence, arc guidance, input sources and continuity before enqueue.
+A repeated or interrupted request cannot silently create another model
+inference; a stale plan does not enter the queue. The critic profile is
+bound to the attempt. This does not approve any native world checkpoint,
+accept a critic verdict, publish prose, or modify canon. World and final
+narrative approval still require independent trusted review.
+
+The pinned source and environment preflight is required at actual launch.
+The two optional upstream Talemate features that failed qualification
+(audience-index, editor-checks) remain off. Do not confuse these with
+the working exact-source archive and existing separate web critic.
+
+Development: 4b19264, 192c4c8 (preflight), 5930d82, 03080f0 (plan handoff),
+c5ae120 (regressions), e5fa88e (existing original-engine smoke extended).
+See DEVELOPMENT_LOG.md for CI and readiness.
