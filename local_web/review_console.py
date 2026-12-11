@@ -69,7 +69,8 @@ def snapshot(store,request):
     if Jobs(store).current()!=job or store.native_previous()!=previous:
         raise Conflict("Scene changed during export")
     packet={"scope":"synthetic","request":request,"base_hash":base["sha256"] if base else None,
-        "action":job["user_text"],"canonical":False,"publication_allowed":False,**p}
+        "action":None if job.get("command")=="continue_world" else job["user_text"],"canonical":False,"publication_allowed":False,**p}
+    if job.get("command"):packet["command"]=job["command"]
     return {"packet":packet,"hash":digest(packet)}
 
 
@@ -82,7 +83,7 @@ def verify_export(store,package):
     return p
 
 
-async def accept(store,package,*,attest,evidence_text,critic_profile=None,scene_factory=None):
+async def accept(store,package,*,attest,evidence_text,critic_profile=None,scene_factory=None,boundary=None):
     """Apply one explicitly reviewed gate, preserving all underlying validators."""
     if attest is not True:raise ValueError("Explicit trusted attestation required")
     if not isinstance(evidence_text,str) or not 15<=len(evidence_text.strip())<=2000:
@@ -92,8 +93,9 @@ async def accept(store,package,*,attest,evidence_text,critic_profile=None,scene_
         if critic_profile is not None or scene_factory is not None:raise ValueError("Unexpected world acceptance options")
         from local_web.world_review_queue import WorldQueue
         receipt=WorldQueue(store).accept(req,evidence_text=evidence_text,
-            expected_candidate=p["candidate"]["sha256"],expected_report=p["report"]["hash"])
+            expected_candidate=p["candidate"]["sha256"],expected_report=p["report"]["hash"],**({"boundary":boundary} if boundary is not None else {}))
         return {"status":"world_approved","request":req,"approval_hash":receipt["sha256"],"canonical":False}
+    if boundary is not None:raise ValueError("Control boundary applies only to world review")
     if p["gate"]=="plan":
         if not isinstance(critic_profile,dict) or scene_factory is not None:
             raise ValueError("Exact installed critic profile required for plan acceptance")
@@ -128,6 +130,7 @@ def main():
     a=sub.add_parser("accept");a.add_argument("--file",type=Path,required=True)
     a.add_argument("--attest-reviewed",action="store_true");a.add_argument("--evidence",required=True)
     a.add_argument("--critic-model")
+    a.add_argument("--boundary",choices=("continue_world","player_decision"),help="Explicit next control boundary for a world-only scene")
     start=sub.add_parser("continue-start");start.add_argument("--reviewer",required=True)
     start.add_argument("--continue-world",action="store_true",required=True)
     start.add_argument("--out",required=True,type=Path)
@@ -229,7 +232,7 @@ def main():
         from talemate.tale_mate import Scene
         scene=Scene
     result=asyncio.run(accept(store,package,attest=True,evidence_text=args.evidence,
-        critic_profile=profile,scene_factory=scene))
+        critic_profile=profile,scene_factory=scene,boundary=args.boundary))
     print(json.dumps(result,ensure_ascii=False))
 
 if __name__=="__main__":main()
