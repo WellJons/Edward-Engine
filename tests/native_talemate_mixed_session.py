@@ -169,6 +169,36 @@ async def test_typed_world_command_publication(persistence_scene_factory,tmp_pat
         assert store.native_publish(req,bundle)["revision"]==candidate["packet"]["revision"]
     base=store.native_base();previous=store.native_previous()
     assert base==original[-1]["pair"]
+    prepared=None
+    if "EDWARD_PREPARED_CREATOR" in os.environ:
+        # Original creator fixture proposal produced by the independent
+        # Talemate process; use existing console in Concordia environment.
+        import subprocess
+        from scripts.native_session import worker_env
+        from local_web.native_preparation import at
+        from local_web.jobs import sealed
+        directory=tmp_path/"prepared-data";directory.mkdir()
+        strict_db=directory/"chat.sqlite3"
+        verified_backup(path,strict_db)
+        path=strict_db;store=Store(path)
+        root=Path(__file__).resolve().parents[2]
+        # Installed test file lives in vendor/talemate/tests/prompts.
+        root=Path(os.environ["GITHUB_WORKSPACE"])
+        decision=tmp_path/"creation-decision.json"
+        decision.write_text(sealed({"reviewer":"Fixture independently reviewed all creation aspects."}),encoding="utf-8")
+        args=[cfg["python"],"-m","local_web.review_console","--data",str(directory),
+            "preparation-accept","--kind","creation","--file",os.environ["EDWARD_PREPARED_CREATOR"],
+            "--decision",str(decision),"--attest-reviewed"]
+        env=worker_env(os.pathsep.join(map(str,(root,root/"vendor"/"concordia"))))
+        result=subprocess.run(args,cwd=root,env=env,capture_output=True,text=True,timeout=300)
+        assert result.returncode==0,result.stderr[-5000:]
+        store=Store(path)
+        with store.db() as db:prepared=at(db,base["sha256"])
+        assert prepared and store.native_base()==base
+        assert audit(path)["storage"]["reviewed_preparation_records"]==1
+        assert "Hides a private debt." not in json.dumps(store.page("chronicles",include_world=True))
+        again=subprocess.run(args,cwd=root,env=env,capture_output=True,text=True,timeout=300)
+        assert again.returncode!=0
     req=str(uuid.uuid4())
     store.send("chronicles",req,"Продолжай",command="continue_world")
     assert store.send("chronicles",req,"Продолжай",command="continue_world")["request_id"]==req
@@ -178,6 +208,15 @@ async def test_typed_world_command_publication(persistence_scene_factory,tmp_pat
     assert step(store,cfg)=="world_review"
     candidate=Jobs(store).current()["candidate"]
     assert candidate["packet"]["action"] is None and candidate["packet"]["revision"]==3
+    assert candidate["packet"].get("preparation")==prepared
+    if prepared is not None:
+        from integrations.adventure_turn_review import _native_ledger
+        assert "Ivena" in _native_ledger(candidate["packet"]["world"]["packet"])["npcs"]
+        assert "Ivena" not in _native_ledger(base["packet"]["world"]["packet"])["npcs"]
+        from local_web.native_preparation import require_candidate
+        omitted=copy.deepcopy(candidate);del omitted["packet"]["preparation"]
+        with store.db() as db:
+            with pytest.raises(Conflict):require_candidate(db,req,omitted)
     assert store.native_base()==base
     pass_world(candidate,{x["entry"]["id"] for x in candidate["packet"]["entries"]})
     package=snapshot(store,req)
@@ -190,6 +229,9 @@ async def test_typed_world_command_publication(persistence_scene_factory,tmp_pat
     row=Jobs(store).current();draft=row["draft"]
     assert draft["player_action"] is None
     ctx=export_context(row["candidate"],row["approval"],base=base)
+    if prepared is not None:
+        assert "npc_creation_review" not in json.dumps(ctx)
+        assert "Hides a private debt." not in _plan(ctx,style_version=2)[3]
     inputs,brief,plan,assessment,performance=quality_material(ctx,draft,candidate["packet"]["world"],previous,"player_decision")
     invalid=copy.deepcopy(plan);invalid["direction"]["stop_reason"]="natural_pause"
     with pytest.raises(ValueError,match="boundary"):
@@ -210,6 +252,8 @@ async def test_typed_world_command_publication(persistence_scene_factory,tmp_pat
     turn=store.native_base()["packet"]["turns"][-1]["packet"]
     assert turn["action"] is None and turn["boundary"]=="player_decision"
     with pytest.raises(Conflict):store.send("chronicles",str(uuid.uuid4()),"Продолжай",command="continue_world")
-    assert audit(path)["revision"]==3
+    checked=audit(path)
+    assert checked["revision"]==3
+    assert checked["storage"]["reviewed_preparation_records"]==int(prepared is not None)
     assert verified_backup(path,tmp_path/"strict-backup.sqlite3")["head_pair"]==store.native_base()["sha256"]
     assert Store(tmp_path/"strict-backup.sqlite3").native_base()==store.native_base()
