@@ -77,10 +77,22 @@ def verify_two_turn_publication(first_candidate,first_approval,first_pair,candid
             assert marker not in public
         assert [r["native_revision"] for r in s.export("chronicles")]==[1,2]
         assert s.page("chronicles")["active"] is None
+        from local_web.archive_audit import audit,verified_backup
+        report=audit(path)
+        assert report["revision"]==2 and report["ready_for_stopped_migration"]
+        assert report["capacity"]["remaining_diagnostic_turns"]==254
         backup=Path(folder)/"backup.sqlite3"
-        s.backup(backup)
+        checked=verified_backup(path,backup)
+        assert checked["head_pair"]==pair["sha256"]
+        assert checked["backup_bytes"]>0 and len(checked["backup_sha256"])==64
         assert Store(backup).native_base()==pair
         assert Store(backup).world_reference()==s.world_reference()
+        with Store(backup).db() as db:
+            db.execute("UPDATE turns SET reply=? WHERE request_id=?",("Tampered archived reply",a))
+        try:audit(backup)
+        except ValueError:pass
+        else:raise AssertionError("Corrupt archived visible history accepted")
+        assert audit(path)==report
 
 
     verify_quality_publication(first_bundle,second_bundle)
@@ -181,6 +193,9 @@ def verify_quality_publication(first_bundle,second_bundle):
             assert store.native_publish(request,bundle)=={"revision":revision,"canonical":False}
             public=json.dumps({"status":store.native_status(),"history":store.export("chronicles")})
             assert "witness_performance" not in public and "fixture: storage qualification" not in public
+        from local_web.archive_audit import audit
+        result=audit(path)
+        assert result["revision"]==2 and result["quality_required"]
 
 
 def verify_quality_queue(original):
