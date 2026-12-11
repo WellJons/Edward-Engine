@@ -77,9 +77,12 @@ def request_id(pair):
     return "as-scene-"+digest([_PROMPT_VERSION,v["pair_sha256"],v["turn_hash"]])[:48]
 
 
-def prompt(pair):
-    """No other field of the paired checkpoint is ever interpolated."""
+def prompt(pair,*,style=None):
+    """Only player-reviewed source and whitelist-only local feedback cross Astra."""
     view=public_view(pair)
+    from providers.astra.style_feedback import validated_profile
+    if style is not None:
+        view["style_feedback"]=validated_profile(style)
     return (
         "Ты Astra — ведущий интерфейс и рассказчик вымышленного "
         "диагностического мира Edward Engine. Ты не управляешь Эдом и "
@@ -119,17 +122,20 @@ def prompt(pair):
         '{"turn_hash":"точный хеш из view",'
         '"blocks":[{"id":целый id события,"text":"текст"}]}. '
         "Порядок и количество blocks должны соответствовать consequences. "
+        "Если style_feedback присутствует, учти эти проверенные стилевые "
+        "предпочтения из прошлых сцен. Это только манера изложения, а не "
+        "разрешение на новые факты, действия или изменение NPC. "
         "Не добавляй других полей. При нехватке данных не выдумывай их.\n"
         +canonical_json(view))
 
 
-def submit(client,pair):
-    """Idempotent local bridge send; no access to private scene truth."""
+def submit(client,pair,*,style=None):
+    """Idempotent local bridge send with immutable prior feedback snapshot."""
     if getattr(client,"isolated_context",None) is not False:
         raise ProviderError("Explicit shared Astra context profile required")
     ident=request_id(pair)
     return {"scope":"synthetic","request":ident,"turn_hash":public_view(pair)["turn_hash"],
-            "state":client.submit(ident,prompt(pair),scope="synthetic"),
+            "state":client.submit(ident,prompt(pair,style=style),scope="synthetic"),
             "publication_allowed":False}
 
 
