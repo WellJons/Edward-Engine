@@ -101,3 +101,57 @@ def accept(store,request,proposal,*,profile):
     if build_brief(context,world,inputs,previous=previous)["hash"]!=p["brief_hash"]:
         raise ValueError("Changed planning brief")
     return QualityQueue(store).enqueue(request,inputs,p["plan"],profile)
+
+
+def main():
+    import argparse
+    import os
+    from pathlib import Path
+    from local_web.store import Store
+    from local_web.jobs import sealed
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--data",type=Path,required=True)
+    p.add_argument("--request",required=True)
+    sub=p.add_subparsers(dest="command",required=True)
+    e=sub.add_parser("evidence");e.add_argument("--out",type=Path,required=True)
+    m=sub.add_parser("propose");m.add_argument("--model",required=True);m.add_argument("--out",type=Path,required=True)
+    a=sub.add_parser("accept");a.add_argument("--file",type=Path,required=True);a.add_argument("--critic-model",required=True)
+    args=p.parse_args()
+    root=Path(__file__).resolve().parents[1]
+    paths=[args.data]+[getattr(args,k) for k in ("out","file") if hasattr(args,k)]
+    if any(v.resolve().is_relative_to(root) for v in paths):p.error("Use private paths outside checkout")
+    if not (args.data/"chat.sqlite3").is_file():p.error("Existing rehearsal database required")
+    if hasattr(args,"out") and args.out.exists():p.error("New output required")
+    store=Store(args.data/"chat.sqlite3")
+    if not store.quality_required():p.error("Strict quality rehearsal required")
+    if args.command=="evidence":
+        result=snapshot(store,args.request)[-1]
+    else:
+        from integrations.concordia_local import installed_profile,local_endpoint,_tag
+        if args.command=="accept":
+            if args.file.stat().st_size>64*1024*1024:raise ValueError("Planning artifact too large")
+            proposal=json.loads(args.file.read_text(encoding="utf-8-sig"))
+            profile=installed_profile(args.critic_model,args.critic_model)
+            print(json.dumps({"attempt":accept(store,args.request,proposal,profile=profile)}))
+            return
+        from concordia.contrib.language_models.ollama.ollama_model import OllamaLanguageModel
+        import ollama
+        profile=installed_profile(args.model,args.model)
+        class Planner:
+            def sample_text(self,prompt,**kwargs):
+                if installed_profile(args.model,args.model)!=profile:raise ValueError("Planner artifact changed")
+                model=OllamaLanguageModel(_tag(args.model),system_message="Prepare evidence-bound private direction. Return JSON only.")
+                model._client=ollama.Client(host=local_endpoint(),timeout=180)
+                out=model.sample_text(prompt,**kwargs)
+                if installed_profile(args.model,args.model)!=profile:raise ValueError("Planner artifact changed")
+                return out
+        result=propose(store,args.request,model=Planner())
+    raw=sealed(result).encode("utf-8")
+    args.out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    fd=os.open(args.out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    with os.fdopen(fd,"wb") as file:file.write(raw)
+    print("Private director proposal saved; no approval or publication.")
+
+
+if __name__=="__main__":
+    main()
