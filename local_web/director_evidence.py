@@ -14,7 +14,7 @@ from integrations.adventure_emotions import SALIENT_KINDS
 from integrations.adventure_turn_review import _native_ledger
 
 
-def inventory(context,world,history):
+def inventory(context,world,history,*,indexed=False):
     c=checked_context(context)
     turn=c["turn"]["packet"]
     current={e["id"]:e for e in turn["consequences"]}
@@ -27,9 +27,13 @@ def inventory(context,world,history):
     for i,bundle in enumerate(history):
         count+=1
         if count>len(c["prior"]):raise ValueError("Unexpected future quality history")
-        saved=validate_session(bundle["pair"])
-        if saved["turns"]!=c["prior"][:i+1] or "quality" not in bundle:
-            raise ValueError("Prior quality history differs")
+        if indexed:
+            if set(bundle)!={"turn_hash","quality"} or bundle["turn_hash"]!=c["prior"][i]["hash"]:
+                raise ValueError("Indexed quality history differs")
+        else:
+            saved=validate_session(bundle["pair"])
+            if saved["turns"]!=c["prior"][:i+1] or "quality" not in bundle:
+                raise ValueError("Prior quality history differs")
         q=bundle["quality"];b=q["brief"]["packet"];r=q["receipt"]["packet"]
         if (digest(b)!=q["brief"]["hash"] or digest(r)!=q["receipt"]["hash"]
             or r["status"]!="quality_approved" or r["brief_hash"]!=q["brief"]["hash"]
