@@ -320,12 +320,26 @@ def verify(root):
         sim=restore(copy.deepcopy(state["pair"]["packet"]["world"]),
                     factory=lambda:factory([]),scope="synthetic")
         try:
-            same=_same_native_checkpoint(snapshot(sim),
+            snapshot_value=snapshot(sim)
+            same=_same_native_checkpoint(snapshot_value,
                 state["pair"]["packet"]["world"])
         finally:
             close(sim)
         if not same:
-            raise ValueError("Native Adventure restore changed committed state")
+            from integrations.adventure_checkpoint import _digest
+            from integrations.adventure_macro import compare_saved_macro
+            sealed=copy.deepcopy(state["pair"]["packet"]["world"])
+            actual=snapshot_value
+            macro_diff=compare_saved_macro(
+                sealed["packet"]["macro"],actual["packet"]["macro"])
+            if macro_diff:
+                raise ValueError("Native Adventure verify macro mismatch at "+macro_diff)
+            sealed["packet"].pop("diagnostic_model_mode",None)
+            sealed["packet"].pop("diagnostic_model_profile",None)
+            sealed["packet"]["macro"]=copy.deepcopy(actual["packet"]["macro"])
+            sealed["sha256"]=_digest(sealed["packet"])
+            raise ValueError("Native Adventure verify diverged at "+
+                             str(_first_mismatch(actual,sealed)))
         return {"status":"verified_restored_pair","scope":"synthetic",
                 "revision":state["record"]["revision"],"commit":state["commit"],
                 "publication_allowed":False}
