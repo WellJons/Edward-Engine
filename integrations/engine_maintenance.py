@@ -10,9 +10,15 @@ from __future__ import annotations
 import ast
 import copy
 import json
+import io
+import os
 from pathlib import Path
 import re
 import subprocess
+import tarfile
+import tempfile
+import threading
+import uuid
 
 from core.turns import digest
 from integrations.engine_capabilities import _source,inspect_source
@@ -171,13 +177,7 @@ def stage(package,workspace):
     The original checkout, current branch and published game are untouched.
     On a partial write failure the candidate worktree remains for inspection.
     """
-    if not isinstance(package,dict) or set(package)!={"offer","response","draft"}:
-        raise ValueError("Expected exact maintenance draft package")
-    offer=package["offer"];p=_checked(offer)
-    if brief(p["discovery"],adapter=p["adapter"],topic=p["topic"])!=offer:
-        raise ValueError("Technical brief is stale; regenerate from current committed source")
-    draft=validate(offer,package["response"])
-    if draft!=package["draft"]:raise ValueError("Changed maintenance draft")
+    p,draft=_validated_package(package)
     workspace=Path(workspace).resolve()
     root=ROOT.resolve()
     if workspace==root or workspace.is_relative_to(root) or root.is_relative_to(workspace) or workspace.exists():
@@ -204,3 +204,106 @@ def stage(package,workspace):
     return _seal({"scope":"synthetic","status":"staged_untrusted_candidate","base_commit":commit,
         "draft_hash":draft["hash"],"workspace":str(workspace),"paths":sorted(changed),
         "code_executed":False,"tests_passed":False,"live_enabled":False})
+
+
+IMAGE_ID=re.compile(r"sha256:[a-f0-9]{64}\Z")
+MAX_LOG=256*1024
+
+
+def _validated_package(package):
+    if not isinstance(package,dict) or set(package)!={"offer","response","draft"}:
+        raise ValueError("Expected exact maintenance draft package")
+    offer=package["offer"];p=_checked(offer)
+    if brief(p["discovery"],adapter=p["adapter"],topic=p["topic"])!=offer:
+        raise ValueError("Technical brief is stale; regenerate from current committed source")
+    draft=validate(offer,package["response"])
+    if draft!=package["draft"]:raise ValueError("Changed maintenance draft")
+    return p,draft
+
+
+def _docker():
+    # Explicit local Docker daemon only; do not send a source tree to a
+    # configured remote context. Rootless/other sockets require review.
+    host="npipe:////./pipe/docker_engine" if os.name=="nt" else "unix:///var/run/docker.sock"
+    return ["docker","--host",host]
+
+
+def _docker_command(directory,image,name):
+    if not isinstance(image,str) or not IMAGE_ID.fullmatch(image):
+        raise ValueError("Use exact preinstalled Docker image ID, never a mutable tag")
+    directory=str(Path(directory).resolve())
+    if "," in directory or "\n" in directory or "\r" in directory:
+        raise ValueError("Unsupported sandbox mount path")
+    return [*_docker(),"run","--rm","--pull=never","--name",name,
+        "--network","none","--ipc","none","--read-only","--cap-drop","ALL",
+        "--security-opt","no-new-privileges","--user","65534:65534",
+        "--memory","1g","--cpus","2","--pids-limit","128","--log-driver","none",
+        "--tmpfs","/tmp:rw,noexec,nosuid,nodev,size=256m",
+        "--env","HOME=/tmp","--env","PYTHONDONTWRITEBYTECODE=1","--env","PYTHONUTF8=1",
+        "--mount","type=bind,source="+directory+",target=/candidate,readonly",
+        "--workdir","/candidate","--entrypoint","python",image,
+        "-m","unittest","discover","-s","tests","-v"]
+
+
+def _test_process(command,*,name,timeout):
+    log=bytearray();truncated=False;timed_out=False;cleanup_failed=False
+    with subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT) as proc:
+        def drain():
+            nonlocal truncated
+            while chunk:=proc.stdout.read(8192):
+                room=MAX_LOG-len(log)
+                if len(chunk)>room:truncated=True
+                if room:log.extend(chunk[:room])
+        reader=threading.Thread(target=drain,daemon=True);reader.start()
+        try:
+            rc=proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out=True
+            try:
+                cleaned=subprocess.run([*_docker(),"rm","-f",name],check=False,
+                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
+                cleanup_failed=cleaned.returncode!=0
+            except (OSError,subprocess.SubprocessError):cleanup_failed=True
+            proc.kill();rc=proc.wait(timeout=10)
+        reader.join(timeout=10)
+        if reader.is_alive():raise RuntimeError("Sandbox output reader did not finish")
+    return {"exit_code":rc,"timed_out":timed_out,"cleanup_failed":cleanup_failed,
+        "log_truncated":truncated,"log":bytes(log).decode("utf-8",errors="replace")}
+
+
+def qualify(package,*,image,timeout=300):
+    """Run the fixed unit suite on a fresh public-source snapshot, in Docker.
+
+    No host execution, mutable image pulls, writable checkout, networking,
+    credentials, model-chosen commands or canonical files are mounted.
+    Docker is a risk reduction, not a proof of containment. Only use a
+    trusted local daemon/image. Generated tests can lie; a zero exit
+    status is not semantic/native qualification or permission to activate.
+    """
+    if type(timeout) is not int or not 1<=timeout<=900:
+        raise ValueError("Bounded sandbox timeout required")
+    if not isinstance(image,str) or not IMAGE_ID.fullmatch(image):
+        raise ValueError("Exact preinstalled trusted image ID required")
+    p,draft=_validated_package(package)
+    actual=subprocess.run([*_docker(),"image","inspect","--format","{{.Id}}",image],
+        check=True,capture_output=True,text=True,timeout=30).stdout.strip()
+    if actual!=image:raise ValueError("Installed sandbox image differs")
+    archive=_git("archive","--format=tar",p["base_commit"])
+    if len(archive)>64*1024*1024:raise ValueError("Public source snapshot exceeds sandbox budget")
+    with tempfile.TemporaryDirectory(prefix="edward-technical-") as tmp:
+        directory=Path(tmp)/"source";directory.mkdir(mode=0o755)
+        with tarfile.open(fileobj=io.BytesIO(archive),mode="r:") as tar:
+            tar.extractall(directory,filter="data")
+        for item in draft["packet"]["changes"]:
+            target=directory/item["path"]
+            if target.is_symlink() or target.parent.is_symlink() or not target.parent.is_dir():
+                raise ValueError("Unsafe sandbox snapshot path")
+            target.write_text(item["content"],encoding="utf-8",newline="\n")
+        name="edward-check-"+uuid.uuid4().hex
+        result=_test_process(_docker_command(directory,image,name),name=name,timeout=timeout)
+    ok=result["exit_code"]==0 and not result["timed_out"] and not result["cleanup_failed"]
+    return _seal({"scope":"synthetic","status":"sandbox_unit_exit_zero" if ok else "sandbox_unit_failed",
+        "base_commit":p["base_commit"],"draft_hash":draft["hash"],"image":image,
+        "process":result,"unit_process_exit_zero":ok,"integration_verified":False,
+        "native_qualified":False,"live_enabled":False})
