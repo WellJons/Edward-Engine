@@ -170,10 +170,77 @@ def local_critic(name):
     return Pinned(),profile
 
 
+def suite_summary(rows):
+    expected={(ident,variant) for ident in cases() for variant in ("good","bad")}
+    seen={}
+    for r in rows:
+        key=(r["case"],r["variant"])
+        if key not in expected or key in seen:raise ValueError("Unexpected or duplicate benchmark result")
+        seen[key]=r
+    negatives=[r for k,r in seen.items() if k[1]=="bad" and r.get("score") is not None]
+    positives=[r for k,r in seen.items() if k[1]=="good" and r.get("score") is not None]
+    errors=[{"case":k[0],"variant":k[1]} for k,r in seen.items() if r.get("score") is None]
+    return {"scope":"synthetic","total":len(expected),"completed":len(seen),
+        "negative_controls_detected":sum(r["score"]["detected"] for r in negatives),
+        "negative_controls_valid":len(negatives),
+        "positive_controls_accepted":sum(r["score"]["detected"] for r in positives),
+        "positive_controls_valid":len(positives),"invalid":errors,
+        "missed_criteria":{r["case"]:r["score"]["missed"] for r in negatives if r["score"]["missed"]},
+        "seconds":round(sum(r.get("seconds",0) for r in rows),3),
+        "qualified":False,"canonical":False,"requires_human_review":True}
+
+
+def run_suite(directory,*,model,profile):
+    directory=private_file(directory)
+    directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+    spec={"scope":"synthetic","fixture_hash":digest(cases()),"model_profile":profile}
+    manifest=directory/"manifest.json"
+    if manifest.exists():
+        if json.loads(manifest.read_text(encoding="utf-8"))!=spec:
+            raise ValueError("Existing benchmark run belongs to another model or fixture")
+    else:save(manifest,spec)
+    results=[]
+    for ident,case in cases().items():
+        context,_=material(case)
+        for variant in ("good","bad"):
+            report=directory/(ident+"-"+variant+".json")
+            marker=directory/(ident+"-"+variant+".started")
+            if report.exists():
+                r=json.loads(report.read_text(encoding="utf-8"))
+                if (r["case"]!=ident or r["variant"]!=variant or r["case_hash"]!=digest(case)
+                    or r["model_profile"]!=profile or r["scope"]!="synthetic"
+                    or r["qualified"] is not False):raise ValueError("Mismatched saved benchmark result")
+            elif marker.exists():
+                # Never silently repeat an interrupted expensive call.
+                r={"scope":"synthetic","case":ident,"variant":variant,"case_hash":digest(case),
+                    "model_profile":profile,"score":None,"error":"interrupted","seconds":0,
+                    "qualified":False,"canonical":False}
+                save(report,r)
+            else:
+                save(marker,{"case":ident,"variant":variant})
+                start=time.monotonic()
+                try:r=assess(case,reference_draft(case,variant,context),model=model,variant=variant)
+                except (ValueError,TypeError,KeyError,RuntimeError,TimeoutError) as exc:
+                    r={"scope":"synthetic","case":ident,"variant":variant,"case_hash":digest(case),
+                        "score":None,"error":type(exc).__name__,"seconds":round(time.monotonic()-start,3),
+                        "qualified":False,"canonical":False}
+                r["model_profile"]=profile
+                save(report,r)
+            results.append(r)
+            print(ident,variant,"recorded",flush=True)
+    summary=suite_summary(results)|{"model_profile":profile,"fixture_hash":spec["fixture_hash"]}
+    summary_path=directory/"summary.json"
+    if summary_path.exists():
+        if json.loads(summary_path.read_text(encoding="utf-8"))!=summary:raise ValueError("Changed benchmark summary")
+    else:save(summary_path,summary)
+    return summary
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest="command",required=True)
     sub.add_parser("list")
+    batch=sub.add_parser("critic-suite");batch.add_argument("--model",required=True);batch.add_argument("--out-dir",type=Path,required=True)
     c=sub.add_parser("critic");c.add_argument("--case",required=True);c.add_argument("--model",required=True)
     group=c.add_mutually_exclusive_group(required=True)
     group.add_argument("--variant",choices=("good","bad"));group.add_argument("--generated",type=Path)
@@ -184,6 +251,9 @@ def main():
     if args.command=="list":
         for ident,case in rows.items():print(ident+" — "+case["title"])
         return
+    if args.command=="critic-suite":
+        model,profile=local_critic(args.model)
+        print(json.dumps(run_suite(args.out_dir,model=model,profile=profile),ensure_ascii=False,indent=2));return
     if args.case not in rows:parser.error("Unknown benchmark case")
     case=rows[args.case];out=private_file(args.out)
     if out.exists():parser.error("Choose a new report path")
