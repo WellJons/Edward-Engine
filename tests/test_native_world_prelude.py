@@ -63,7 +63,7 @@ class NativePrivateWorldStageTests(unittest.TestCase):
             world.stage(self.root,"second","f"*64,
                         reviewer="Trusted human director")
         self.assertIsNone(world.verified(self.root,"second"))
-        self.assertFalse((self.root/"commits"/"b"*64).exists())
+        self.assertFalse((self.root/"commits"/("b"*64+".json")).exists())
 
     def test_review_binds_exact_world_only_and_future_player_action_uses_it(self):
         world.stage(self.root,"second","d"*64,reviewer="Trusted human director")
@@ -90,9 +90,10 @@ class NativePrivateWorldStageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 world.review(self.root,"second",world_hash="c"*64,
                     evidence="A different reviewer pretends this same candidate was checked.")
-            fake_candidate={"packet":{"world":{"sha256":"f"*64},
-                                      "action":"Inspect the gate.","entries":[]},
-                            "sha256":"f"*64}
+            fake_packet={"world":{"sha256":"f"*64},
+                         "action":"Inspect the gate.","entries":[]}
+            fake_candidate={"packet":fake_packet,
+                            "sha256":digest(fake_packet)}
             with patch("scripts.native_turn.propose",return_value=fake_candidate) as propose:
                 with patch("integrations.adventure_turn_review.validate_candidate",
                            return_value=fake_candidate["packet"]):
@@ -112,7 +113,7 @@ class NativePrivateWorldStageTests(unittest.TestCase):
         corrupted=store._read(p)
         corrupted["choice"]="f"*64
         store._atomic_json(p,corrupted)
-        with patch.stopall if False else patch.object(world,"_candidate",side_effect=ValueError("forged")):
+        with patch.object(world,"_candidate",side_effect=ValueError("forged")):
             with self.assertRaises(ValueError):
                 world.stage(self.root,"second","d"*64,reviewer="Director")
         self.assertFalse((self.root/"HEAD.json").exists())
