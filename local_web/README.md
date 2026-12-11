@@ -1386,3 +1386,67 @@ backup. Mixed archive qualification already passed; full typed web
 queue CI 009e9dff / bbfeac0e pending. No live inference, canon transfer,
 automatic reviewer trust, or install on user PC. This is one reviewed
 initiative per command, not yet an automatic multi-step director loop.
+
+
+## 0.21 — conditional native arcs, character creator and personal followup
+
+0.20 final CI bbfeac0e: Engine/browser/native success including the
+strict typed world-command publication and verified backup.
+
+Private native arcs: original Talemate Plan/Beat and tension chunks
+persist in an append-only SQLite ledger, separate from player history.
+Start from an approved stopped publication; reconcile each subsequent
+revision in order with actual source IDs/hashes. A beat may be completed
+or skipped only on explicit reviewed new consequence. Pending beats
+are opportunities, not a script. Source context is reconstructed rather
+than duplicated in every arc row. Private arc export, review and replay:
+
+```powershell
+python -m local_web.review_console --data "$HOME/.edward-native-history" arc-source --out "$HOME/edward-private/arc-source.json"
+```
+
+Using the Talemate runtime, after independent review of the exported
+package, prepare a JSON decision with exactly specs, outcomes, reviewer
+(the original integrations.adventure_talemate_arcs schema) and run:
+
+```powershell
+python -m local_web.review_console --data "$HOME/.edward-native-history" arc-accept --file "$HOME/edward-private/arc-source.json" --decision "$HOME/edward-private/arc-decision.json" --attest-reviewed
+python -m local_web.review_console --data "$HOME/.edward-native-history" arc-replay
+```
+
+Archive audit checks structural source binding; native replay reconstructs
+the original Plan decisions. Backups preserve the private arc ledger.
+4010a5b2 Engine/browser/native success: exact actual source invalidates
+an expected conflict, Plan replay, restart, backup and tamper rejection.
+The ordinary private planner can receive up to eight current conditional
+opportunities, bound to its proposal hash; stale plans are marked
+reconciliation_due, not treated as future facts. Never send these
+private opportunities to Astra.
+
+Character creator adapter: original CharacterGenerationRequest /
+generate_character_aspects (unified mode) creates complete private
+candidate name, description, required attributes and distinct speech
+examples. Exact approved sources and existing location, duplicate-name
+denial. No new facts or physical abilities automatically granted.
+Independent review maps accepted draft to original Concordia NpcRecord
+and RosterManager.spawn_npc as cold NPC on detached fixture fork.
+Native sub-minds, individual memory and rehydration reused. No
+automatic introduction, live publication, or new NPC's awareness of
+the source anchors. Relationships are proposed personal context, not
+automatic relationship edges. Qualification uses mocked native unified
+model response, not actual inference.
+
+Personal followup: original Talemate character progression from exact
+approved NPC sources, independent review of belief/relationship/
+commitment, then existing private Concordia stage_psychology and next
+native agenda initiative. A same-minute private receipt and individual
+memory must survive the subsequent candidate and native restore.
+No player belief change, no fabricated action, no public psychology
+journal. Combined candidate follows existing stage_world_turn contract
+and still needs ordinary world and narrative review. Not wired to
+automatic publication or ordinary worker's specialized agenda path.
+
+New end-to-end creator and personal-followup CI running at 29b687b2,
+latest arc-guidance regression at 2325dfbc. Real models, full canonical
+mapping, specialist routing into the durable live queue, actual
+automatic character creation and development review remain unqualified.
