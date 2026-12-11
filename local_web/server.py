@@ -175,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=="/api/send":
                 ch=data.get("channel")
                 if ch=="sandbox" and not (self.app.model or self.app.astra): return self.respond(409,{"error":"Подключите Astra или Ollama для песочницы"})
-                row=self.app.store.send(ch,data.get("request_id"),data.get("text")); self.app.wake.set()
+                row=self.app.store.send(ch,data.get("request_id"),data.get("text"),**({"command":data["command"]} if "command" in data else {})); self.app.wake.set()
                 return self.respond(202,row)
             if self.path=="/api/bookmark": return self.respond(200,self.app.store.bookmark(data.get("channel"),data.get("id"),data.get("enabled")))
             if self.path=="/api/note": return self.respond(200,self.app.store.save_note(data.get("channel"),data.get("body"),data.get("revision")))
