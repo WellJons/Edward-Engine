@@ -81,3 +81,75 @@ def verify_two_turn_publication(first_candidate,first_approval,first_pair,candid
         s.backup(backup)
         assert Store(backup).native_base()==pair
         assert Store(backup).world_reference()==s.world_reference()
+
+
+async def verify_worker_pipeline(scene_factory,concordia_python):
+    """Actual child-process proposal -> durable gates -> original native archive."""
+    from local_web.native_worker import step,policy
+    from local_web.jobs import Jobs
+    from integrations.adventure_turn_review import approve,archive_candidate
+    from integrations.adventure_talemate_checkpoint import restore_native_session
+    from talemate.character import Character
+    from scripts.native_session_rehearsal import FIRST,SECOND
+    from providers.astra.client import ProviderPending
+    import time
+    with tempfile.TemporaryDirectory() as folder:
+        root=Path(folder);path=root/"chat.sqlite3";bridge=root/"bridge";bridge.mkdir()
+        (bridge/"ready.json").write_text(json.dumps({"status":"ready","time":time.time()}),encoding="utf-8")
+        store=Store(path);store.enable_native()
+        config=policy(python=concordia_python,bridge=bridge)
+        for revision,action in enumerate((FIRST,SECOND),1):
+            req=str(uuid.uuid4());store.send("chronicles",req,action)
+            base=store.native_base()
+            assert step(store,config)=="world_review"
+            # Load the persisted candidate from a new DB connection.
+            store=Store(path);jobs=Jobs(store);job=jobs.current()
+            candidate=job["candidate"];p=candidate["packet"]
+            assert p["action"]==action and p["revision"]==revision
+            selected={e["entry"]["id"]:e["hash"] for e in p["entries"] if e["entry"]["kind"]=="scene_resolution"}
+            assert selected
+            approval=approve(candidate,base=base,reviewed_hashes=selected,
+                world_hash=p["world"]["sha256"],evidence="fixture independently reviewed scene",scope="synthetic")
+            jobs.approve(req,approval)
+            # Original filesystem bridge receives ONLY reviewed visible
+            # text. CI supplies a fixture response, not real Astra.
+            (bridge/"ready.json").write_text(json.dumps({"status":"ready","time":time.time()}),encoding="utf-8")
+            assert step(store,config)=="drafting"
+            pending=list((bridge/"inbox").glob("*.json"))
+            assert len(pending)==1
+            q=json.loads(pending[0].read_text(encoding="utf-8"))
+            assert "REMOTE_PRIVATE_SESSION_478" not in q["prompt"]
+            assert "native_adventure" not in q["prompt"]
+            raw=pending[0].read_bytes()
+            # Resume the same external request without duplication.
+            store=Store(path)
+            assert step(store,config)=="drafting"
+            assert pending[0].read_bytes()==raw
+            turn=approval["packet"]["turn"]
+            visible=[e for e in turn["packet"]["consequences"] if e["kind"]!="npc_resolution"]
+            response={"id":q["id"],"status":"success","text":json.dumps({"blocks":[{"id":e["id"],"text":e["text"]} for e in visible]})}
+            pending[0].rename(bridge/"processing"/pending[0].name)
+            (bridge/"outbox"/pending[0].name).write_text(json.dumps(response),encoding="utf-8")
+            assert step(store,config)=="narrative_review"
+            job=Jobs(store).current();draft=job["draft"]
+            receipt=review_draft(turn,draft,reviewed_hash=digest(draft),evidence="fixture independently reviewed prose",scope="synthetic")
+            scene=scene_factory()
+            viewer=turn["packet"]["viewer"]
+            if base is None:
+                scene.knowledge_eligibility="perception"
+                scene.name="Web worker fixture"
+                scene.project_name="web_worker_fixture"
+                scene.character_data={viewer:Character(name=viewer,is_player=True)}
+            else:
+                await restore_native_session(base,scene=scene,scope="synthetic")
+            pair=archive_candidate(scene,candidate,approval,base=base,scope="synthetic")
+            reference={"schema":1,"scope":"fixture","revision":revision,"reviewer":"fixture",
+                "source":"Worker rehearsal","scene":{"title":"Diagnostic rehearsal","date":None,"place":None,
+                "description":None,"mood":"neutral","present":[]},"hero":{"name":viewer,"condition":None,
+                "inventory":None,"abilities":None},"people":[],"places":[],"routes":[],"chronology":[]}
+            bundle={"candidate":candidate,"approval":approval,"pair":pair,"narrative":receipt,"reference":reference}
+            assert store.native_publish(req,bundle)=={"revision":revision,"canonical":False}
+            assert store.native_status()["job"] is None
+            assert store.native_base()==pair
+            assert step(store,config)=="idle"
+        assert [x["native_revision"] for x in store.export("chronicles")]==[1,2]
