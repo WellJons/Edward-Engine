@@ -346,6 +346,7 @@ def validate_session(pair):
     if (data.get("schema") not in (2,3) or data.get("scope")!="synthetic"
         or set(data)!=(keys|{"segment"} if data["schema"]==3 else keys)):
         raise ValueError("Unsupported native session checkpoint")
+    if data["schema"]==3 and not isinstance(data["segment"],dict):raise ValueError("Missing segment anchor")
     turns=data["turns"]
     _match_session_world(data["world"],turns,segmented=data["schema"]==3)
     active=segment_turns(turns,data.get("segment"))
