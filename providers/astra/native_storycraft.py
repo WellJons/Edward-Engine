@@ -77,8 +77,11 @@ def older_visible_echoes(turns,now,*,max_items=4):
     ledger contents, assumed old promises or whole Talemate memories.
     """
     from integrations.adventure_talemate_scene import checked_turn
+    # Only an NPC with a VERIFIED spoken/acted resolution is a known
+    # interlocutor. A generic scene actor such as "guard"/"weather" is
+    # not grounds for recalling unrelated environmental notes as an arc.
     participants={e["actor"] for e in now["consequences"]
-                  if e["actor"]!=now["viewer"]}
+                  if e["kind"]=="npc_resolution" and e["actor"]!=now["viewer"]}
     if not participants or not turns or type(max_items) is not int or not 1<=max_items<=6:
         return []
     found=[]
