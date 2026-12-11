@@ -403,6 +403,7 @@ The complete original Concordia and Talemate sources are attached as pinned Git 
 New private native adapters:
 - [Offscreen regional crises and persistent lifecycle](docs/adventure-regional-events.md).
 - [Private autonomous HOT/WARM NPC turns, earned remote psychology and real timed world events](docs/adventure-offscreen-life.md).
+- [Native remote political agency: independent agreements, coups, succession and private history](docs/adventure-political-agency.md).
 - [Reviewed native creation, subminds and cold/hot lifecycle of new NPCs](docs/adventure-npc-debut.md).
 - [Talemate Character Creator and Concordia FrontierArchitect: existing native NPC generators](docs/adventure-talemate-debut.md).
 - [Delivered regional news -> individual NPC initiative and personal recall](docs/adventure-regional-response.md).
