@@ -13,7 +13,8 @@ from integrations.adventure_checkpoint import validate as validate_world,_digest
 from integrations.adventure_talemate_scene import checked_turn,_entry
 from core.turns import digest
 
-# Bounded diagnostic archive, not a production unbounded history store.
+# Native Talemate scene segment bound. Full reviewed source history remains
+# cumulative until a separate indexed source-store migration is qualified.
 MAX_SESSION_TURNS=256
 NATIVE_JOURNAL_LIMIT=2000
 
@@ -159,13 +160,13 @@ async def restore_native_scene(pair,*,scene,scope):
     return scene
 
 
-def _session_turns(turns):
+def _session_turns(turns,*,first_revision=1,limit=MAX_SESSION_TURNS):
     """Bounded diagnostic session, not a second narrative engine."""
-    if not isinstance(turns,list) or not 1<=len(turns)<=MAX_SESSION_TURNS:
+    if not isinstance(turns,list) or not turns or (limit is not None and len(turns)>limit):
         raise ValueError("Expected bounded reviewed turn sequence")
     packets=[checked_turn(t) for t in turns]
     first=packets[0]
-    if first["revision"]!=1:
+    if first["revision"]!=first_revision:
         raise ValueError("Session must begin at first approved turn")
     for previous,p in zip(packets,packets[1:]):
         if (p["viewer"]!=first["viewer"] or p["run_id"]!=first["run_id"]
@@ -192,8 +193,8 @@ def native_journal(world_checkpoint):
     return w,log
 
 
-def _match_session_world(world_checkpoint,turns):
-    packets=_session_turns(turns)
+def _match_session_world(world_checkpoint,turns,*,segmented=False):
+    packets=_session_turns(turns,limit=None if segmented else MAX_SESSION_TURNS)
     w,log=native_journal(world_checkpoint)
     if not log:
         raise ValueError("Missing native journal")
@@ -237,8 +238,8 @@ def _time_message(previous,p):
     return f"{p['minute']-previous['minute']} minutes elapsed."
 
 
-def _check_session_scene(data,turns):
-    packets=_session_turns(turns)
+def _check_session_scene(data,turns,*,first_revision=1):
+    packets=_session_turns(turns,first_revision=first_revision,limit=MAX_SESSION_TURNS)
     first,last=packets[0],packets[-1]
     if (data.get("knowledge_eligibility")!="perception"
         or data.get("shared_context") or data.get("agent_settings_file")
@@ -284,7 +285,7 @@ def _check_session_scene(data,turns):
     return data
 
 
-def append_reviewed_source(scene,previous_turns,turn,*,world_checkpoint,scope):
+def append_reviewed_source(scene,previous_turns,turn,*,world_checkpoint,scope,all_turns=None):
     """Continue an isolated, restored native scene; keep prior message IDs.
 
     Source visibility still requires actual trusted review. A failed
@@ -298,9 +299,11 @@ def append_reviewed_source(scene,previous_turns,turn,*,world_checkpoint,scope):
     from talemate.knowledge.perspectives import set_source_perspectives
     if not isinstance(scene,Scene):
         raise TypeError("Expected original Talemate Scene")
-    _check_session_scene(json.loads(scene.json),previous_turns)
+    start=previous_turns[0]["packet"]["revision"]
+    _check_session_scene(json.loads(scene.json),previous_turns,first_revision=start)
     turns=[*previous_turns,turn]
-    packets=_match_session_world(world_checkpoint,turns)
+    if all_turns is not None and all_turns[-len(turns):]!=turns:raise ValueError("Active segment differs from cumulative sources")
+    packets=_match_session_world(world_checkpoint,all_turns if all_turns is not None else turns,segmented=all_turns is not None)
     previous,p=packets[-2:]
     if p["minute"]>previous["minute"]:
         text=_time_message(previous,p)
@@ -312,11 +315,11 @@ def append_reviewed_source(scene,previous_turns,turn,*,world_checkpoint,scope):
         set_source_perspectives(scene,"message",msg.id,
             [{"audience":[p["viewer"]],"status":"ready","text":text}])
     _append_entries(scene,turn,p)
-    _check_session_scene(json.loads(scene.json),turns)
+    _check_session_scene(json.loads(scene.json),turns,first_revision=start)
     return len(scene.history)
 
 
-def pair_session_checkpoint(world_checkpoint,turns,scene,*,scope):
+def pair_session_checkpoint(world_checkpoint,turns,scene,*,scope,segment=None):
     """Latest native world + cumulative native Talemate scene, one boundary."""
     if scope!="synthetic":
         raise ValueError("Canonical session not approved")
@@ -324,11 +327,13 @@ def pair_session_checkpoint(world_checkpoint,turns,scene,*,scope):
     from talemate.knowledge.perspectives import validate_saved_knowledge
     if not isinstance(scene,Scene):
         raise TypeError("Expected original Talemate Scene")
-    _match_session_world(world_checkpoint,turns)
-    data=_check_session_scene(json.loads(scene.json),turns)
+    _match_session_world(world_checkpoint,turns,segmented=segment is not None)
+    active=segment_turns(turns,segment)
+    data=_check_session_scene(json.loads(scene.json),active,first_revision=active[0]["packet"]["revision"])
     validate_saved_knowledge(data)
-    payload=json.loads(json.dumps({"schema":2,"scope":scope,"world":world_checkpoint,
-        "turns":turns,"native_scene":data},ensure_ascii=False,allow_nan=False))
+    payload={"schema":3 if segment else 2,"scope":scope,"world":world_checkpoint,"turns":turns,"native_scene":data}
+    if segment is not None:payload["segment"]=segment
+    payload=json.loads(json.dumps(payload,ensure_ascii=False,allow_nan=False))
     return {"packet":payload,"sha256":_digest(payload)}
 
 
@@ -337,11 +342,14 @@ def validate_session(pair):
         or _digest(pair["packet"])!=pair["sha256"]):
         raise ValueError("Session checkpoint integrity mismatch")
     data=pair["packet"]
-    if set(data)!={"schema","scope","world","turns","native_scene"} or data["schema"]!=2 or data["scope"]!="synthetic":
+    keys={"schema","scope","world","turns","native_scene"}
+    if (data.get("schema") not in (2,3) or data.get("scope")!="synthetic"
+        or set(data)!=(keys|{"segment"} if data["schema"]==3 else keys)):
         raise ValueError("Unsupported native session checkpoint")
     turns=data["turns"]
-    _match_session_world(data["world"],turns)
-    _check_session_scene(data["native_scene"],turns)
+    _match_session_world(data["world"],turns,segmented=data["schema"]==3)
+    active=segment_turns(turns,data.get("segment"))
+    _check_session_scene(data["native_scene"],active,first_revision=active[0]["packet"]["revision"])
     return data
 
 
@@ -359,5 +367,50 @@ async def restore_native_session(pair,*,scene,scope):
     # Native prepare_scene_data and _prepare_history mutate their input
     # (including popping message IDs/types); never lend the sealed snapshot.
     await load_scene_from_data(scene,copy.deepcopy(data["native_scene"]),name="diagnostic-session.json")
-    _check_session_scene(json.loads(scene.json),data["turns"])
+    active=segment_turns(data["turns"],data.get("segment"))
+    _check_session_scene(json.loads(scene.json),active,first_revision=active[0]["packet"]["revision"])
     return scene
+
+
+def segment_turns(turns,segment):
+    """The native scene contains only this segment; source history stays full."""
+    if segment is None:
+        _session_turns(turns,limit=MAX_SESSION_TURNS)
+        return turns
+    if not isinstance(segment,dict) or set(segment)!={"first_revision","previous_pair","previous_turn","previous_minute","prefix_hash"}:
+        raise ValueError("Invalid native segment anchor")
+    import re
+    first=segment["first_revision"]
+    if (type(first) is not int or first<=1 or first>len(turns)
+        or (first-1)%MAX_SESSION_TURNS!=0
+        or not isinstance(segment["previous_pair"],str) or not re.fullmatch(r"[a-f0-9]{64}",segment["previous_pair"])):
+        raise ValueError("Invalid native segment boundary")
+    prefix=turns[:first-1];last=prefix[-1]
+    if (segment["previous_turn"]!=last["hash"] or segment["previous_minute"]!=last["packet"]["minute"]
+        or segment["prefix_hash"]!=digest(prefix)):
+        raise ValueError("Changed prior segment source anchor")
+    active=turns[first-1:]
+    _session_turns(active,first_revision=first,limit=MAX_SESSION_TURNS)
+    return active
+
+
+def next_segment(base):
+    """Return exact next anchor and rollover decision from approved predecessor."""
+    if base is None:return None,False
+    data=validate_session(base)
+    turns=data["turns"];segment=data.get("segment")
+    if len(segment_turns(turns,segment))<MAX_SESSION_TURNS:return segment,False
+    return {"first_revision":len(turns)+1,"previous_pair":base["sha256"],
+        "previous_turn":turns[-1]["hash"],"previous_minute":turns[-1]["packet"]["minute"],
+        "prefix_hash":digest(turns)},True
+
+
+def validate_segment_extension(pair,base):
+    data=validate_session(pair)
+    expected,rollover=next_segment(base)
+    if data.get("segment")!=expected:raise ValueError("Segment not bound to approved predecessor")
+    if base is not None and not rollover:
+        old=base["packet"]["native_scene"]["history"]
+        if data["native_scene"]["history"][:len(old)]!=old:
+            raise ValueError("Previous native scene messages changed")
+    return data
