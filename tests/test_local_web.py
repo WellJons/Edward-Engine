@@ -77,6 +77,29 @@ class LocalStoreTests(unittest.TestCase):
         self.s.director_reply(b["request_id"],"draft")
         with self.assertRaises(Conflict): self.s.director_reply(b["request_id"],"again")
         self.assertEqual(len(self.s.export("chronicles")),2)
+    def test_bookmarks_notes_and_provider_identity(self):
+        a=self.s.send("chronicles",rid(),"Начало")
+        self.s.director_reply(a["request_id"],"Ответ")
+        self.assertEqual(self.s.overview("chronicles")["turns"],1)
+        self.s.bookmark("chronicles",a["id"],True)
+        self.assertEqual(self.s.page("chronicles")["turns"][0]["bookmarked"],1)
+        self.assertEqual(self.s.bookmark_ids("chronicles"),[a["id"]])
+        self.assertEqual(self.s.bookmarks("chronicles")["turns"][0]["reply"],"Ответ")
+        with self.assertRaises(ValueError): self.s.bookmark("sandbox",a["id"],True)
+        note=self.s.save_note("chronicles","SECRET_NOTE",0)
+        self.assertEqual(note["revision"],1)
+        with self.assertRaises(Conflict): self.s.save_note("chronicles","stale",0)
+        self.assertEqual(Store(self.path).overview("chronicles")["note"]["body"],"SECRET_NOTE")
+        self.assertEqual(self.s.overview("sandbox")["note"]["body"],"")
+        self.s.bind_provider("astra:fixture")
+        b=self.s.send("sandbox",rid(),"Test")
+        self.s.claim()
+        self.s.recover(preserve_running=True)
+        self.assertEqual(self.s.running()["id"],b["id"])
+        self.assertNotIn("SECRET_NOTE",str(self.s.context(b["id"])))
+        with self.assertRaises(Conflict): self.s.bind_provider("ollama:other")
+        self.s.bookmark("chronicles",a["id"],False)
+        self.assertEqual(self.s.bookmark_ids("chronicles"),[])
     def test_server_process_lock(self):
         lock=Path(self.temp.name)/"server.lock"
         with process_lock(lock):
@@ -131,6 +154,14 @@ class LocalHttpTests(unittest.TestCase):
         self.assertEqual(self.request("/api/send",body)[0],202)
         self.assertEqual(len(self.store.export("chronicles")),1)
         self.assertEqual(self.request("/api/export?channel=chronicles")[0],200)
+        id=self.store.export("chronicles")[0]["id"]
+        self.assertEqual(self.request("/api/bookmark",{"channel":"chronicles","id":id,"enabled":True})[0],200)
+        self.assertEqual(self.request("/api/note",{"channel":"chronicles","body":"remember","revision":0})[0],200)
+        self.assertEqual(self.request("/api/note",{"channel":"chronicles","body":"stale","revision":0})[0],409)
+        code,raw,_=self.request("/api/export?channel=chronicles")
+        self.assertEqual(code,200)
+        self.assertEqual(json.loads(raw)["bookmarks"],[id])
+        self.assertEqual(json.loads(raw)["overview"]["note"]["body"],"remember")
         code,raw,_=self.request("/api/search?channel=chronicles&q=SCRIPT")
         self.assertEqual(code,200)
         self.assertEqual(len(json.loads(raw)["turns"]),1)
@@ -153,3 +184,42 @@ class LocalHttpTests(unittest.TestCase):
                 self.assertEqual(self.store.page("chronicles")["active"]["status"],"queued")
             finally:
                 self.app.stop.set(); self.app.wake.set(); t.join(5)
+
+
+class AstraWebTests(unittest.TestCase):
+    def test_existing_bridge_request_survives_restart_without_resubmission(self):
+        from local_web.astra import AstraSandbox
+        from providers.astra.client import ProviderPending
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            bridge=root/"bridge";bridge.mkdir()
+            (bridge/"ready.json").write_text(json.dumps({"status":"ready","time":time.time()}),encoding="utf-8")
+            s=Store(root/"chat.sqlite3")
+            s.bind_provider("astra:"+str(bridge.resolve()))
+            a=s.send("chronicles",rid(),"PRIVATE_WORLD")
+            s.director_reply(a["request_id"],"PRIVATE_WORLD_REPLY")
+            s.save_note("sandbox","PRIVATE_NOTE",0)
+            s.send("sandbox",rid(),"Fixture: hello")
+            row=s.claim();msgs=s.context(row["id"])
+            astra=AstraSandbox(bridge)
+            self.assertEqual(astra.status(),"ready")
+            with self.assertRaises(ProviderPending): astra.advance(row,msgs)
+            ident="web-"+row["request_id"]
+            request=bridge/"inbox"/(ident+".json")
+            original=request.read_bytes()
+            self.assertNotIn(b"PRIVATE_WORLD",original)
+            self.assertNotIn(b"PRIVATE_NOTE",original)
+            claimed=bridge/"processing"/request.name
+            request.rename(claimed)
+            s=Store(root/"chat.sqlite3");s.recover(preserve_running=True)
+            self.assertEqual(s.running()["id"],row["id"])
+            astra=AstraSandbox(bridge)
+            with self.assertRaises(ProviderPending): astra.advance(s.running(),s.context(row["id"]))
+            self.assertFalse(request.exists())
+            self.assertEqual(claimed.read_bytes(),original)
+            (bridge/"outbox"/request.name).write_text(json.dumps({"id":ident,"status":"success","text":"fixture reply"}),encoding="utf-8")
+            reply=astra.advance(s.running(),s.context(row["id"]))
+            s.finish(row["id"],row["attempt"],reply=reply)
+            self.assertEqual(s.export("sandbox")[0]["reply"],"fixture reply")
+            self.assertFalse(request.exists())
+            self.assertIsNone(s.running())
