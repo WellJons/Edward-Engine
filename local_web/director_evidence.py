@@ -5,7 +5,7 @@ quality receipts. No co-location inference, invented emotional change, new
 NPC memory or canonical mutation. Director-only, never sent to Astra.
 """
 import json
-from core.turns import digest
+from core.turns import digest,canonical_json
 from integrations.adventure_narrative_context import checked_context
 from integrations.adventure_talemate_checkpoint import native_journal,validate_session
 from integrations.adventure_talemate_scene import _entry
@@ -130,4 +130,59 @@ def validate_inputs(inputs,evidence):
             # omitted them. Changes require a future explicit reviewed update.
             if any(m not in w["presence_memory"] for m in old["presence_memory"]):
                 raise ValueError("Persistent witness memory omitted or changed")
+    return inputs
+
+
+def project_for_planner(evidence,*,budget=80000,recent=24,selected=()):
+    """Bound optional global history; never cut mandatory personal evidence.
+
+    Full inventory remains authoritative and private. Exact earlier events
+    referenced by established witness memory or previously reviewed motifs
+    remain available. Optional historical selection is an explicit input,
+    not a model's unverified knowledge. This is not a summary of canon.
+    """
+    p=evidence["packet"]
+    if digest(p)!=evidence["hash"]:raise ValueError("Changed evidence inventory")
+    if type(budget) is not int or budget<1000 or type(recent) is not int or recent<0:
+        raise ValueError("Invalid history projection budget")
+    prior={e["id"]:e for e in p["prior_sources"]}
+    if len(prior)!=len(p["prior_sources"]):raise ValueError("Duplicate historical source")
+    required=set()
+    for w in p["witnesses"]:
+        required.update(e["id"] for e in w["prior_personal_sources"])
+    for m in p["previous_motifs"]:
+        for key in ("setup_event","payoff_event"):
+            if m[key] in prior:required.add(m[key])
+    if not isinstance(selected,(list,tuple)) or any(type(i) is not int or i not in prior for i in selected):
+        raise ValueError("Unknown requested historical source")
+    required.update(selected)
+    if not required<=set(prior):raise ValueError("Required personal history unavailable")
+    result={k:v for k,v in p.items() if k!="prior_sources"}
+    included=set(required)
+    def refresh():
+        result["prior_sources"]=[e for i,e in prior.items() if i in included]
+        result["history_coverage"]={"total_sources":len(prior),"included_sources":len(included),
+            "mandatory_sources":sorted(required),"omitted_count":len(prior)-len(included),
+            "omitted_hash":digest([{"id":i,"hash":digest(e)} for i,e in prior.items() if i not in included])}
+    refresh()
+    if len(canonical_json(result))>budget:
+        raise ValueError("Required personal history exceeds planner budget; explicit review required")
+    for i in sorted(prior,reverse=True)[:recent]:
+        if i in included:continue
+        included.add(i);refresh()
+        if len(canonical_json(result))>budget:
+            included.remove(i);refresh()
+            break
+    return result
+
+
+def validate_projected_inputs(inputs,evidence,projection):
+    validate_inputs(inputs,evidence)
+    # A proposal may use only historical facts actually in the prompt.
+    # This prevents guessing an omitted motif by ID or from shared context.
+    ids={e["id"] for e in projection["prior_sources"]}
+    current={e["id"] for e in projection["current"]}
+    for m in inputs["motifs"]:
+        if m["setup_event"] not in ids or m["payoff_event"] not in current:
+            raise ValueError("Motif not supported by projected historical source")
     return inputs
