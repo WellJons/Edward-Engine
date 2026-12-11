@@ -47,7 +47,7 @@ class NativeTurnReviewTests(unittest.TestCase):
             world=session[0].ledger;actor="Tarin"
             rec=world.get_npc(actor)
             dominant=rec.dominant_sub_mind().name
-            other=next(v.name for v in rec.sub_minds.values() if v.name!=dominant)
+            other=next(v.name for v in rec.sub_minds.values() if v.rank<rec.dominant_sub_mind().rank)
             world.update_npc_sub_minds(actor,last_winning_voice=other)
             saved=snapshot(session);original=copy.deepcopy(saved)
             restored=restore(copy.deepcopy(saved),factory=lambda:factory([]),scope="synthetic")
