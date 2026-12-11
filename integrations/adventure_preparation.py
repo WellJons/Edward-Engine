@@ -76,8 +76,17 @@ def validate(pair,record):
         expected={"actor":name,"topic":topic,"source_id":d["source_id"],"source_hash":digest(sources[0]),
             "proposal_hash":p["proposal"]["hash"],"uid":d["uid"],"minute":before["minute"],
             "interpretation":call.get("result"),"reviewer":d["reviewer"]}
-        if r!=expected or not topic.startswith(("belief: ","relationship: ","commitment: ")) or old_ledger["npcs"]!=new_ledger["npcs"]:
-            raise ValueError("Development rewrote identity or changed reviewed interpretation")
+        if r!=expected or not topic.startswith(("belief: ","relationship: ","commitment: ")):
+            raise ValueError("Development changed exact reviewed interpretation")
+        if old_ledger["npcs"]!=new_ledger["npcs"]:
+            # Keep the entire identity gate. Report only field names, not
+            # private NPC identities, profile contents or personal memory.
+            fields=set()
+            for name in set(old_ledger["npcs"])|set(new_ledger["npcs"]):
+                prior=old_ledger["npcs"].get(name);actual=new_ledger["npcs"].get(name)
+                if prior is None or actual is None:fields.add("roster_membership")
+                else:fields.update(k for k in set(prior)|set(actual) if prior.get(k)!=actual.get(k) or (k in prior)!=(k in actual))
+            raise ValueError("Development rewrote native NPC record fields: "+", ".join(sorted(fields)))
         key="edward.psychology."+digest({"actor":name,"topic":topic,"source":d["source_id"]})
     if added[0]["actor"]!=name or json.loads(added[0]["text"])!=r:
         raise ValueError("Preparation journal receipt changed")
