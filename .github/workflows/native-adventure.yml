@@ -190,6 +190,18 @@ jobs:
           PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
           PYTHONHASHSEED: "0"
         run: python -m unittest discover -s tests -p test_adventure_regional_native.py -v
+      - name: Qualify native character debut, frontier casting and delivered region reactions
+        env:
+          EDWARD_REQUIRE_NATIVE_DEBUT: "1"
+          EDWARD_REQUIRE_NATIVE_FRONTIER: "1"
+          EDWARD_REQUIRE_REGIONAL_RESPONSE: "1"
+          EDWARD_REQUIRE_REGIONAL_CRISIS: "1"
+          PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
+          PYTHONHASHSEED: "0"
+        run: |
+          python -m unittest discover -s tests -p test_adventure_npc_debut_native.py -v
+          python -m unittest discover -s tests -p test_adventure_frontier_casting_native.py -v
+          python -m unittest discover -s tests -p test_adventure_regional_response_native.py -v
       - name: Preserve diagnostic reports
         if: always()
         uses: actions/upload-artifact@v4
