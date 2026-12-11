@@ -2,7 +2,7 @@
 import argparse
 import json
 from pathlib import Path
-from scripts.native_turn import propose,propose_world,write_new
+from scripts.native_turn import propose,propose_world,write_new,NativeProposalRejected
 from integrations.adventure_turn_review import WorldContinuationRequiresReview
 
 def main():
@@ -20,7 +20,10 @@ def main():
         except WorldContinuationRequiresReview as exc:
             # Never include private actor names, agenda details or prompts.
             write_new(a.out,{"proposal_blocked":exc.code});return
-    else:result=propose(request["action"],base=request["base"],model_name=request["model"],embedding_model=request["embedding_model"],preparation=request.get("preparation"),**({"astra_bridge":request["astra_bridge"],"astra_request":request["astra_request"]} if "astra_bridge" in request else {}))
+    else:
+        try:result=propose(request["action"],base=request["base"],model_name=request["model"],embedding_model=request["embedding_model"],preparation=request.get("preparation"),**({"astra_bridge":request["astra_bridge"],"astra_request":request["astra_request"]} if "astra_bridge" in request else {}))
+        except NativeProposalRejected as exc:
+            write_new(a.out,{"proposal_rejected":exc.code});return
     if request.get("preparation") is not None:
         from integrations.adventure_preparation import verify_native_memory
         verify_native_memory(request["base"],request["preparation"],result["packet"]["world"])

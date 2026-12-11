@@ -19,6 +19,20 @@ from integrations.adventure_checkpoint import restore,_digest
 from scripts.native_session_rehearsal import initial,factory,close,snapshot
 
 
+class NativeProposalRejected(ValueError):
+    """Fixed diagnostic codes only; never export private resolver state."""
+    def __init__(self,reason):
+        self.code={
+            "Physical state requires separately reviewed evidence":"physical_state_requires_review",
+            "Unreviewed map change":"map_change_requires_review",
+            "Movement not authorized by the player":"movement_not_authorized",
+            "Remote NPC cannot directly modify player state":"remote_player_state_forbidden",
+            "Reserved authority and causal facts require reviewed resolution":"reserved_facts_forbidden",
+            "Invalid elapsed world time":"invalid_elapsed_time",
+        }.get(reason,"native_guard_rejected")
+        super().__init__("Native proposal rejected; retain previous approved save")
+
+
 def propose(action,*,base=None,model_name=None,embedding_model=None,destination=None,preparation=None,
             reviewed_remote_world=None,astra_bridge=None,astra_request=None):
     if not isinstance(action,str) or not action.strip() or len(action)>16000:
@@ -77,10 +91,10 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         if destination is not None:
             routes.authorize_player_move(action,destination)
         sim.play(max_steps=before+1,verbose=False)
+        if routes.last_rejection:
+            raise NativeProposalRejected(routes.last_rejection["reason"])
         if actions or sim.player_steps_completed!=before+1:
             raise ValueError("Expected exactly one completed native human turn")
-        if routes.last_rejection:
-            raise ValueError("Native proposal rejected; retain previous approved save")
         world=snapshot(session)
         if model_name is not None and installed_profile(model_name,embedding_model)!=profile:
             raise ValueError("Local model artifacts changed during speculative turn")

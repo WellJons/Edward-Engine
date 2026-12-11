@@ -16,6 +16,18 @@ MODE="astra_shared_synthetic"
 CALL_BUDGET=32
 MAX_PROMPT=40000
 
+
+def guarded_resolver_prompt(prompt):
+    # The upstream foreground GM schema invites a player_status string, but
+    # our PhysicalBinding reserves that field for separately reviewed outcomes.
+    # Change instructions, not the native validator or returned world delta.
+    if not (prompt.startswith("You are the Game Master of a living, consequence-driven interactive") and "\nPutative Action by " in prompt):
+        return prompt
+    return prompt+('''\nEDWARD INTEGRATION CONTRACT — mandatory constraints override any conflicting schema examples above.
+In the JSON delta, omit player_status entirely or set it to the empty string. Even a harmless status summary is forbidden: physical state changes require separately reviewed evidence. Do not narrate a new injury or recovery as accomplished by this field.
+Set new_exits to {} and move_to to the empty string: this web rehearsal has no trusted route authorization. Do not assert that a character has traveled to a different location. Do not create reserved edward.* world_facts.
+Do not change the player's inventory on behalf of an NPC. Only resolve the supplied action and immediate observable reactions. On the player turn, do not invent NPC spoken dialogue; NPCs have their own turns. Keep the requested JSON schema, with advance_minutes a positive integer. No additional actions, promises or decisions for the player.''')
+
 def profile(bridge,*,client=None):
     client=client or AstraClient(bridge)
     health=client.bridge_health()
@@ -67,7 +79,7 @@ def make_model(bridge,request,*,scope="synthetic",client=None):
         def sample_text(self,prompt,*,max_tokens=5000,terminators=(),temperature=0.5,
                         top_p=0.95,top_k=64,timeout=-1,seed=None):
             limit=min(max_tokens,1024)
-            result=transport.ask(prompt,kind="text",limit=limit)
+            result=transport.ask(guarded_resolver_prompt(prompt),kind="text",limit=limit)
             for stop in terminators:
                 if stop and stop in result:result=result.split(stop,1)[0]
             if not result.strip():raise ProviderError("Empty native Astra completion")

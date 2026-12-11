@@ -52,6 +52,11 @@ def propose_local(row,base,config,*,timeout=300,preparation=None):
         candidate=json.loads(out.read_text(encoding="utf-8"))
     if isinstance(candidate,dict) and set(candidate)=={"proposal_blocked"} and action is None:
         raise WorldContinuationRequiresReview(candidate["proposal_blocked"])
+    if isinstance(candidate,dict) and set(candidate)=={"proposal_rejected"}:
+        reason=candidate["proposal_rejected"]
+        if reason in ("physical_state_requires_review","map_change_requires_review","movement_not_authorized","remote_player_state_forbidden","reserved_facts_forbidden","invalid_elapsed_time","native_guard_rejected"):
+            print("Native proposal rejected: "+reason,flush=True)
+        raise ValueError("Native guard rejected candidate; no world committed")
     p=validate_candidate(candidate,base)
     if p["action"]!=action or p.get("preparation")!=preparation:raise ValueError("Native proposal action or preparation changed")
     return candidate

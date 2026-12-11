@@ -10,7 +10,7 @@ from integrations.adventure_turn_review import model_profile
 from local_web.launch import commands
 from local_web.native_worker import policy
 from providers.astra.client import ProviderError
-from providers.astra.native_model import BoundedBridge,profile,CALL_BUDGET
+from providers.astra.native_model import BoundedBridge,profile,CALL_BUDGET,guarded_resolver_prompt
 
 class FakeBridge:
     def __init__(self,root):
@@ -29,6 +29,18 @@ class FakeBridge:
         return {"text":"Synthetic answer."}
 
 class AstraNativeTests(unittest.TestCase):
+    def test_native_resolver_contract_leaves_other_prompts_unchanged(self):
+        p='You are the Game Master of a living, consequence-driven interactive world.\nPutative Action by Traveler: inspect gate\nJSON delta schema'
+        result=guarded_resolver_prompt(p)
+        self.assertTrue(result.startswith(p))
+        self.assertIn('omit player_status',result)
+        self.assertIn('new_exits to {}',result)
+        self.assertIn('do not invent NPC spoken dialogue',result)
+        self.assertEqual(guarded_resolver_prompt('Generate a Storehouse'), 'Generate a Storehouse')
+        from scripts.native_turn import NativeProposalRejected
+        self.assertEqual(NativeProposalRejected('Physical state requires separately reviewed evidence').code,'physical_state_requires_review')
+        self.assertEqual(NativeProposalRejected('private detail').code,'native_guard_rejected')
+
     def test_budget_is_durable_and_retry_same_input_does_not_dispatch(self):
         with tempfile.TemporaryDirectory() as folder:
             c=FakeBridge(folder)
