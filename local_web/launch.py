@@ -39,6 +39,7 @@ def planner_command(a):
     model=getattr(a,"planner_model",None)
     if not model:return None
     cmd=[str(a.concordia_python.absolute()),"-m","local_web.planner_queue","--data",str(a.data.resolve()),"--model",model]
+    if getattr(a,"auto_plan",False):cmd.extend(["--auto-plan-critic",a.critic_model])
     if getattr(a,"history_python",None):
         cmd.extend(["--history-python",str(a.history_python.absolute())])
         if getattr(a,"history_embedding",None):cmd.extend(["--history-embedding",a.history_embedding])
@@ -106,6 +107,7 @@ def main():
     p.add_argument("--history-layered",action="store_true",help="Use explicitly reviewed native summary layers")
     p.add_argument("--world-model",help="Require separate local review of world consequences before narration")
     p.add_argument("--auto-repair",action="store_true",help="Opt in to up to two synthetic Astra style repairs")
+    p.add_argument("--auto-plan",action="store_true",help="Send validated synthetic plans to the separate critic without manual enqueue")
     a=p.parse_args()
     if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
     if a.astra_bridge and a.astra_bridge.resolve().is_relative_to(ROOT):p.error("Keep bridge outside checkout")
@@ -116,6 +118,7 @@ def main():
     if a.source_direction and not (a.planner_model and a.astra_bridge):p.error("Source direction needs local planner and Astra bridge")
     if a.history_python and not (a.history_python.is_file() and a.source_direction and a.planner_model and a.astra_bridge):p.error("Native history needs Talemate Python and strict source direction")
     if (a.history_embedding or a.history_layered) and not a.history_python:p.error("History options require --history-python")
+    if a.auto_plan and not (a.quality and a.planner_model and a.critic_model):p.error("Automatic planning requires --quality, planner and critic")
     if a.auto_repair and not (a.critic_model and a.astra_bridge):p.error("Automatic repair requires explicit critic and Astra bridge")
     if not 1024<=a.port<=65535:p.error("Invalid port")
     try:server,worker=commands(a);reviewer=reviewer_command(a);critic=critic_command(a);planner=planner_command(a);world_critic=world_critic_command(a)
@@ -151,7 +154,7 @@ def main():
                 if a.auto_repair:print("Synthetic Astra repair enabled; may consume provider credits.",flush=True)
                 children.append(subprocess.Popen(critic,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))))
             if planner is not None:
-                print("Local planner enabled; proposals require trusted acceptance.",flush=True)
+                print("Local planner enabled; validated plans auto-queue for critic." if a.auto_plan else "Local planner enabled; proposals require trusted acceptance.",flush=True)
                 children.append(subprocess.Popen(planner,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))))
             if world_critic is not None:
                 print("World critic enabled; trusted world approval still required.",flush=True)
