@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 from pathlib import Path
-import time
 
 from core.turns import digest
 from local_web.jobs import Jobs
@@ -123,12 +122,15 @@ def main():
     with process_lock(args.data/"native-review.lock"):
         store=Store(args.data/"chat.sqlite3")
         if store.native_status()["mode"]!="native_rehearsal":parser.error("Synthetic native rehearsal required")
-        last=None
-        while True:
-            status=asyncio.run(advance(store,scene_factory=Scene))
-            if status!=last:print(status,flush=True);last=status
-            if args.once:return
-            time.sleep(1)
+        async def loop():
+            last=None
+            while True:
+                status=await advance(store,scene_factory=Scene)
+                if status!=last:print(status,flush=True);last=status
+                if args.once:return
+                await asyncio.sleep(1)
+        try:asyncio.run(loop())
+        except KeyboardInterrupt:pass
 
 
 if __name__=="__main__":
