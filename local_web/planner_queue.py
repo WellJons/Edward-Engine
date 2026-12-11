@@ -73,14 +73,14 @@ class PlannerQueue:
             if cur.rowcount!=1:raise Conflict("Planner task already completed")
 
 
-def tick(store,profile,*,model_factory):
+def tick(store,profile,*,model_factory,history_selector=None):
     from local_web.native_planner import propose
     from local_web.quality_queue import QualityQueue
     if not store.quality_required():raise Conflict("Strict quality rehearsal required")
     job=Jobs(store).current()
     if job and job["stage"]=="approved":
         from local_web.source_direction import enabled,tick as source_tick
-        if enabled(store):return "source_"+source_tick(store,profile,model_factory=model_factory)
+        if enabled(store):return "source_"+source_tick(store,profile,model_factory=model_factory,history_selector=history_selector)
     if not job or job["stage"]!="narrative_review":return "idle"
     attempt=QualityQueue(store).current()
     if attempt and attempt["stage"]!="repaired":return "critic_active"
@@ -115,12 +115,19 @@ def main():
     p.add_argument("--data",type=Path,required=True)
     p.add_argument("--model",required=True)
     p.add_argument("--once",action="store_true")
+    p.add_argument("--history-python",type=Path)
+    p.add_argument("--history-embedding")
     args=p.parse_args()
     root=Path(__file__).resolve().parents[1]
     if args.data.resolve().is_relative_to(root):p.error("Use private data outside checkout")
     if not (args.data/"chat.sqlite3").is_file():p.error("Existing rehearsal database required")
     store=Store(args.data/"chat.sqlite3")
     if not store.quality_required():p.error("Strict quality rehearsal required")
+    from local_web.source_direction import history_config,configure_history,select_history
+    if args.history_embedding and not args.history_python:p.error("History embedding needs Talemate interpreter")
+    config=history_config(args.history_python,args.history_embedding) if args.history_python else None
+    configure_history(store,config)
+    selector=(lambda ctx:select_history(ctx,config)) if config else None
     profile=installed_profile(args.model,args.model)
     from concordia.contrib.language_models.ollama.ollama_model import OllamaLanguageModel
     import ollama
@@ -135,7 +142,7 @@ def main():
     with process_lock(args.data/"planner-worker.lock"):
         last=None
         while True:
-            status=tick(store,profile,model_factory=Planner)
+            status=tick(store,profile,model_factory=Planner,history_selector=selector)
             if status!=last:print(status,flush=True);last=status
             if args.once:return
             time.sleep(1)
