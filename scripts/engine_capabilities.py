@@ -47,6 +47,8 @@ def main():
     t.add_argument("--out",required=True,type=Path);t.add_argument("--timeout",type=int,default=300)
     t=sub.add_parser("seal-draft",help="Prepare exact inert candidate Git commit after offline unit test; no branch update")
     t.add_argument("--file",required=True,type=Path);t.add_argument("--unit-report",required=True,type=Path);t.add_argument("--out",required=True,type=Path)
+    t=sub.add_parser("retain-draft",help="Retain exact inert candidate in a local Git ref; no branch or runtime change")
+    for flag in ("file","unit-report","candidate","out"):t.add_argument("--"+flag,required=True,type=Path)
     stage=sub.add_parser("stage-initiative",help="Run one existing adapter on a private fixture fork")
     for field in ("selection","base","world-hash","out"):
         stage.add_argument("--"+field,required=True)
@@ -70,18 +72,24 @@ def main():
     elif args.command=="request": result=request(args.need,scope="synthetic")
     elif args.command=="qualify":
         result=qualify(args.capability,scope="synthetic",python=args.python,timeout=args.timeout)
-    elif args.command in ("astra-draft","stage-draft","qualify-draft","seal-draft"):
+    elif args.command in ("astra-draft","stage-draft","qualify-draft","seal-draft","retain-draft"):
         from integrations import engine_maintenance as maintenance
         from scripts.external_engines import ROOT
         source=args.discovery if args.command=="astra-draft" else args.file
         extra=(args.out,args.bridge) if args.command=="astra-draft" else ((args.workspace,) if args.command=="stage-draft" else (args.out,))
-        if args.command=="seal-draft":extra=(*extra,args.unit_report)
+        if args.command in ("seal-draft","retain-draft"):extra=(*extra,args.unit_report)
+        if args.command=="retain-draft":extra=(*extra,args.candidate)
         if any(path.resolve().is_relative_to(ROOT) for path in (source,*extra)):
             parser.error("Use private technical paths outside the running checkout")
         if source.stat().st_size>2*1024*1024:parser.error("Technical package exceeds size limit")
         packet=json.loads(source.read_text(encoding="utf-8-sig"))
         if args.command=="stage-draft":
             result=maintenance.stage(packet,args.workspace)
+        elif args.command=="retain-draft":
+            if args.out.exists() or any(p.stat().st_size>2*1024*1024 for p in (args.unit_report,args.candidate)):parser.error("Use bounded receipts and new output")
+            from local_web.review_console import write_private
+            result=maintenance.retain_candidate(packet,json.loads(args.unit_report.read_text(encoding="utf-8-sig")),json.loads(args.candidate.read_text(encoding="utf-8-sig")))
+            write_private(args.out,result)
         elif args.command=="seal-draft":
             if args.out.exists() or args.unit_report.stat().st_size>2*1024*1024:parser.error("Use a bounded unit receipt and new candidate output")
             from local_web.review_console import write_private
