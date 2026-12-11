@@ -19,7 +19,10 @@ async def test_web_delivery_remains_recipient_only_after_native_restore(persiste
     scene.knowledge_eligibility="perception"
     scene.character_data={n:Character(name=n,is_player=n=="Diagnostic traveler")
                           for n in ("Tarin","Mera","Diagnostic traveler")}
-    kw={"scene":scene,"expected_actor":"Tarin","expected_pair":pair["sha256"],"attest":True}
+    kw={"scene":scene,"expected_actor":"Tarin","expected_pair":pair["sha256"],
+        "expected_world":package["packet"]["world_hash"],"expected_branch":package["packet"]["branch"],"attest":True}
+    with pytest.raises(ValueError):mount(package,**(kw|{"expected_world":"0"*64}))
+    with pytest.raises(ValueError):mount(package,**(kw|{"expected_branch":None}))
     with pytest.raises(ValueError):mount(package,**(kw|{"attest":False}))
     with pytest.raises(ValueError):mount(package,**(kw|{"expected_actor":"Mera"}))
     changed=copy.deepcopy(package);changed["packet"]["reports"][0]["packet"]["actor"]="Mera"
