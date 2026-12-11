@@ -1608,3 +1608,24 @@ and audit. The original Talemate process publishes; a separate Concordia
 child performs model inference. Without the option, manual review remains.
 The extra model requires local installation and time for additional inference.
 See DEVELOPMENT_LOG.md for CI and actual verification boundaries.
+
+
+## 0.25 — optional delegated world review and native installer
+
+With the existing 0.24 strict final reviewer, add `--auto-world` to opt
+into a bounded synthetic second model review of actual changes to the world
+checkpoint. The initial baseline still requires trusted review. Subsequent
+turns must fit the complete delta and full prior visible history in a
+100000-character/600-change budget; a too-large turn stays at manual review.
+Both critics must agree about exactly which events are visible, and the
+second judges each changed native value, every world rule and the autonomous
+control boundary. Unchanged state is not fully projected. Rejection, missing
+judgment, uncertainty, interrupted inference or disagreement is not a pass.
+The archive revalidates the full delta from the exact published base.
+This is experimental synthetic model delegation, not semantic proof,
+real canon activation or a guarantee of fully automatic long sessions.
+
+Use a native Git clone, not the old ZIP release. The existing updater now
+supports `--native` and `--select-native SHA`. The latter changes only
+the selected source pointer; no application or save is rolled back.
+See the root README for Windows installation and version selection.
