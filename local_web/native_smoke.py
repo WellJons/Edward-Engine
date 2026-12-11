@@ -345,6 +345,18 @@ def verify_quality_queue(original):
                 assert "native_adventure" not in prompt
                 return json.dumps(source_plan)
         planner_profile={"fixture":"planner"}
+        import sys
+        from local_web.source_direction import configure_history,history_config,select_history
+        # The timeline configuration must be chosen BEFORE any Chronicle turn.
+        # This fixture is already mid-turn, so test the native selector in a
+        # detached process here; existing legacy source-plan path stays intact.
+        native_config=history_config(sys.executable)
+        native_receipt=select_history(ctx,native_config)
+        assert native_receipt["packet"]["total_sources"]==0
+        assert native_receipt["packet"]["recent"]==[]
+        try:configure_history(store,native_config)
+        except Conflict:pass
+        else:raise AssertionError("Native history enabled mid-timeline")
         assert planner_tick(store,planner_profile,model_factory=SourcePlanner)=="source_ready"
         store=Store(path);jobs=Jobs(store)
         assert planner_tick(store,planner_profile,model_factory=no_world_model)=="source_ready"
