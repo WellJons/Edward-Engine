@@ -62,7 +62,8 @@ class NativePrivateWorldStageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             world.stage(self.root,"second","f"*64,
                         reviewer="Trusted human director")
-        self.assertIsNone(world.verified(self.root,"second"))
+        with self.assertRaisesRegex(ValueError,"awaits independent review"):
+            world.verified(self.root,"second")
         self.assertFalse((self.root/"commits"/("b"*64+".json")).exists())
 
     def test_review_binds_exact_world_only_and_future_player_action_uses_it(self):
@@ -106,6 +107,24 @@ class NativePrivateWorldStageTests(unittest.TestCase):
                 "reviewed_remote_world"]["sha256"])
             self.assertEqual("Inspect the gate.",propose.call_args.args[0])
             self.assertFalse((self.root/"HEAD.json").exists())
+
+    def test_private_inspection_is_exact_ledger_evidence_not_player_output(self):
+        world.stage(self.root,"second","d"*64,reviewer="Trusted independent director")
+        previous={"minute":10,"player":"Ed"}
+        after={"minute":11,"player":"Ed"}
+        events=[{"id":11,"kind":"offscreen_intention","actor":"Oren",
+                 "location_id":"storehouse","text":"Oren delays the transport."}]
+        with patch("integrations.adventure_talemate_checkpoint.native_journal",
+                   side_effect=[(previous,[{"id":10}]),(after,[{"id":10},{"id":11}])]):
+            with patch("integrations.adventure_talemate_checkpoint.match_journal_extension",
+                       return_value=events):
+                inspected=world.inspect(self.root,"second")
+        self.assertTrue(inspected["private"])
+        self.assertFalse(inspected["publication_allowed"])
+        self.assertEqual("original_native_ledger",inspected["source"])
+        self.assertEqual(events[0]["text"],inspected["events"][0]["text"])
+        self.assertEqual("c"*64,inspected["world_sha256"])
+        self.assertFalse((self.root/"HEAD.json").exists())
 
     def test_forgeries_rejected_and_world_does_not_commit_without_real_ed(self):
         world.stage(self.root,"second","d"*64,reviewer="Director")
