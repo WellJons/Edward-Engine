@@ -1590,3 +1590,21 @@ WorldLedger.update_npc_sub_minds. The entire NPC record and council
 component must still match. No relaxed identity rule. f30b118/657374b
 reproduce the late setter and reject mismatched saved copies. Final
 native qualification pending; see DEVELOPMENT_LOG.md.
+
+
+## 0.24 — optional delegated final narrative review
+
+Add `--final-review-model MODEL` to an existing strict synthetic launch with
+`--quality --auto-plan --world-model ... --planner-model ... --critic-model ...`.
+The final reviewer must have a different installed model digest from the
+configured world, planner and primary critic models (aliases do not count).
+This is explicit opt-in to a second independent local model review and
+automatic final **synthetic** publication after a trusted world approval.
+It does not activate canonical play or approve the world itself.
+The second reviewer sees the exact reviewed sources, draft and plan, not the
+first critic's judgments. Failed or interrupted review stops; no silent repeat.
+The existing archive gate verifies the second review receipt during publication
+and audit. The original Talemate process publishes; a separate Concordia
+child performs model inference. Without the option, manual review remains.
+The extra model requires local installation and time for additional inference.
+See DEVELOPMENT_LOG.md for CI and actual verification boundaries.
