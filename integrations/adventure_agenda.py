@@ -145,6 +145,11 @@ def discover(base,*,boundary,scope,factory=None):
                     pass
                 else:
                     options.append(_option("local_initiative",{"actor":actor}))
+                # Individually delivered news may provoke a new independent
+                # native decision; no local or global player broadcast.
+                from integrations.adventure_regional_response import opportunities as regional_response_opportunities
+                for item in regional_response_opportunities(session,scope=scope):
+                    options.append(_option("regional_report_response",item))
                 # Preserve native offscreen crises as private reviewed history.
                 # Reading a macro crisis does not make it known to the player.
                 from integrations.adventure_regional_events import scan_session
@@ -173,6 +178,7 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     from integrations.adventure_formation_travel import stage_arrival
     from integrations.adventure_talemate_progression import prepare
     from integrations.adventure_regional_events import prepare as prepare_region,stage as stage_region
+    from integrations.adventure_regional_response import stage as stage_regional_response
     from integrations.adventure_turn_review import advance_world_step,stage_autonomous
     from scripts.native_session_rehearsal import snapshot,close
     if scope!="synthetic" or not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>256:
@@ -198,6 +204,10 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
         regional=prepare_region(base,scope=scope,factory=factory)
         result=stage_region(base,regional,event_id=args["event_id"],reviewer=reviewer,
             scope=scope,factory=factory)
+    elif kind=="regional_report_response":
+        result=stage_regional_response(base,recipient=args["recipient"],
+            message_id=args["message_id"],report_hash=args["report_hash"],
+            reviewer=reviewer,scope=scope,factory=factory)
     elif kind=="local_initiative":
         session=_session(base,factory)
         try:
@@ -347,7 +357,8 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             approval=payload["hash"]
             approval_record=payload
         else:
-            auto=(payload["packet"]["candidate"] if kind=="commander_initiative"
+            auto=(payload["packet"]["candidate"]
+                  if kind in ("commander_initiative","regional_report_response")
                   else payload["candidate"])
             world=auto["packet"]["world"]
             approved=approve_autonomous(auto,base=current,world_hash=world["sha256"],
