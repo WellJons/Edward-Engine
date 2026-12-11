@@ -297,6 +297,23 @@ class Store:
                 raise Conflict("Use a fresh private data directory for native rehearsal")
             c.execute("INSERT INTO settings(key,value) VALUES('director_mode','native_rehearsal')")
 
+    @staticmethod
+    def _quality_required(c):
+        return c.execute("SELECT 1 FROM settings WHERE key='quality_required' AND value='1'").fetchone() is not None
+
+    def enable_quality(self):
+        """Select strict quality rehearsal before any Chronicle turn."""
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if not self._native_enabled(c):raise Conflict("Enable native rehearsal first")
+            if self._quality_required(c):return
+            if c.execute("SELECT 1 FROM turns WHERE channel='chronicles' LIMIT 1").fetchone():
+                raise Conflict("Quality mode requires a fresh Chronicle timeline")
+            c.execute("INSERT INTO settings(key,value) VALUES('quality_required','1')")
+
+    def quality_required(self):
+        with self.db() as c:return self._quality_required(c)
+
     def native_status(self):
         with self.db() as c:
             enabled=self._native_enabled(c)
@@ -332,6 +349,7 @@ class Store:
                 return {"revision":prior["revision"],"canonical":False}
             request=c.execute("SELECT t.user_text,t.status,n.base_pair,n.base_world FROM turns t JOIN native_requests n ON n.request_id=t.request_id WHERE t.request_id=? AND t.channel='chronicles'",(request_id,)).fetchone()
             if not request or request["status"]!="queued":raise Conflict("No exact pending native request")
+            if self._quality_required(c) and "quality" not in bundle:raise Conflict("Saga quality receipt required")
             self._check_job_bundle(c,request_id,bundle)
             base=c.execute("SELECT private_json FROM native_publications WHERE pair_digest=?",(request["base_pair"],)).fetchone()
             if bool(base)!=bool(request["base_pair"]):raise Conflict("Missing native base")
@@ -349,6 +367,7 @@ class Store:
             if prior:
                 if prior["bundle_digest"]!=ready["bundle_digest"]:raise Conflict("Different publication for completed request")
                 return {"revision":prior["revision"],"canonical":False}
+            if self._quality_required(c) and "quality" not in bundle:raise Conflict("Saga quality receipt required")
             self._check_job_bundle(c,request_id,bundle)
             head=c.execute("SELECT revision,pair_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
             world=c.execute("SELECT revision,digest FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
