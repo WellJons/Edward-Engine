@@ -122,6 +122,8 @@ def audit(path):
             journal_count=len(log);minute=world["minute"]
         from local_web.native_arc_catalog import audit as audit_arcs
         arc_records=audit_arcs(c,previous["pair"]["packet"]["turns"] if previous else [])
+        from local_web.native_preparation import audit as audit_preparations
+        preparation_records=audit_preparations(c)
         has_index=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_archive_turns'").fetchone()
         index=audit_index(c) if has_index else {"indexed_turns":0,"indexed_events":0,"objects":0,"object_bytes":0}
         if normalized and index["indexed_turns"]!=revision:
@@ -143,7 +145,7 @@ def audit(path):
                 "largest_bundle_bytes":largest,"total_private_bundle_bytes":total,
                 "bundle_limit_bytes":MAX_BUNDLE_BYTES},
             "storage":{"normalized_publications":normalized,"manifest_bytes":stored_bytes,"indexed_quality_receipts":quality_rows,
-                "reviewed_summary_records":len(summaries),"reviewed_arc_records":arc_records,**index}}
+                "reviewed_summary_records":len(summaries),"reviewed_arc_records":arc_records,"reviewed_preparation_records":preparation_records,**index}}
 
 
 def verified_backup(source,destination):
