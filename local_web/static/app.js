@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 let channel="chronicles", rows=new Map(), hasMore=false, active=null, status=null, epoch=0;
 let loading=false, submitting=false, authenticated=false, refreshing=false, olderLoading=false;
-const noteDrafts={chronicles:null,sandbox:null};let overview=null,overviewBusy=false,focusMode=false,inspectorOpen=window.innerWidth>1050;
+const noteDrafts={chronicles:null,sandbox:null};let overview=null,overviewBusy=false,overviewAt=0,focusMode=false,inspectorOpen=window.innerWidth>1050;
 const drafts={chronicles:"",sandbox:""}, pending={chronicles:null,sandbox:null};
 const labels={queued:"В очереди",running:"Модель отвечает…",error:"Ошибка",cancelled:"Отменено"};
 const sc=$("scroll");
@@ -129,7 +129,7 @@ async function refresh(first=false){
 async function select(ch){
   if(ch===channel&&!loading)return;
   drafts[channel]=$("text").value;
-  channel=ch;overview=null;
+  channel=ch;overview=null;overviewAt=0;
   $("note-text").value=noteDrafts[ch]?.body||"";epoch++;rows=new Map();hasMore=false;active=null;loading=true;
   $("text").value=drafts[ch];$("feedback").textContent="";
   render();
@@ -248,11 +248,13 @@ function setLayout(){
 }
 function setInspector(open){
   inspectorOpen=open;setLayout();
-  if(open)refreshOverview();
+  if(open)refreshOverview(true);
 }
 $("focus").addEventListener("click",()=>{focusMode=!focusMode;setLayout();});
 $("inspector-toggle").addEventListener("click",()=>setInspector(!inspectorOpen));
 $("inspector-close").addEventListener("click",()=>setInspector(false));
+window.matchMedia("(min-width:1051px)").addEventListener("change",e=>setInspector(e.matches));
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("search-dialog").open&&!$("bookmarks-dialog").open&&window.innerWidth<=1050)setInspector(false);});
 $("empty-notes").addEventListener("click",()=>{setInspector(true);$("note-text").focus();});
 $("empty-archive").addEventListener("click",()=>$("search-open").click());
 document.querySelectorAll("[data-prefix]").forEach(b=>b.addEventListener("click",()=>{
@@ -276,13 +278,13 @@ function updateInspector(){
   for(const [id,key] of [["stat-turns","turns"],["stat-replies","replies"],["stat-bookmarks","bookmarks"],["stat-chars","chars"]])
     $(id).textContent=overview?Number(overview[key]).toLocaleString("ru-RU"):"—";
 }
-async function refreshOverview(){
-  if(!authenticated||overviewBusy)return;
+async function refreshOverview(force=false){
+  if(!authenticated||overviewBusy||(!force&&overview&&Date.now()-overviewAt<10000))return;
   overviewBusy=true;const g=epoch,ch=channel;
   try{
     const data=await api("/api/overview?channel="+ch);
     if(g!==epoch)return;
-    overview=data;const draft=noteDrafts[ch];
+    overview=data;overviewAt=Date.now();const draft=noteDrafts[ch];
     if(!draft||!draft.dirty){noteDrafts[ch]={...data.note,dirty:false};$("note-text").value=data.note.body;}
     else if(draft.revision!==data.note.revision)$("note-state").textContent="Изменено на другом устройстве";
     updateInspector();
@@ -302,7 +304,7 @@ $("note-save").addEventListener("click",async()=>{
     const saved=await api("/api/note",{channel:ch,body:draft.body,revision:draft.revision});
     if(noteDrafts[ch]===draft)noteDrafts[ch]={...saved,dirty:false};
     else noteDrafts[ch]={...noteDrafts[ch],revision:saved.revision};
-    if(g===epoch){$("note-state").textContent="Сохранено";await refreshOverview();}
+    if(g===epoch){$("note-state").textContent="Сохранено";await refreshOverview(true);}
   }catch(e){if(g===epoch)$("note-state").textContent=e.message;}
   finally{$("note-save").disabled=false;}
 });
@@ -313,7 +315,7 @@ async function toggleBookmark(r){
     if(g===epoch){
       const current=rows.get(r.id);
       if(current){rows.set(r.id,{...current,bookmarked:v.bookmarked?1:0});const top=sc.scrollTop;render();sc.scrollTop=top;}
-      refreshOverview();
+      refreshOverview(true);
     }
   }catch(e){if(g===epoch)$("feedback").textContent=e.message;}
 }
@@ -340,7 +342,7 @@ async function loadBookmarks(){
       remove.addEventListener("click",async()=>{
         try{await api("/api/bookmark",{channel:bookmarkChannel,id:r.id,enabled:false});box.remove();
           if(channel===bookmarkChannel&&rows.has(r.id)){rows.set(r.id,{...rows.get(r.id),bookmarked:0});render();}
-          refreshOverview();}catch(e){$("bookmarks-info").textContent=e.message;}
+          refreshOverview(true);}catch(e){$("bookmarks-info").textContent=e.message;}
       });box.append(remove);$("bookmarks-results").append(box);
     }
     if(data.turns.length)bookmarkBefore=data.turns[data.turns.length-1].id;
