@@ -144,5 +144,43 @@ def main():
         finally:
             app.stop.set();app.wake.set();worker.join(5)
             server.shutdown();server.server_close();thread.join()
-    print("Chromium: login, history, load earlier, send, response, reload, search, sandbox, mobile passed.")
+    verify_native_progress(preview)
+    print("Chromium: login, history, load earlier, send, response, reload, search, sandbox, mobile, native progress passed.")
+def verify_native_progress(preview):
+    from local_web.jobs import Jobs
+    with tempfile.TemporaryDirectory() as folder:
+        s=Store(Path(folder)/"chat.sqlite3");s.enable_native()
+        app=App(s,"fixture-password-123")
+        server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        server.app=app;server.lan=False
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        try:
+            with sync_playwright() as p:
+                browser=p.chromium.launch(headless=True)
+                page=browser.new_page(viewport={"width":1280,"height":800})
+                page.goto("http://127.0.0.1:"+str(server.server_port))
+                page.locator("#password").fill("fixture-password-123")
+                page.get_by_role("button",name="Войти в мир").click()
+                expect(page.locator("#app")).to_be_visible()
+                expect(page.locator("#notice")).to_contain_text("Репетиция Concordia")
+                page.locator("#text").fill("Тестовый ход")
+                page.locator("#send").click()
+                expect(page.locator("#director-progress")).to_be_visible()
+                expect(page.locator("#director-stage")).to_contain_text("Обработчик вне сети")
+                jobs=Jobs(s);req=jobs.current()["request_id"]
+                jobs.begin(req,{"fixture":True});jobs.heartbeat("working")
+                expect(page.locator("#director-stage")).to_have_text("Расчёт мира")
+                jobs.move(req,"proposing","world_review",artifact={"private":"SECRET_UI_MARKER"})
+                jobs.heartbeat("world_review")
+                expect(page.locator("#director-stage")).to_have_text("Нужна проверка последствий")
+                expect(page.locator("body")).not_to_contain_text("SECRET_UI_MARKER")
+                if preview:page.screenshot(path=str(Path(preview)/"director.png"),animations="disabled")
+                jobs.heartbeat("configuration_mismatch")
+                expect(page.locator("#director-stage")).to_contain_text("Конфигурация обработчика отличается")
+                page.get_by_role("button",name="Отменить",exact=True).click()
+                expect(page.locator("#director-progress")).to_be_hidden()
+                browser.close()
+        finally:
+            server.shutdown();server.server_close();thread.join()
+
 if __name__=="__main__": main()
