@@ -79,10 +79,14 @@ class NativePrivateStoreTests(unittest.TestCase):
                   "text":{"0":"secret memory"},"embedding":{"0":[0.4,0.6]}})}
         native={"entities":{"Oren":{
             "components":{"context_components":{"__memory__":{"memory_bank":bank}}}}},
-            "game_masters":{"GM":{"components":{}}}}
+            "game_masters":{"GM":{"components":{"context_components":{
+                "__roster_manager__":{"live_entity_states":{
+                    "Mera":{"context_components":{"__memory__":{
+                        "memory_bank":copy.deepcopy(bank)}}}}}}}}}}
         original=copy.deepcopy(native)
         old_process=copy.deepcopy(native)
         old_process["entities"]["Oren"]["components"]["context_components"]["__memory__"]["memory_bank"]["stored_hashes"]=[123456]
+        old_process["game_masters"]["GM"]["components"]["context_components"]["__roster_manager__"]["live_entity_states"]["Mera"]["context_components"]["__memory__"]["memory_bank"]["stored_hashes"]=[654321]
         self.assertEqual(_native_restorable_data(old_process),
                          _native_restorable_data(native,check_rebuilt_hashes=True))
         self.assertEqual(native,original)
