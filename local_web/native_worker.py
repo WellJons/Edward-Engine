@@ -19,7 +19,8 @@ from local_web.jobs import Jobs,sealed
 from local_web.server import process_lock
 
 ROOT=Path(__file__).resolve().parents[1]
-def policy(*,python,model=None,embedding=None,bridge=None,astra_world=False):
+def policy(*,python,model=None,embedding=None,bridge=None,astra_world=False,astra_story_play=False):
+    if astra_story_play and not astra_world:raise ValueError("Story play requires Astra world")
     if (model is None)!=(embedding is None):raise ValueError("Configure both model and embedding, or neither")
     if any(v is not None and (not isinstance(v,str) or not v.strip() or len(v)>200) for v in (model,embedding)):
         raise ValueError("Invalid model configuration")
@@ -29,6 +30,7 @@ def policy(*,python,model=None,embedding=None,bridge=None,astra_world=False):
         "model":model,"embedding":embedding,"narrator":"astra" if bridge else "source_only",
         "bridge":str(Path(bridge).resolve()) if bridge else None,"narrator_style":2}
     if astra_world:config["astra_world"]=True
+    if astra_story_play:config["astra_story_play"]=True
     return config
 
 def propose_local(row,base,config,*,timeout=300,preparation=None):
@@ -66,6 +68,22 @@ def narrative_local(row,base,config,*,source_plan=None):
     context=export_context(row["candidate"],row["approval"],base=base)
     from local_web.fast_play import EVIDENCE,exact_draft
     if config.get("astra_world") and row["approval"]["packet"]["evidence"]==EVIDENCE:
+        if config.get("astra_story_play"):
+            from local_web.astra_narrator import draft_from_context
+            from providers.astra.client import ProviderError,ProviderPending
+            try:
+                return draft_from_context(context,bridge=config["bridge"],style_version=3)
+            except ProviderPending:
+                # The durable drafting timestamp survives a worker restart.
+                # Do not resubmit a different request if a late result arrives.
+                from datetime import datetime,timezone
+                if row.get("stage")!="drafting" or not row.get("updated_at"):
+                    raise
+                elapsed=(datetime.now(timezone.utc)-datetime.fromisoformat(row["updated_at"])).total_seconds()
+                if elapsed<240:raise
+                print("Story prose timeout; publishing unchanged native source.",flush=True)
+            except ProviderError:
+                print("Story prose unavailable; publishing unchanged native source.",flush=True)
         return exact_draft(context)
     if config["narrator"]=="astra":
         from local_web.astra_narrator import draft_from_context
@@ -141,13 +159,14 @@ def main():
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fixture",action="store_true");mode.add_argument("--model");mode.add_argument("--astra-world",action="store_true")
     p.add_argument("--embedding-model");p.add_argument("--astra-bridge",type=Path)
+    p.add_argument("--astra-story-play",action="store_true")
     p.add_argument("--timeout",type=int,default=300);p.add_argument("--once",action="store_true")
     a=p.parse_args()
     if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
     if a.astra_bridge and a.astra_bridge.resolve().is_relative_to(ROOT):p.error("Keep bridge outside checkout")
     if not a.concordia_python.is_file():p.error("Native Python interpreter not found")
     if not 1<=a.timeout<=1800:p.error("Invalid timeout")
-    try:config=policy(python=a.concordia_python,model=a.model,embedding=a.embedding_model,bridge=a.astra_bridge,astra_world=a.astra_world)
+    try:config=policy(python=a.concordia_python,model=a.model,embedding=a.embedding_model,bridge=a.astra_bridge,astra_world=a.astra_world,astra_story_play=a.astra_story_play)
     except ValueError as exc:p.error(str(exc))
     if a.astra_bridge:print("Astra synthetic narrator: shared context, possible credit use. Disable tools in separate test chat.",flush=True)
     with process_lock(a.data/"native-worker.lock"):

@@ -24,6 +24,7 @@ def commands(a):
     elif getattr(a,"astra_world",False):worker.extend(["--astra-world","--timeout","1800"])
     else:worker.append("--fixture")
     if a.astra_bridge:worker.extend(["--astra-bridge",config["bridge"]])
+    if getattr(a,"astra_story_play",False):worker.append("--astra-story-play")
     return server,worker
 
 def reviewer_command(a):
@@ -123,6 +124,7 @@ def main():
     p.add_argument("--lan",action="store_true");p.add_argument("--port",type=int,default=8765)
     p.add_argument("--lan-pin",action="store_true",help="Explicit trusted home LAN: six-digit PIN")
     p.add_argument("--astra-fast-play",action="store_true",help="Synthetic only: publish native foreground text without manual or semantic review")
+    p.add_argument("--astra-story-play",action="store_true",help="Fast synthetic play with one visible-source Astra prose pass; no independent semantic review")
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fixture",action="store_true");mode.add_argument("--model");mode.add_argument("--astra-world",action="store_true",help="Shared Astra native synthetic rehearsal, no local LLM")
     p.add_argument("--embedding-model");p.add_argument("--astra-bridge",type=Path)
@@ -139,6 +141,7 @@ def main():
     p.add_argument("--auto-world",action="store_true",help="Opt into bounded full-delta second model review after a manually approved baseline")
     a=p.parse_args()
     if a.lan_pin and not a.lan:p.error("--lan-pin requires --lan")
+    if a.astra_story_play and not a.astra_fast_play:p.error("--astra-story-play requires --astra-fast-play")
     if a.astra_fast_play and (not a.astra_world or a.quality or a.source_direction or a.world_model or a.planner_model or a.critic_model or a.final_review_model):p.error("Fast play is only for non-strict Astra synthetic rehearsal")
     if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
     if a.astra_world and (not a.astra_bridge or a.embedding_model or a.planner_model or a.critic_model or a.world_model or a.final_review_model or a.history_embedding):p.error("Astra world rehearsal uses shared bridge only; trusted manual review, no local model roles")
@@ -188,7 +191,7 @@ def main():
             children.append(subprocess.Popen(server,cwd=ROOT,env=worker_env(ROOT,{"EDWARD_WEB_PASSWORD":password})))
             children.append(subprocess.Popen(worker,cwd=ROOT,env=worker_env(ROOT)))
             if reviewer is not None:
-                print("Synthetic fast play: native foreground text, no additional model call." if a.astra_fast_play else "Exact-source publication enabled; world review and rewritten prose still require trusted review.",flush=True)
+                print("Synthetic story play: one optional paid prose pass, structural publication only; exact source fallback on provider failure." if a.astra_story_play else "Synthetic fast play: native foreground text, no additional model call." if a.astra_fast_play else "Exact-source publication enabled; world review and rewritten prose still require trusted review.",flush=True)
                 children.append(subprocess.Popen(reviewer,cwd=ROOT,env=worker_env(ROOT)))
             if critic is not None:
                 print("Local critic worker enabled; trusted quality approval still required.",flush=True)

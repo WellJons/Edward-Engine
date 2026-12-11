@@ -13,7 +13,7 @@ from integrations.adventure_talemate_scene import action_text
 from integrations.adventure_narrative_context import export_context,checked_context
 
 def _plan(context,repair=None,source_plan=None,style_version=1):
-    if type(style_version) is not int or style_version not in (1,2):raise ValueError("Unknown immutable narrator style version")
+    if type(style_version) is not int or style_version not in (1,2,3):raise ValueError("Unknown immutable narrator style version")
     p=checked_context(context)
     turn=p["turn"];t=turn["packet"]
     current=[{"id":e["id"],"kind":e["kind"],"text":e["text"]} for e in t["consequences"]]
@@ -52,6 +52,17 @@ def _plan(context,repair=None,source_plan=None,style_version=1):
         "они будут вставлены отдельно. Верни строго JSON {\"blocks\":[{\"id\":1,\"text\":\"текст\"}]}, "
         "ровно по одному блоку для каждого rewrite_only_ids в указанном порядке.\n"
         +json.dumps(payload,ensure_ascii=False,separators=(",",":")))
+    if style_version==3:
+        from providers.astra.native_storycraft import direction,older_visible_echoes
+        view={"turn_hash":turn["hash"],"revision":t["revision"],"viewer":t["viewer"],
+              "consequences":t["consequences"],"recent_history":[{"witnessed":old["packet"]["consequences"]} for old in p["prior"][-3:]]}
+        craft={"direction":direction(view),"earlier_witnessed_encounters":older_visible_echoes(p["prior"],t)}
+        prompt+=("\nРежиссёрская подача: начни с непосредственного изменения, без повторного описания знакомой обстановки. "
+                 "Короткие абзацы, живой ритм, диалог отдельно. В момент опасности не растягивай секунду красивыми метафорами. "
+                 "Не сглаживай сопротивление, угрозу или неудачу. Если действие прервано, покажи именно установленную преграду. "
+                 "Не переписывай реплики NPC и не придумывай недостающие последствия. "
+                 "В русской художественной части называй тестового героя Эд, а не Diagnostic traveler. "
+                 "Следующие акценты — только способы подачи существующих событий, не новые факты:\n"+json.dumps(craft,ensure_ascii=False,separators=(",",":")))
     if t["action"] is None:
         prompt+="\nЭто самостоятельное событие мира. chosen_action=null: Эд не выбирал действия, не описывай его выдуманную реакцию или реплику. Остановись на последнем подтверждённом событии."
     if source_plan is not None:

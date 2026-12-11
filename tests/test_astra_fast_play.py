@@ -48,6 +48,19 @@ class FastPlayTests(unittest.TestCase):
             exact.assert_called_once_with({})
             astra.assert_not_called()
 
+    def test_story_play_calls_existing_narrator_once_and_preserves_exact_fallback(self):
+        from providers.astra.client import ProviderError,ProviderPending
+        row={"candidate":{},"approval":{"packet":{"evidence":EVIDENCE}}}
+        cfg={"astra_world":True,"astra_story_play":True,"narrator":"astra","bridge":"bridge"}
+        with patch("integrations.adventure_narrative_context.export_context",return_value={}),patch("local_web.fast_play.exact_draft",return_value={"fixture":"source"}) as exact,patch("local_web.astra_narrator.draft_from_context",return_value={"fixture":"prose"}) as astra:
+            self.assertEqual(narrative_local(row,None,cfg),{"fixture":"prose"})
+            astra.assert_called_once_with({},bridge="bridge",style_version=3)
+            exact.assert_not_called()
+            astra.side_effect=ProviderPending("pending")
+            with self.assertRaises(ProviderPending):narrative_local(row,None,cfg)
+            astra.side_effect=ProviderError("failed")
+            self.assertEqual(narrative_local(row,None,cfg),{"fixture":"source"})
+
     def test_fast_reviewer_starts_automatically(self):
         a=argparse.Namespace(talemate_python=None,astra_fast_play=True,data=Path("data"))
         with patch("local_web.launch.talemate_python",return_value=Path("python")):

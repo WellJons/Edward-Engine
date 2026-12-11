@@ -20,7 +20,7 @@ class SemanticReviewRequired(ValueError):
     """The source and prose differ; leave the job intact for trusted review."""
 
 
-def source_receipt(row,base):
+def source_receipt(row,base,*,story_play=False):
     """Bind the draft to its approved world and exact previous visible history."""
     from integrations.adventure_narrative_context import export_context,checked_context
     from integrations.adventure_talemate_scene import review_draft
@@ -37,7 +37,18 @@ def source_receipt(row,base):
         "status":"needs_review","world_changed":False,"history_committed":False}
     draft=row["draft"]
     if draft!=expected or digest(draft)!=digest(expected):
-        raise SemanticReviewRequired("Only exact approved source text can be automatically published")
+        if not (story_play and (row.get("policy") or {}).get("astra_story_play") is True
+                and row["approval"]["packet"]["evidence"]==EVIDENCE):
+            raise SemanticReviewRequired("Only exact approved source text can be automatically published")
+        # Explicit synthetic story mode: accept a structurally bound prose
+        # pass, not an independent semantic attestation. NPC blocks stay exact.
+        if not isinstance(draft,dict) or {k:v for k,v in draft.items() if k!="blocks"}!={k:v for k,v in expected.items() if k!="blocks"}:
+            raise SemanticReviewRequired("Story prose changed source envelope")
+        try:
+            return review_draft(turn,draft,reviewed_hash=digest(draft),
+                evidence="Synthetic story play: Astra presentation, source identity and verbatim NPC validation only; no independent semantic review",scope="synthetic")
+        except (ValueError,TypeError,KeyError) as exc:
+            raise SemanticReviewRequired("Story prose failed native source validation") from exc
     return review_draft(turn,draft,reviewed_hash=digest(draft),
         evidence=("Synthetic fast play: exact source, no semantic review" if row["approval"]["packet"]["evidence"]==EVIDENCE else "Automatic exact-source comparison; prior trusted world review; no semantic model approval"),
         scope="synthetic")
@@ -69,7 +80,7 @@ def fixture_reference(turn):
         "people":[],"places":[],"routes":[],"chronology":[]}
 
 
-async def publish_exact(store,request,*,scene_factory):
+async def publish_exact(store,request,*,scene_factory,story_play=False):
     """Use original Talemate archive/restore and existing atomic publication.
 
     A fresh scene is disposable. If a browser cancels, another reviewer
@@ -84,7 +95,7 @@ async def publish_exact(store,request,*,scene_factory):
     if not row or row["request_id"]!=request:
         raise Conflict("No exact pending request")
     base=store.native_base()
-    receipt=source_receipt(row,base)
+    receipt=source_receipt(row,base,story_play=story_play)
     turn=row["approval"]["packet"]["turn"]
     scene=scene_factory()
     viewer=turn["packet"]["viewer"]
@@ -123,7 +134,7 @@ async def advance(store,*,scene_factory,fast_play=False):
     if store.quality_required() or (previous and "quality" in previous):
         return "quality_review_required"
     try:
-        await publish_exact(store,row["request_id"],scene_factory=scene_factory)
+        await publish_exact(store,row["request_id"],scene_factory=scene_factory,story_play=fast_play and (row.get("policy") or {}).get("astra_story_play") is True)
     except SemanticReviewRequired:return "semantic_review_required"
     except Conflict:return "changed"
     return "published"

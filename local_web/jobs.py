@@ -17,8 +17,12 @@ def sealed(value):
     if len(raw.encode("utf-8"))>64*1024*1024:raise ValueError("Private job artifact too large")
     return raw
 def public_job(c):
-    row=c.execute("SELECT j.stage,j.updated_at,j.error_code FROM native_jobs j JOIN turns t ON t.request_id=j.request_id WHERE t.channel='chronicles' AND t.status='queued'").fetchone()
-    return dict(row) if row else None
+    row=c.execute("SELECT j.stage,j.updated_at,j.error_code,j.policy FROM native_jobs j JOIN turns t ON t.request_id=j.request_id WHERE t.channel='chronicles' AND t.status='queued'").fetchone()
+    if not row:return None
+    result=dict(row)
+    config=json.loads(result.pop("policy"))
+    if config.get("astra_story_play"):result["story_play"]=True
+    return result
 
 def public_worker(c):
     row=c.execute("SELECT value FROM settings WHERE key='native_worker_heartbeat'").fetchone()
@@ -35,7 +39,7 @@ class Jobs:
     def current(self):
         with self.store.db() as c:
             if not self.store._native_enabled(c):raise Conflict("Native rehearsal not enabled")
-            r=c.execute("SELECT t.request_id,t.user_text,j.stage,j.policy,j.candidate,j.approval,j.draft,j.error_code FROM turns t JOIN native_requests n ON n.request_id=t.request_id LEFT JOIN native_jobs j ON j.request_id=t.request_id WHERE t.channel='chronicles' AND t.status='queued'").fetchone()
+            r=c.execute("SELECT t.request_id,t.user_text,j.stage,j.policy,j.candidate,j.approval,j.draft,j.error_code,j.updated_at FROM turns t JOIN native_requests n ON n.request_id=t.request_id LEFT JOIN native_jobs j ON j.request_id=t.request_id WHERE t.channel='chronicles' AND t.status='queued'").fetchone()
             if not r:return None
             row=dict(r)
             command=self.store._world_command(c,row["request_id"])

@@ -369,7 +369,7 @@ function updateDirectorProgress(){
   $("director-progress").hidden=!show;
   if(!show)return;
   const stage=job?.stage||"queued";
-  const label={queued:"Запрос в очереди",proposing:"Расчёт мира",retry_proposal:"Повтор расчёта ожидает запуска",world_review:"Нужна проверка последствий",approved:"Мир проверен",drafting:"Подготовка повествования",narrative_review:d.quality_required?"Содержательная проверка сцены":"Нужна проверка текста и публикация",failed:"Обработка остановлена"}[stage]||"Ожидание";
+  const label={queued:"Запрос в очереди",proposing:"Расчёт событий и действий NPC",retry_proposal:"Повтор расчёта ожидает запуска",world_review:job?.story_play?"Подготовка видимых событий":"Нужна проверка последствий",approved:job?.story_play?"События готовы":"Мир проверен",drafting:job?.story_play?"Astra пишет сцену":"Подготовка повествования",narrative_review:job?.story_play?"Сохранение сцены":d.quality_required?"Содержательная проверка сцены":"Нужна проверка текста и публикация",failed:"Обработка остановлена"}[stage]||"Ожидание";
   const detail={proposal_failed:"Расчёт не завершён",proposal_interrupted:"Расчёт прерван при перезапуске",draft_failed:"Черновик не получен",worker_configuration:"Конфигурация изменилась",world_repeat:"Повторён тот же отклонённый расчёт",specialist_review_required:"Требуется отдельная проверка события мира",player_decision_required:"Сейчас необходимо решение Эда"}[job?.error_code];
   const health=d.worker?.state==="configuration_mismatch"?" · Конфигурация обработчика отличается":!d.worker?.online?" · Обработчик вне сети":"";
   const finalLabel=stage==="narrative_review"&&d.delegated_review_job?
