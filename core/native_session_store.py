@@ -78,8 +78,10 @@ def _read(path):
 
 def _atomic_json(path,obj,*,immutable=False):
     """Fsync content, then rename in directory; never expose partial JSON."""
-    if path.is_symlink() or immutable and path.exists():
-        if immutable and path.is_file() and _read(path)==obj:
+    if path.is_symlink():
+        raise ValueError("Session output path cannot be a symbolic link")
+    if immutable and path.exists():
+        if path.is_file() and _read(path)==obj:
             return
         raise ValueError("Refusing to overwrite an existing immutable session record")
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -227,11 +229,8 @@ def commit(root,*,req,action_hash,approval,pair,base_commit):
         or (head is not None and
             data["turns"][:-1]!=head["pair"]["packet"]["turns"])):
         raise ValueError("Paired original world/scene does not extend approved revision")
-    prev=head["pair"]["packet"]["world"] if head else None
-    if approval["packet"]["base"]!=(prev["sha256"] if prev else None) and head is None:
-        # First approval has null base. Later approval binds to the *paired*
-        # session SHA rather than world SHA; handled just below.
-        raise ValueError("Unbound first native turn approval")
+    if head is None and approval["packet"]["base"] is not None:
+        raise ValueError("First native approval cannot have an earlier session base")
     if head and approval["packet"]["base"]!=head["pair"]["sha256"]:
         raise ValueError("Approval did not bind to prior paired state")
     record={"schema":1,"scope":"synthetic","revision":expected,
