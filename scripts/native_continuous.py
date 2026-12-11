@@ -485,13 +485,35 @@ def _astra_draft(root,pair):
     return data
 
 
+def _astra_style_snapshot(directory,pair):
+    """Freeze learning BEFORE the bridge queue, so resumed IDs never drift."""
+    from providers.astra.native_scene import request_id
+    from providers.astra.style_feedback import aggregate,validated_profile
+    path=_astra_file(directory,pair,"draft").with_name(
+        request_id(pair)+".style.json")
+    if path.is_file():
+        source=store._read(path)
+        if (not isinstance(source,dict)
+            or set(source)!={"schema","request","pair_sha256","style"}
+            or source["schema"]!=1 or source["request"]!=request_id(pair)
+            or source["pair_sha256"]!=pair["sha256"]):
+            raise ValueError("Changed Astra preference snapshot")
+        return validated_profile(source["style"])
+    style=aggregate(directory)
+    source={"schema":1,"request":request_id(pair),
+            "pair_sha256":pair["sha256"],"style":style}
+    store._atomic_json(path,source,immutable=True)
+    return style
+
+
 def astra_submit(root,req,bridge,*,client=None):
-    """Only player-reviewed source enters the shared Astra plugin bridge."""
+    """Only approved player-view plus frozen user feedback reaches Astra."""
     from providers.astra.native_scene import submit
     from providers.astra.client import AstraClient
     with store.locked(root) as directory:
         pair=_astra_pair(directory,req)
-    return submit(client or AstraClient(bridge),pair)
+        style=_astra_style_snapshot(directory,pair)
+    return submit(client or AstraClient(bridge),pair,style=style)
 
 
 def astra_collect(root,req,bridge,*,client=None,timeout=0):
@@ -574,6 +596,34 @@ def astra_readout(root,req):
         return readout(pair,receipt)
 
 
+def astra_feedback(root,req,*,rating,chosen):
+    """Record a private immutable style rating ONLY for approved narration.
+
+    This updates no world, NPC, Talemate snapshot, player action or canon.
+    A future first astra-submit samples the compiled fixed-tag preferences.
+    """
+    from providers.astra.native_scene import readout,request_id
+    from providers.astra.style_feedback import feedback,aggregate
+    with store.locked(root) as directory:
+        pair=_astra_pair(directory,req)
+        receipt_path=_astra_file(directory,pair,"approval")
+        if not receipt_path.is_file():
+            raise ValueError("Only independently approved Astra scenes can be rated")
+        readout(pair,store._read(receipt_path))
+        event=feedback(request=request_id(pair),pair_sha256=pair["sha256"],
+                       rating=rating,chosen=chosen)
+        path=receipt_path.with_name(request_id(pair)+".feedback.json")
+        if path.is_file():
+            if store._read(path)!=event:
+                raise ValueError("Feedback for one scene is immutable")
+        else:
+            store._atomic_json(path,event,immutable=True)
+        return {"scope":"synthetic","status":"style_feedback_saved",
+                "request":event["request"],"rating":event["rating"],
+                "tags":event["tags"],"next_style_profile":aggregate(directory),
+                "publication_allowed":False}
+
+
 def astra_status(root,req,bridge):
     """Report Astra queue and human-approval states without any NPC secrets."""
     from providers.astra.native_scene import request_id
@@ -619,7 +669,8 @@ def main():
     t.add_argument("--talemate-python",type=Path,required=True)
     t.add_argument("--timeout",type=int,default=600)
     for name in ("astra-submit","astra-collect","astra-preview",
-                 "astra-approve","astra-readout","astra-health","astra-status"):
+                 "astra-approve","astra-readout","astra-health","astra-status",
+                 "astra-feedback"):
         cmd=sub.add_parser(name)
         if name!="astra-health":
             cmd.add_argument("--request",required=True)
@@ -630,6 +681,9 @@ def main():
         if name=="astra-approve":
             cmd.add_argument("--draft-hash",required=True)
             cmd.add_argument("--evidence",required=True)
+        if name=="astra-feedback":
+            cmd.add_argument("--rating",type=int,required=True,choices=(1,2,4,5))
+            cmd.add_argument("--tag",action="append",required=True)
     args=parser.parse_args()
     if args.command=="status":
         report=_output_current(args.root)
@@ -653,6 +707,9 @@ def main():
             reviewed_hash=args.draft_hash,evidence=args.evidence)
     elif args.command=="astra-readout":
         report=astra_readout(args.root,args.request)
+    elif args.command=="astra-feedback":
+        report=astra_feedback(args.root,args.request,rating=args.rating,
+                              chosen=args.tag)
     elif args.command=="propose":
         report=propose(args.root,args.request,args.action)
     elif args.command=="approve":
