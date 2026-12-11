@@ -38,6 +38,13 @@ class LocalStoreTests(unittest.TestCase):
         self.assertEqual(len(set(ids)),125)
         self.assertEqual(len(new.export("chronicles")),125)
         self.assertEqual(new.page("sandbox")["turns"],[])
+        result=new.search("chronicles","ДЕЙСТВИЕ 0")
+        self.assertEqual([r["user_text"] for r in result["turns"]],["Действие 0"])
+        self.assertEqual(new.search("sandbox","ДЕЙСТВИЕ 0")["turns"],[])
+        matches=new.search("chronicles","черновик")
+        self.assertTrue(matches["has_more"])
+        next_page=new.search("chronicles","черновик",before=matches["turns"][-1]["id"])
+        self.assertFalse({r["id"] for r in matches["turns"]}&{r["id"] for r in next_page["turns"]})
     def test_retry_recovery_and_context_isolation(self):
         canonical=self.s.send("chronicles",rid(),"PRIVATE_CANON")
         self.s.director_reply(canonical["request_id"],"PRIVATE_CANON_REPLY")
@@ -120,6 +127,9 @@ class LocalHttpTests(unittest.TestCase):
         self.assertEqual(self.request("/api/send",body)[0],202)
         self.assertEqual(len(self.store.export("chronicles")),1)
         self.assertEqual(self.request("/api/export?channel=chronicles")[0],200)
+        code,raw,_=self.request("/api/search?channel=chronicles&q=SCRIPT")
+        self.assertEqual(code,200)
+        self.assertEqual(len(json.loads(raw)["turns"]),1)
         self.assertEqual(self.request("/api/logout",{})[0],200)
         self.assertEqual(self.request("/api/history")[0],401)
     def test_worker_real_queue_mock_provider(self):
