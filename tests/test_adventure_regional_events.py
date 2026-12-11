@@ -4,7 +4,7 @@ import json
 import threading
 import unittest
 from core.turns import digest
-from integrations.adventure_regional_events import KIND, PREFIX, scan_session
+from integrations.adventure_regional_events import KIND, PREFIX, _state_key, scan_session
 
 
 class FakeWorld:
@@ -23,7 +23,8 @@ class FakeWorld:
     def retain(self, candidate):
         receipt = candidate | {"minute": self.clock_minutes,
                                "reviewer": "Tested native consequence and independent interpretation"}
-        self.facts[PREFIX + candidate["event_id"]] = digest(receipt)
+        self.facts[_state_key(candidate["polity"], candidate["event_id"])] = (
+            candidate["status"] + ":" + candidate["fingerprint"])
         self.entries.append({"kind": KIND, "actor": "StoryDirector",
                              "text": json.dumps(receipt, sort_keys=True)})
 
@@ -68,6 +69,8 @@ class RegionalEventsTests(unittest.TestCase):
         self.assertEqual([], self.world.entries)
         self.world.retain(one[0])
         self.assertEqual([], self.scan())
+        self.world.entries.clear()  # native 2000-entry log may prune old receipts
+        self.assertEqual([], self.scan())
         self.macro.crises["west"][0]["turns"] = 1
         self.assertEqual([], self.scan())
         self.macro.crises["west"][0]["detail"] = "Food riots began"
@@ -92,7 +95,7 @@ class RegionalEventsTests(unittest.TestCase):
         self.assertEqual(2, len({e["event_id"] for e in events}))
         self.world.retain(events[0])
         self.assertEqual(1, len(self.scan()))
-        self.world.facts[PREFIX + events[0]["event_id"]] = "forged"
+        self.world.facts[_state_key(events[0]["polity"], events[0]["event_id"])] = "forged"
         with self.assertRaises(ValueError):
             self.scan()
 
