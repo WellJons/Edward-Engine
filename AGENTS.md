@@ -31,3 +31,24 @@ content only. Do not move the live story or alter its database during
 development. No invented major player actions. No assumption that a model
 proposal, rumor, or narrative description is a verified fact or world effect.
 The existing project instructions and Notion canon remain authoritative.
+
+## Integration-first freeze (11 December 2026)
+
+The user explicitly stopped repeated implementation of politics, economy,
+military and NPC mechanisms. The repository audit is in
+`docs/repository-audit-2026-12-11.md`, the status summary in
+`STATUS.md`, and the first connected native execution seam in
+`scripts/native_continuous.py` / `docs/native-continuous.md`.
+
+**Default next task order:** fix integration failures, prove full native
+player action -> director review -> source-only Talemate Scene -> paired
+save/restore, add an isolated local narrator and independent semantic
+review, then migrate private canon, then build player-facing LAN client.
+A source archive is not finished narrative prose. A mock/model fixture
+pass is not evidence that real Qwen/Astra can run the true Chronicles.
+Never open live canon on the basis of CI alone.
+
+Do not add a competing politics, economy, memory, clock, narrative, or
+NPC scheduler merely because the previous assistant claimed such a
+feature was missing. Identify and test a specific unreachable native
+capability or failed end-to-end requirement first.
