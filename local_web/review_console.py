@@ -146,11 +146,24 @@ def main():
     se.add_argument("--child",action="append",default=[]);se.add_argument("--out",required=True,type=Path)
     sa=sub.add_parser("summary-accept");sa.add_argument("--file",required=True,type=Path);sa.add_argument("--text-file",required=True,type=Path)
     sa.add_argument("--reviewer",required=True);sa.add_argument("--evidence",required=True);sa.add_argument("--attest-reviewed",action="store_true",required=True)
+    n=sub.add_parser("notice-source");n.add_argument("--actor",required=True);n.add_argument("--session",type=Path);n.add_argument("--out",required=True,type=Path)
     args=parser.parse_args()
-    paths=[args.data]+[getattr(args,k) for k in ("out","file","session","offer","proposal","text_file") if hasattr(args,k)]
+    paths=[args.data]+[getattr(args,k) for k in ("out","file","session","offer","proposal","text_file") if hasattr(args,k) and getattr(args,k) is not None]
     if any(v.resolve().is_relative_to(ROOT) for v in paths):parser.error("Use private paths outside checkout")
     if not (args.data/"chat.sqlite3").is_file():parser.error("Existing rehearsal database required")
     store=Store(args.data/"chat.sqlite3")
+    if args.command=="notice-source":
+        import contextlib
+        from local_web import native_notice
+        session=None
+        if args.session is not None:
+            if args.session.stat().st_size>64*1024*1024:parser.error("Private continuation input exceeds limit")
+            session=json.loads(args.session.read_text(encoding="utf-8-sig"))
+        if args.out.exists():parser.error("Use a new private output")
+        with open(os.devnull,"w",encoding="utf-8") as quiet,contextlib.redirect_stdout(quiet):
+            result=native_notice.export(store,actor=args.actor,session=session)
+        write_private(args.out,result)
+        print(json.dumps({"status":"delivered_reports_exported","reports":len(result["packet"]["reports"]),"canonical":False,"publication_allowed":False}));return
     if args.command.startswith("continue-"):
         from local_web import native_continuation as continuation
         import contextlib,sys
