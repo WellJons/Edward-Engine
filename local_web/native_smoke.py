@@ -91,7 +91,8 @@ def verify_quality_publication(first_bundle,second_bundle):
 
     The semantic judgments are fixtures, not a qualified critic or live canon.
     """
-    from local_web.native_quality import build_brief
+    from local_web.native_quality import build_brief,assess_pending,bound_judgment
+    from local_web.jobs import Jobs
     from integrations.adventure_scene_quality import review,prepare,CRITERIA
     from integrations.adventure_narrative_context import export_context
     with tempfile.TemporaryDirectory() as folder:
@@ -130,7 +131,29 @@ def verify_quality_publication(first_bundle,second_bundle):
             assert brief["packet"]["previous_pressure"]==entry
             if revision==2:assert brief["packet"]["recent_modes"]==["investigation"]
             kw=judgment(brief,entry)
+            jobs=Jobs(store)
+            assert jobs.begin(request,{"scope":"synthetic","fixture":True})
+            jobs.move(request,"proposing","world_review",artifact=bundle["candidate"])
+            jobs.approve(request,bundle["approval"])
+            jobs.move(request,"approved","drafting")
+            jobs.move(request,"drafting","narrative_review",artifact=draft)
+            submission={"brief_hash":brief["hash"],"draft_hash":digest(draft),"judgment":kw}
+            assert bound_judgment(jobs.current(),brief,submission)==kw
+            try:bound_judgment(jobs.current(),brief,submission|{"draft_hash":"changed"})
+            except ValueError:pass
+            else:raise AssertionError("Stale prose judgment accepted")
             bad=copy.deepcopy(kw);bad["assessment"]["causality"]["verdict"]="fail"
+            class Critic:
+                def sample_text(self,prompt,**kwargs):
+                    assert "REMOTE_PRIVATE_SESSION_478" not in prompt
+                    assert "native_adventure" not in prompt
+                    return json.dumps({"brief_hash":brief["hash"],"draft_hash":digest(draft),
+                        "assessment":bad["assessment"],"witness_performance":[]})
+            report=assess_pending(store,request,inputs,
+                {"direction":kw["direction"],"continuity":kw["continuity"]},model=Critic())
+            assert report["proposal"]["packet"]["status"]=="model_rejected"
+            assert report["proposal"]["packet"]["publication_allowed"] is False
+            assert store.native_base()==base and jobs.current()["stage"]=="narrative_review"
             assert review(context,brief,draft,**bad)["status"]=="rejected"
             receipt=review(context,brief,draft,**kw)
             bundle["narrative"]=receipt["packet"]["native_review"]
