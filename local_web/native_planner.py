@@ -19,8 +19,8 @@ def snapshot(store,request):
     context=export_context(row["candidate"],row["approval"],base=previous["pair"] if previous else None)
     world=row["candidate"]["packet"]["world"]
     from contextlib import closing
-    with closing(store.iter_native_history(expected_head=head)) as history:
-        evidence=inventory(context,world,history)
+    with closing(store.iter_native_quality(prior=context["packet"]["prior"],expected_head=head)) as history:
+        evidence=inventory(context,world,history,indexed=True)
     return row,context,world,previous,evidence
 
 
