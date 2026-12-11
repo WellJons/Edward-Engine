@@ -91,7 +91,7 @@ class NativeAstraDurabilityTests(unittest.TestCase):
         with patch.object(runner,"_astra_pair",return_value=earlier):
             runner.astra_submit(self.root,"first","unused",client=self.client)
         self.assertEqual(2,len(self.client.sent))
-        prompts=[json.loads(item[0].rsplit("\\n",1)[-1])
+        prompts=[json.loads(item[0].rsplit("\n",1)[-1])
                  for item in self.client.sent.values()]
         adapted=[view for view in prompts if "style_feedback" in view]
         self.assertEqual(1,len(adapted))
