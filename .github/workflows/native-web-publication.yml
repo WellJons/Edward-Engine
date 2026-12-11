@@ -15,6 +15,9 @@ on:
       - scripts/native_continuation_rehearsal.py
       - scripts/native_mixed_restore.py
       - tests/native_talemate_mixed_session.py
+      - tests/native_talemate_web_arcs.py
+      - local_web/native_arc_catalog.py
+      - integrations/adventure_talemate_arcs.py
       - integrations/adventure_talemate_scene.py
       - local_web/native_notice.py
       - tests/native_talemate_web_notice.py
@@ -110,3 +113,10 @@ jobs:
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_mixed_session.py
       - name: Resume actual human action from mixed native archive
         run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_mixed_restore --input "${{ runner.temp }}/mixed-pair.json" --out "${{ runner.temp }}/mixed-next.json"
+      - name: Native private conditional arc ledger and replay
+        working-directory: vendor/talemate
+        env:
+          EDWARD_CONTINUATION_DB: "${{ runner.temp }}/continuation.sqlite3"
+        run: |
+          cp ../../tests/native_talemate_web_arcs.py tests/prompts/test_edward_web_arcs.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_web_arcs.py
