@@ -112,9 +112,10 @@ def _verify(root,req,*,required):
         return None
     staged=_candidate(raw,head,req)
     if approval is None:
-        if required:
-            raise ValueError("Remote world step not independently approved")
-        return None
+        # Never quietly ignore a previously staged autonomous event and
+        # replay the next human turn against the earlier world. A pending
+        # review must explicitly finish or be rejected by an operator.
+        raise ValueError("Remote NPC world step awaits independent review")
     from integrations.adventure_turn_review import approve_autonomous
     a=approval
     if (not isinstance(a,dict)
@@ -190,6 +191,37 @@ def stage(root,req,choice,*,reviewer):
         return {"scope":"synthetic","status":"needs_world_review","request":req,
                 "candidate_hash":raw["sha256"],
                 "world_sha256":selected["packet"]["world"]["sha256"],
+                "publication_allowed":False}
+
+
+def inspect(root,req):
+    """Trusted local director-only evidence for ONE original staged NPC step.
+
+    Event text may include remote secrets: never put this report in a
+    user-facing readout or the SHARED Astra bridge. No world mutation.
+    """
+    from integrations.adventure_talemate_checkpoint import (
+        native_journal,match_journal_extension)
+    req=store.request_id(req)
+    with store.locked(root) as directory:
+        head,base=_old_world(directory)
+        raw=_read(directory,req,"world-candidate")
+        if raw is None:
+            raise ValueError("No matching staged native world step")
+        staged=_candidate(raw,head,req)
+        world=staged["packet"]["world"]
+        old,old_log=native_journal(base)
+        new,new_log=native_journal(world)
+        added=match_journal_extension(old_log,new_log)
+        return {"scope":"synthetic","status":"private_world_review_only",
+                "request":req,"candidate_hash":raw["sha256"],
+                "world_sha256":world["sha256"],"actor":raw["proposal"][
+                    "packet"]["result"]["step"]["actor"],
+                "minute_before":old["minute"],"minute_after":new["minute"],
+                "events":[{"id":e["id"],"kind":e["kind"],
+                           "actor":e["actor"],"location_id":e.get("location_id"),
+                           "text":e["text"]} for e in added],
+                "source":"original_native_ledger","private":True,
                 "publication_allowed":False}
 
 
