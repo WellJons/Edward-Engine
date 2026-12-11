@@ -8,6 +8,10 @@ def main():
     p.add_argument("--data",type=Path,default=Path.home()/".edward-local")
     sub=p.add_subparsers(dest="command",required=True)
     sub.add_parser("pending")
+    sub.add_parser("native-enable")
+    sub.add_parser("native-status")
+    n=sub.add_parser("native-base");n.add_argument("--out",required=True,type=Path)
+    n=sub.add_parser("native-publish");n.add_argument("--request",required=True);n.add_argument("--file",required=True,type=Path)
     sub.add_parser("world-status")
     w=sub.add_parser("world-install");w.add_argument("--file",required=True,type=Path);w.add_argument("--expected",required=True,help="Current public reference digest, or none for first import")
     b=sub.add_parser("backup"); b.add_argument("--out",type=Path,required=True)
@@ -17,6 +21,24 @@ def main():
     if a.data.resolve().is_relative_to(Path(__file__).resolve().parents[1]): p.error("Data must be outside repository")
     s=Store(a.data/"chat.sqlite3")
     if a.command=="pending": print(json.dumps(s.page("chronicles")["active"],ensure_ascii=False))
+    elif a.command=="native-enable":
+        s.enable_native();print(json.dumps(s.native_status()))
+    elif a.command=="native-status":print(json.dumps(s.native_status()))
+    elif a.command=="native-base":
+        if a.out.resolve().is_relative_to(Path(__file__).resolve().parents[1]):p.error("Use private output outside repository")
+        base=s.native_base()
+        if base is None:print("No approved native base yet.")
+        else:
+            import os
+            raw=json.dumps(base,ensure_ascii=False,allow_nan=False).encode("utf-8")
+            a.out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+            fd=os.open(a.out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+            with os.fdopen(fd,"wb") as f:f.write(raw)
+            print("Private native base exported.")
+    elif a.command=="native-publish":
+        if a.file.resolve().is_relative_to(Path(__file__).resolve().parents[1]):p.error("Use private reviewed bundle outside repository")
+        if a.file.stat().st_size>64*1024*1024:p.error("Bundle too large")
+        print(json.dumps(s.native_publish(a.request,json.loads(a.file.read_text(encoding="utf-8-sig")))))
     elif a.command=="world-status":
         world=s.world_reference()
         print(json.dumps({"digest":world["digest"],"revision":world["reference"]["revision"]} if world else None))
