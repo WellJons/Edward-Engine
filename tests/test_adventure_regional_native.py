@@ -1,4 +1,5 @@
 """Pinned native Deep Time -> private Adventure ledger -> director agenda."""
+import copy
 import os
 import unittest
 
@@ -18,7 +19,7 @@ class RegionalNativeTests(unittest.TestCase):
             polity = sorted(macro._context.planet.civ.polities)[0]
             macro._context.planet.civ.polities[polity].food_ratio = 0.6
             base = snapshot(session)
-            before = snapshot(session)
+            before = copy.deepcopy(base)
             private = prepare(base, scope="synthetic")
             matching = [e for e in private["packet"]["events"] if e["polity"] == polity]
             self.assertTrue(matching)
