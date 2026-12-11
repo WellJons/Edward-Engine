@@ -1,0 +1,88 @@
+"""Bounded original Concordia model adapter for the shared Astra test bridge.
+
+Synthetic fixture only. No private/canonical scope, isolation claim, automatic
+approval, or hidden fallback. Native hash memory needs no embedding server.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import threading
+from providers.astra.client import AstraClient,ProviderError
+
+MODE="astra_shared_synthetic"
+CALL_BUDGET=32
+MAX_PROMPT=40000
+
+def profile(bridge,*,client=None):
+    client=client or AstraClient(bridge)
+    health=client.bridge_health()
+    if health.get("status")!="connected":
+        raise ProviderError("Astra bridge is not ready")
+    version=health.get("protocol_version")
+    if version!="0.2.0" or health.get("isolated_context") is not False:
+        raise ProviderError("Unsupported shared Astra bridge profile")
+    return {"mode":MODE,"bridge_digest":hashlib.sha256(str(Path(bridge).resolve()).encode("utf-8")).hexdigest(),
+            "protocol_version":version,"isolated_context":False,
+            "embedding":"native_hash64_seed0","call_budget":CALL_BUDGET}
+
+class BoundedBridge:
+    def __init__(self,client,request,*,scope):
+        if scope!="synthetic" or not isinstance(request,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",request):
+            raise ProviderError("Only a named synthetic rehearsal is allowed")
+        self.client=client
+        self.prefix="asw-"+hashlib.sha256(request.encode()).hexdigest()[:16]+"-"
+        self.lock=threading.Lock()
+
+    def ask(self,prompt,*,kind,limit):
+        if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>MAX_PROMPT:
+            raise ProviderError("Native Astra prompt exceeds diagnostic bound")
+        if type(limit) is not int or not 1<=limit<=5000:
+            raise ProviderError("Invalid native output budget")
+        text=("Техническая симуляция вымышленного мира, не канон. Не вызывай инструменты. "
+              "Используй только контекст текущего запроса; не переноси сведения предыдущих запросов. "
+              "Выполни указанную задачу, соблюдай требуемый формат и перспективу. "
+              "Возвращай только результат, без рассуждений о задании. "
+              f"Ориентировочный предел ответа: {limit} токенов.\n"+prompt)
+        ident=self.prefix+hashlib.sha256((kind+"\n"+text).encode("utf-8")).hexdigest()[:40]
+        # Serialise native component calls against the plugin's sequential queue.
+        # Existing immutable IDs can be resumed; budget also counts prior markers.
+        with self.lock:
+            seen=list(self.client.requests.glob(self.prefix+"*.json"))
+            if not any(p.stem==ident for p in seen) and len(seen)>=CALL_BUDGET:
+                raise ProviderError("Native Astra request budget exhausted; no automatic continuation")
+            self.client.submit(ident,text,scope="synthetic")
+            answer=self.client.result(ident,timeout=200)["text"].strip()
+            if not answer or len(answer)>min(60000,12*limit):
+                raise ProviderError("Native Astra answer exceeds diagnostic bound")
+            return answer
+
+def make_model(bridge,request,*,scope="synthetic",client=None):
+    from concordia.language_model import language_model
+    client=client or AstraClient(bridge)
+    transport=BoundedBridge(client,request,scope=scope)
+    class SharedAstra(language_model.LanguageModel):
+        def sample_text(self,prompt,*,max_tokens=5000,terminators=(),temperature=0.5,
+                        top_p=0.95,top_k=64,timeout=-1,seed=None):
+            limit=min(max_tokens,1024)
+            result=transport.ask(prompt,kind="text",limit=limit)
+            for stop in terminators:
+                if stop and stop in result:result=result.split(stop,1)[0]
+            if not result.strip():raise ProviderError("Empty native Astra completion")
+            return result
+        def sample_choice(self,prompt,responses,*,seed=None):
+            choices=list(responses)
+            if not choices or any(not isinstance(v,str) or not v for v in choices):
+                raise ProviderError("Missing native choices")
+            instruction=prompt+'\nReturn only JSON {"choice": integer index}, select exactly one option:\n'+json.dumps(choices,ensure_ascii=False)
+            raw=transport.ask(instruction,kind="choice",limit=128)
+            if raw.startswith("\x60\x60\x60json\n") and raw.endswith("\n\x60\x60\x60"):raw=raw[8:-4]
+            try:answer=json.loads(raw)
+            except ValueError as exc:raise language_model.InvalidResponseError("Invalid Astra choice JSON") from exc
+            if not isinstance(answer,dict) or set(answer)!={"choice"} or type(answer["choice"]) is not int or not 0<=answer["choice"]<len(choices):
+                raise language_model.InvalidResponseError("Invalid Astra choice; no fallback action")
+            i=answer["choice"]
+            return i,choices[i],{}
+    return SharedAstra()

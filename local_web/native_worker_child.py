@@ -10,14 +10,17 @@ def main():
     p.add_argument("--input",required=True,type=Path);p.add_argument("--out",required=True,type=Path)
     a=p.parse_args()
     request=json.loads(a.input.read_text(encoding="utf-8"))
-    if set(request)-{"preparation"}!={"action","base","model","embedding_model"}:raise ValueError("Invalid local proposal input")
+    if set(request)-{"preparation","astra_bridge","astra_request"}!={"action","base","model","embedding_model"}:raise ValueError("Invalid local proposal input")
+    if ("astra_bridge" in request)!=("astra_request" in request):raise ValueError("Incomplete Astra request")
     if request["action"] is None:
+        if request.get("astra_bridge"):
+            write_new(a.out,{"proposal_blocked":"specialist_review_required"});return
         try:
             result=propose_world(base=request["base"],preparation=request.get("preparation"),model_name=request["model"],embedding_model=request["embedding_model"])
         except WorldContinuationRequiresReview as exc:
             # Never include private actor names, agenda details or prompts.
             write_new(a.out,{"proposal_blocked":exc.code});return
-    else:result=propose(request["action"],base=request["base"],model_name=request["model"],embedding_model=request["embedding_model"],preparation=request.get("preparation"))
+    else:result=propose(request["action"],base=request["base"],model_name=request["model"],embedding_model=request["embedding_model"],preparation=request.get("preparation"),**({"astra_bridge":request["astra_bridge"],"astra_request":request["astra_request"]} if "astra_bridge" in request else {}))
     if request.get("preparation") is not None:
         from integrations.adventure_preparation import verify_native_memory
         verify_native_memory(request["base"],request["preparation"],result["packet"]["world"])

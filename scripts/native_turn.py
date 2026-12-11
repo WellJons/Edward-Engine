@@ -20,13 +20,20 @@ from scripts.native_session_rehearsal import initial,factory,close,snapshot
 
 
 def propose(action,*,base=None,model_name=None,embedding_model=None,destination=None,preparation=None,
-            reviewed_remote_world=None):
+            reviewed_remote_world=None,astra_bridge=None,astra_request=None):
     if not isinstance(action,str) or not action.strip() or len(action)>16000:
         raise ValueError("Explicit nonempty human action required")
     if (model_name is None)!=(embedding_model is None):
         raise ValueError("Model and embedding must be configured together")
     from integrations.concordia_local import installed_profile,factories
-    profile={"mode":"fixture"} if model_name is None else installed_profile(model_name,embedding_model)
+    if astra_bridge is not None:
+        if model_name is not None or not astra_request or preparation is not None or reviewed_remote_world is not None:
+            raise ValueError("Astra rehearsal requires exclusive synthetic provider and no private preparations")
+        from providers.astra.native_model import profile as astra_profile,make_model
+        profile=astra_profile(astra_bridge)
+    else:
+        if astra_request is not None:raise ValueError("Unexpected Astra request")
+        profile={"mode":"fixture"} if model_name is None else installed_profile(model_name,embedding_model)
     model=embedder=None
     actions=[action]
     old=validate_session(base) if base is not None else None
@@ -37,6 +44,10 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
     if model_name is not None:
         models,embedders=factories(model_name,embedding_model)
         model,embedder=models("diagnostic-world"),embedders("diagnostic-world")
+    if astra_bridge is not None:
+        model=make_model(astra_bridge,astra_request,scope="synthetic")
+        from examples.adventure.adventure_prefab import default_embedder
+        embedder=default_embedder
     if preparation is not None and reviewed_remote_world is not None:
         raise ValueError("Combine private preparations and remote preludes only after explicit qualification")
     if reviewed_remote_world is not None:

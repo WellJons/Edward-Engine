@@ -43,6 +43,13 @@ def model_profile(world_packet):
     p=world_packet.get("diagnostic_model_profile")
     if mode=="fixture" and (p is None or p=={"mode":"fixture"}):
         return {"mode":"fixture"}
+    if mode=="astra_shared_synthetic":
+        if (not isinstance(p,dict) or set(p)!={"mode","bridge_digest","protocol_version","isolated_context","embedding","call_budget"}
+            or p["mode"]!=mode or p["protocol_version"]!="0.2.0" or p["isolated_context"] is not False
+            or p["embedding"]!="native_hash64_seed0" or type(p["call_budget"]) is not int or p["call_budget"]!=32
+            or not isinstance(p["bridge_digest"],str) or not re.fullmatch(r"[a-f0-9]{64}",p["bridge_digest"])):
+            raise ValueError("Invalid shared Astra synthetic profile")
+        return p
     if (mode!="local_ollama" or not isinstance(p,dict)
         or set(p)!={"mode","endpoint","model","model_digest","embedding_model","embedding_digest"}
         or p["mode"]!=mode

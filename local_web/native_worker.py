@@ -19,13 +19,17 @@ from local_web.jobs import Jobs,sealed
 from local_web.server import process_lock
 
 ROOT=Path(__file__).resolve().parents[1]
-def policy(*,python,model=None,embedding=None,bridge=None):
+def policy(*,python,model=None,embedding=None,bridge=None,astra_world=False):
     if (model is None)!=(embedding is None):raise ValueError("Configure both model and embedding, or neither")
     if any(v is not None and (not isinstance(v,str) or not v.strip() or len(v)>200) for v in (model,embedding)):
         raise ValueError("Invalid model configuration")
-    return {"schema":1,"scope":"synthetic","python":str(Path(python).absolute()),
+    if astra_world and (not bridge or model is not None or embedding is not None):
+        raise ValueError("Astra world requires the bridge and no local model")
+    config={"schema":1,"scope":"synthetic","python":str(Path(python).absolute()),
         "model":model,"embedding":embedding,"narrator":"astra" if bridge else "source_only",
         "bridge":str(Path(bridge).resolve()) if bridge else None,"narrator_style":2}
+    if astra_world:config["astra_world"]=True
+    return config
 
 def propose_local(row,base,config,*,timeout=300,preparation=None):
     from scripts.native_session import worker_env
@@ -36,6 +40,9 @@ def propose_local(row,base,config,*,timeout=300,preparation=None):
     with tempfile.TemporaryDirectory(prefix="edward-web-proposal-") as directory:
         folder=Path(directory);inp=folder/"input.json";out=folder/"candidate.json"
         request={"action":action,"base":base,"model":config["model"],"embedding_model":config["embedding"]}
+        if config.get("astra_world"):
+            request["astra_bridge"]=config["bridge"]
+            request["astra_request"]=row["request_id"]
         if preparation is not None:request["preparation"]=preparation
         inp.write_text(sealed(request),encoding="utf-8")
         env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))
@@ -124,7 +131,7 @@ def main():
     p.add_argument("--data",type=Path,default=Path.home()/".edward-local")
     p.add_argument("--concordia-python",type=Path,required=True)
     mode=p.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--fixture",action="store_true");mode.add_argument("--model")
+    mode.add_argument("--fixture",action="store_true");mode.add_argument("--model");mode.add_argument("--astra-world",action="store_true")
     p.add_argument("--embedding-model");p.add_argument("--astra-bridge",type=Path)
     p.add_argument("--timeout",type=int,default=300);p.add_argument("--once",action="store_true")
     a=p.parse_args()
@@ -132,7 +139,7 @@ def main():
     if a.astra_bridge and a.astra_bridge.resolve().is_relative_to(ROOT):p.error("Keep bridge outside checkout")
     if not a.concordia_python.is_file():p.error("Native Python interpreter not found")
     if not 1<=a.timeout<=1800:p.error("Invalid timeout")
-    try:config=policy(python=a.concordia_python,model=a.model,embedding=a.embedding_model,bridge=a.astra_bridge)
+    try:config=policy(python=a.concordia_python,model=a.model,embedding=a.embedding_model,bridge=a.astra_bridge,astra_world=a.astra_world)
     except ValueError as exc:p.error(str(exc))
     if a.astra_bridge:print("Astra synthetic narrator: shared context, possible credit use. Disable tools in separate test chat.",flush=True)
     with process_lock(a.data/"native-worker.lock"):
