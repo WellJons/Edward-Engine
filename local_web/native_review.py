@@ -75,7 +75,7 @@ async def publish_exact(store,request,*,scene_factory):
     the stale result. No intermediate state becomes visible.
     """
     from integrations.adventure_turn_review import archive_candidate
-    from integrations.adventure_talemate_checkpoint import restore_native_session
+    from integrations.adventure_talemate_checkpoint import restore_native_session,next_segment
     from talemate.character import Character
     jobs=Jobs(store);row=jobs.current()
     if not row or row["request_id"]!=request:
@@ -85,7 +85,8 @@ async def publish_exact(store,request,*,scene_factory):
     turn=row["approval"]["packet"]["turn"]
     scene=scene_factory()
     viewer=turn["packet"]["viewer"]
-    if base is None:
+    _,rollover=next_segment(base)
+    if base is None or rollover:
         scene.knowledge_eligibility="perception"
         scene.name="Exact-source web rehearsal"
         scene.project_name="exact_source_web_rehearsal"
