@@ -89,8 +89,14 @@ def _same_native_checkpoint(actual, sealed):
     # fully stateful comparator. Every other original world field remains
     # byte-for-byte identical; never suppress a changed economic/world fact.
     canonical["packet"]["macro"]=copy.deepcopy(actual_macro)
-    canonical["sha256"]=_digest(canonical["packet"])
-    return actual==canonical
+    # Each original envelope must authenticate its own EXACT bytes. The
+    # native TopicBus normalizes a retained timestamp from int to float on
+    # JSON restore; 11 and 11.0 represent the same original clock reading,
+    # but produce different SHA strings. Compare semantically equivalent
+    # original packets only AFTER independently verifying both real hashes.
+    return (actual.get("sha256")==_digest(actual["packet"])
+            and sealed.get("sha256")==_digest(sealed["packet"])
+            and actual["packet"]==canonical["packet"])
 
 
 def _pending(root,req):
