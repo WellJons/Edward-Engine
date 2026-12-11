@@ -209,6 +209,7 @@ jobs:
           EDWARD_REQUIRE_NATIVE_CAST: "1"
           EDWARD_REQUIRE_NATIVE_REMOTE: "1"
           EDWARD_REQUIRE_NATIVE_POLITICS: "1"
+          EDWARD_REQUIRE_NATIVE_ECONOMY: "1"
           EDWARD_REQUIRE_REGIONAL_RESPONSE: "1"
           EDWARD_REQUIRE_REGIONAL_CRISIS: "1"
           PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
@@ -220,6 +221,7 @@ jobs:
           python -m unittest discover -s tests -p test_adventure_regional_response_native.py -v
           python -m unittest discover -s tests -p test_adventure_world_initiative_native.py -v
           python -m unittest discover -s tests -p test_adventure_political_initiative_native.py -v
+          python -m unittest discover -s tests -p test_adventure_economy_politics_native.py -v
           python -m unittest discover -s tests -p test_adventure_macro_treaty_native.py -v
           python -m unittest discover -s tests -p test_adventure_offscreen_development_native.py -v
           python -m unittest discover -s tests -p test_adventure_world_clock_native.py -v
