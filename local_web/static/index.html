@@ -7,6 +7,7 @@
   <title>Хроники Эдварда — личный архив</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
+  <script src="/world.js" defer></script>
 </head>
 <body>
   <section id="login" class="login">
@@ -32,18 +33,21 @@
         <button id="chronicles" class="nav-item selected" aria-current="page"><span class="nav-icon">◇</span><span>Летопись<span class="nav-sub">Постоянный чат истории</span></span></button>
         <button id="sandbox" class="nav-item"><span class="nav-icon">⌘</span><span>Песочница<span class="nav-sub">Astra / локальная модель</span></span></button>
       </nav>
+      <p class="section-label atlas-label">МИР ХРОНИК</p>
+      <nav class="atlas-nav" aria-label="Сведения о мире"><button type="button" class="nav-item" data-world-tab="map"><span class="nav-icon">⌖</span>Атлас</button><button type="button" class="nav-item" data-world-tab="people"><span class="nav-icon">♙</span>Персонажи</button><button type="button" class="nav-item" data-world-tab="chronology"><span class="nav-icon">◷</span>Хронология</button><button type="button" class="nav-item" data-world-tab="hero"><span class="nav-icon">◇</span>Эдвард</button></nav>
       <div class="side-bottom">
         <div class="status-card"><span class="dot"></span><span>Локальный архив<br><small>SQLite · сохранение на диск</small></span></div>
         <button id="bookmarks-open" class="quiet">☆ Избранное</button>
         <button id="search-open" class="quiet">⌕ Поиск</button>
         <button id="export" class="quiet">↓ Экспорт истории</button>
+        <button id="settings-open" class="quiet">⚙ Оформление</button>
         <button id="logout" class="quiet">Выйти</button>
       </div>
     </aside>
     <main class="main">
       <header class="topbar">
         <div><p class="eyebrow">НЕПРЕРЫВНАЯ ИСТОРИЯ</p><h1 id="heading">Летопись</h1></div>
-        <div class="top-actions"><span id="connection" class="connection" role="status">Подключение…</span><button id="focus" type="button" class="icon-button" title="Режим чтения" aria-label="Режим чтения" aria-pressed="false">◫</button><button id="inspector-toggle" type="button" class="icon-button" title="Панель мира" aria-label="Панель мира" aria-expanded="false">☷</button></div>
+        <div class="top-actions"><span id="connection" class="connection" role="status">Подключение…</span><button id="world-open" type="button" class="icon-button" title="Атлас мира" aria-label="Атлас мира">⌖</button><button id="focus" type="button" class="icon-button" title="Режим чтения" aria-label="Режим чтения" aria-pressed="false">◫</button><button id="inspector-toggle" type="button" class="icon-button" title="Панель мира" aria-label="Панель мира" aria-expanded="false">☷</button></div>
       </header>
       <div id="notice" class="notice"><strong>Режиссёрский контур пока не подключён.</strong> Действия сохраняются в очереди; канон не меняется.</div>
       <section id="scroll" class="scroll" aria-label="История переписки">
@@ -72,7 +76,7 @@
     </main>
     <aside id="inspector" class="inspector" aria-label="Панель мира">
       <div class="inspector-head"><div><p class="eyebrow">ЗА ПРЕДЕЛАМИ СЦЕНЫ</p><h2>Панель мира</h2></div><button id="inspector-close" class="icon-button" type="button" aria-label="Закрыть панель">×</button></div>
-      <section class="world-card scene-card"><p class="eyebrow">ТЕКУЩАЯ СЦЕНА</p><div class="scene-orb" aria-hidden="true">◈</div><h3>Ожидание режиссёра</h3><p class="muted">Дата мира, место и видимые участники появятся после подключения подтверждённого сохранения.</p><span class="mini-tag">Канон не подключён</span></section>
+      <section class="world-card scene-card"><p class="eyebrow">ТЕКУЩАЯ СЦЕНА</p><div class="scene-orb" aria-hidden="true">◈</div><h3 id="world-scene-title">Ожидание режиссёра</h3><p id="world-scene-meta" class="muted">Нет проверенного среза мира.</p><p id="world-scene-description" class="muted">Дата мира, место и видимые участники появятся после импорта.</p><span id="world-scene-status" class="mini-tag">Канон не подключён</span><button class="quiet accent" type="button" data-world-tab="people">Участники сцены ›</button></section>
       <section class="world-card"><p class="eyebrow">ПРОВАЙДЕР</p><div class="provider-line"><span class="provider-sigil" aria-hidden="true">A</span><div><h3 id="provider-name">Не подключён</h3><p id="provider-state" class="muted">Ожидание</p></div></div><p id="provider-detail" class="provider-detail"></p></section>
       <section class="world-card"><p class="eyebrow">ПАМЯТЬ АРХИВА</p><div class="stat-grid"><div><strong id="stat-turns">—</strong><span>Ходы</span></div><div><strong id="stat-replies">—</strong><span>Ответы</span></div><div><strong id="stat-bookmarks">—</strong><span>Избранное</span></div><div><strong id="stat-chars">—</strong><span>Символы</span></div></div></section>
       <section class="world-card notes-card"><p class="eyebrow">ЛИЧНЫЙ ЖУРНАЛ</p><p class="muted">Твои заметки, теории и вопросы. Не передаются модели и не становятся каноном.</p><label class="sr-only" for="note-text">Личные заметки</label><textarea id="note-text" rows="5" maxlength="12000" placeholder="Что важно помнить?"></textarea><div class="note-actions"><span id="note-state" role="status"></span><button id="note-save" type="button" class="quiet accent">Сохранить</button></div></section>
@@ -88,6 +92,19 @@
     <div class="search-head"><div><p class="eyebrow">ЛИЧНАЯ ЛЕТОПИСЬ</p><h2 id="bookmarks-title">Избранные моменты</h2></div><button id="bookmarks-close" class="quiet" type="button" aria-label="Закрыть избранное">✕</button></div>
     <p id="bookmarks-info" class="muted" role="status"></p><div id="bookmarks-results"></div>
     <button id="bookmarks-more" class="older" hidden>Ещё записи</button>
+  </dialog>
+  <dialog id="world-dialog" class="atlas-dialog" aria-labelledby="world-title">
+    <div class="search-head"><div><p class="eyebrow">ИЗВЕСТНЫЙ ЭДВАРДУ МИР</p><h2 id="world-title">Атлас Хроник</h2></div><button id="world-close" class="quiet" type="button" aria-label="Закрыть атлас">✕</button></div>
+    <div class="atlas-tabs" role="group" aria-label="Разделы атласа"><button data-world-tab="map" type="button">⌖ Места</button><button data-world-tab="people" type="button">♙ Персонажи</button><button data-world-tab="chronology" type="button">◷ События</button><button data-world-tab="hero" type="button">◇ Герой</button></div>
+    <p id="world-source" class="muted"></p><div id="world-filters"><label class="sr-only" for="world-query">Поиск по атласу</label><input id="world-query" placeholder="Поиск по известным сведениям…" maxlength="150"></div>
+    <div id="world-content" class="atlas-content"></div>
+  </dialog>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="search-head"><h2 id="settings-title">Погружение</h2><button id="settings-close" class="quiet" type="button" aria-label="Закрыть настройки">✕</button></div>
+    <div class="setting-row"><label for="reading-size">Размер текста летописи</label><select id="reading-size"><option value="normal">Обычный</option><option value="large">Крупный</option><option value="small">Компактный</option></select></div>
+    <div class="setting-row"><label for="scene-atmosphere">Атмосфера сцены</label><input type="checkbox" id="scene-atmosphere" checked></div>
+    <div class="setting-row"><label for="reduce-effects">Отключить анимации</label><input type="checkbox" id="reduce-effects"></div>
+    <p class="muted">Настройки оформления хранятся в этом браузере. Они не влияют на симуляцию.</p>
   </dialog>
 </body>
 </html>
