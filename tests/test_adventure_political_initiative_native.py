@@ -67,8 +67,7 @@ class NativePoliticalInitiativeTests(unittest.TestCase):
             after=restored[0].ledger
             if proposed["political_receipts"]:
                 self.assertEqual(target,after.story.factions["ferrymen"].standing["watch"])
-                self.assertEqual(original,rival.standing["ferrymen"] if False else
-                    w.story.factions["ferrymen"].standing["watch"])
+                self.assertEqual(original,w.story.factions["ferrymen"].standing["watch"])
                 self.assertEqual(1,after.story.fired.get(beat.id,0))
             else:
                 self.assertEqual(original,after.story.factions["ferrymen"].standing["watch"])
