@@ -122,6 +122,9 @@ class Handler(BaseHTTPRequestHandler):
                     "history":"sqlite","model_context":"bounded"})
             if u.path=="/api/history":
                 return self.respond(200,self.app.store.page(ch,before=int(q["before"][0]) if "before" in q else None))
+            if u.path=="/api/search":
+                return self.respond(200,self.app.store.search(ch,q.get("q",[""])[0],
+                    before=int(q["before"][0]) if "before" in q else None))
             if u.path=="/api/export":
                 return self.respond(200,{"channel":ch,"canonical":False,"turns":self.app.store.export(ch)})
             return self.respond(404,{"error":"Не найдено"})
