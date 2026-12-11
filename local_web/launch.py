@@ -1,6 +1,7 @@
 """Single foreground launcher for the isolated native rehearsal site and worker."""
 import argparse
 import getpass
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -10,6 +11,7 @@ from local_web.store import Store
 from local_web.server import process_lock
 from local_web.native_worker import policy,ROOT
 from scripts.native_session import worker_env
+from scripts.external_engines import concordia_python,talemate_python,preflight_local
 
 def commands(a):
     config=policy(python=a.concordia_python,model=a.model,embedding=a.embedding_model,bridge=a.astra_bridge)
@@ -55,10 +57,40 @@ def stop(children):
         try:child.wait(timeout=10)
         except subprocess.TimeoutExpired:child.kill();child.wait()
 
+def preflight(a):
+    """Reuse pinned installation probes; no generation, DB creation or bridge submission."""
+    native=Path(a.concordia_python).absolute()
+    tale=Path(a.talemate_python or a.history_python or talemate_python()).absolute()
+    preflight_local(concordia=native,talemate=tale)
+    # Strict source history and publication may use different interpreters.
+    if a.history_python and Path(a.history_python).absolute()!=tale:
+        preflight_local(concordia=native,talemate=Path(a.history_python).absolute())
+    models=[]
+    if a.model:models.append((a.model,a.embedding_model))
+    for tag in (a.planner_model,a.critic_model,a.world_model,a.history_embedding):
+        if tag and (tag,tag) not in models:models.append((tag,tag))
+    if models:
+        code=("import json,sys; from integrations.concordia_local import installed_profile; "
+              "print(json.dumps([installed_profile(*pair) for pair in json.loads(sys.argv[1])]))")
+        result=subprocess.run([str(native),"-c",code,json.dumps(models)],cwd=ROOT,
+            env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia")))),
+            check=True,timeout=120,capture_output=True,text=True,encoding="utf-8")
+        profiles=json.loads(result.stdout)
+        if not isinstance(profiles,list) or len(profiles)!=len(models):
+            raise ValueError("Incomplete installed model preflight")
+    if a.astra_bridge:
+        from providers.astra.client import AstraClient
+        health=AstraClient(a.astra_bridge).bridge_health()
+        if health["status"]!="connected":
+            raise ValueError("Astra bridge is not ready; start the existing Astra plugin")
+    print("Preflight passed: pinned engines, configured local model tags and Astra heartbeat (if requested). No generation or canon verification.",flush=True)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--data",type=Path,default=Path.home()/".edward-rehearsal")
-    p.add_argument("--concordia-python",type=Path,required=True)
+    p.add_argument("--concordia-python",type=Path,default=concordia_python())
+    p.add_argument("--check",action="store_true",help="Check installation, models and bridge without creating or changing a session")
     publication=p.add_mutually_exclusive_group()
     publication.add_argument("--talemate-python",type=Path,help="Opt in to exact-source diagnostic publication")
     publication.add_argument("--quality",action="store_true",help="Require trusted saga quality receipt on every turn")
@@ -80,6 +112,7 @@ def main():
     if not a.concordia_python.is_file():p.error("Native Python interpreter not found")
     if a.talemate_python is not None and not a.talemate_python.is_file():p.error("Talemate Python interpreter not found")
     if (a.critic_model or a.planner_model or a.world_model) and a.talemate_python:p.error("Planner and critic require strict quality, not exact-source mode")
+    if (a.critic_model or a.planner_model or a.world_model) and not a.quality:p.error("Planner and critics require explicit --quality")
     if a.source_direction and not (a.planner_model and a.astra_bridge):p.error("Source direction needs local planner and Astra bridge")
     if a.history_python and not (a.history_python.is_file() and a.source_direction and a.planner_model and a.astra_bridge):p.error("Native history needs Talemate Python and strict source direction")
     if (a.history_embedding or a.history_layered) and not a.history_python:p.error("History options require --history-python")
@@ -87,6 +120,10 @@ def main():
     if not 1024<=a.port<=65535:p.error("Invalid port")
     try:server,worker=commands(a);reviewer=reviewer_command(a);critic=critic_command(a);planner=planner_command(a);world_critic=world_critic_command(a)
     except ValueError as exc:p.error(str(exc))
+    try:preflight(a)
+    except (ValueError,OSError,RuntimeError,subprocess.SubprocessError) as exc:
+        p.error("Launch preflight failed: "+str(exc))
+    if a.check:return
     password=os.environ.get("EDWARD_WEB_PASSWORD") or getpass.getpass("Пароль локального сайта (от 12 символов): ")
     if len(password)<12:p.error("Password must contain at least 12 characters")
     with process_lock(a.data/"launch.lock"):
