@@ -37,6 +37,8 @@ class Store:
               status TEXT NOT NULL CHECK(status IN ('queued','running','done','error','cancelled')),
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0,error TEXT
             );
+            CREATE TABLE IF NOT EXISTS native_publications(revision INTEGER PRIMARY KEY,request_id TEXT NOT NULL UNIQUE REFERENCES turns(request_id),pair_digest TEXT NOT NULL UNIQUE,bundle_digest TEXT NOT NULL UNIQUE,world_digest TEXT NOT NULL,private_json TEXT NOT NULL,created_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS native_requests(request_id TEXT PRIMARY KEY REFERENCES turns(request_id),base_pair TEXT,base_world TEXT);
             CREATE TABLE IF NOT EXISTS world_reference(revision INTEGER PRIMARY KEY,digest TEXT NOT NULL UNIQUE,body TEXT NOT NULL,created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS bookmarks(turn_id INTEGER PRIMARY KEY REFERENCES turns(id),created_at TEXT NOT NULL);
@@ -70,13 +72,17 @@ class Store:
             stamp=now()
             cur=c.execute("INSERT INTO turns(channel,request_id,user_text,status,created_at,updated_at) VALUES(?,?,?,'queued',?,?)",
                 (ch,request_id,text,stamp,stamp))
+            if ch=="chronicles" and self._native_enabled(c):
+                head=c.execute("SELECT pair_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+                world=c.execute("SELECT digest FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
+                c.execute("INSERT INTO native_requests VALUES(?,?,?)",(request_id,head["pair_digest"] if head else None,world["digest"] if world else None))
             return dict(c.execute("SELECT * FROM turns WHERE id=?",(cur.lastrowid,)).fetchone())
     def page(self,ch,before=None,limit=40):
         channel(ch)
         if type(limit) is not int or not 1<=limit<=100 or (before is not None and (type(before) is not int or before<1)):
             raise ValueError("Invalid page")
         with self.db() as c:
-            q="SELECT turns.*,EXISTS(SELECT 1 FROM bookmarks WHERE turn_id=turns.id) AS bookmarked FROM turns WHERE channel=?"; args=[ch]
+            q="SELECT turns.*,(SELECT revision FROM native_publications WHERE request_id=turns.request_id) AS native_revision,EXISTS(SELECT 1 FROM bookmarks WHERE turn_id=turns.id) AS bookmarked FROM turns WHERE channel=?"; args=[ch]
             if before is not None: q+=" AND id<?"; args.append(before)
             rows=c.execute(q+" ORDER BY id DESC LIMIT ?",[*args,limit+1]).fetchall()
             active=c.execute("SELECT * FROM turns WHERE channel=? AND status IN ('queued','running')",(ch,)).fetchone()
@@ -135,6 +141,8 @@ class Store:
         """Trusted local operator's draft ONLY, never a canonical turn."""
         text=message(text)
         with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if self._native_enabled(c): raise Conflict("Native rehearsal requires a reviewed publication bundle")
             cur=c.execute("UPDATE turns SET reply=?,status='done',updated_at=? WHERE request_id=? AND channel='chronicles' AND status='queued'",
                 (text,now(),request_id))
             if cur.rowcount!=1: raise Conflict("No exact queued director request")
@@ -155,7 +163,7 @@ class Store:
     def export(self,ch):
         channel(ch)
         with self.db() as c:
-            return [dict(r) for r in c.execute("SELECT * FROM turns WHERE channel=? ORDER BY id",(ch,))]
+            return [dict(r) for r in c.execute("SELECT turns.*,(SELECT revision FROM native_publications WHERE request_id=turns.request_id) AS native_revision FROM turns WHERE channel=? ORDER BY id",(ch,))]
 
     def search(self,ch,query,before=None,limit=30):
         """Whole local archive, including Russian case-insensitive search."""
@@ -165,7 +173,7 @@ class Store:
         if type(limit) is not int or not 1<=limit<=100 or (before is not None and (type(before) is not int or before<1)):
             raise ValueError("Invalid search page")
         needle=query.strip().casefold()
-        sql="SELECT * FROM turns WHERE channel=? AND (instr(fold(user_text),?)>0 OR instr(fold(reply),?)>0)"
+        sql="SELECT turns.*,(SELECT revision FROM native_publications WHERE request_id=turns.request_id) AS native_revision FROM turns WHERE channel=? AND (instr(fold(user_text),?)>0 OR instr(fold(reply),?)>0)"
         args=[ch,needle,needle]
         if before is not None: sql+=" AND id<?"; args.append(before)
         with self.db() as c:
@@ -210,7 +218,7 @@ class Store:
         channel(ch)
         if type(limit) is not int or not 1<=limit<=100 or (before is not None and (type(before) is not int or before<1)):
             raise ValueError("Invalid bookmark page")
-        sql="SELECT t.*,1 AS bookmarked FROM turns t JOIN bookmarks b ON t.id=b.turn_id WHERE t.channel=?"
+        sql="SELECT t.*,(SELECT revision FROM native_publications WHERE request_id=t.request_id) AS native_revision,1 AS bookmarked FROM turns t JOIN bookmarks b ON t.id=b.turn_id WHERE t.channel=?"
         args=[ch]
         if before is not None: sql+=" AND t.id<?"; args.append(before)
         with self.db() as c:
@@ -251,6 +259,7 @@ class Store:
             c.execute("BEGIN IMMEDIATE")
             old=c.execute("SELECT revision,digest FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
             if old and old["digest"]==p["digest"]:return p
+            if self._native_enabled(c): raise Conflict("Native rehearsal world updates require atomic publication")
             if (old["digest"] if old else None)!=expected:
                 raise Conflict("Public reference changed; inspect current digest")
             if old and reference["revision"]<=old["revision"]:
@@ -258,3 +267,71 @@ class Store:
             c.execute("INSERT INTO world_reference VALUES(?,?,?,?)",(reference["revision"],p["digest"],
                 json.dumps(reference,ensure_ascii=False),now()))
         return p
+
+    @staticmethod
+    def _native_enabled(c):
+        return c.execute("SELECT 1 FROM settings WHERE key='director_mode' AND value='native_rehearsal'").fetchone() is not None
+
+    def enable_native(self):
+        """Explicit opt-in on a fresh timeline; never relabel old drafts."""
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if self._native_enabled(c):return
+            if c.execute("SELECT 1 FROM turns WHERE channel='chronicles' LIMIT 1").fetchone() or c.execute("SELECT 1 FROM world_reference LIMIT 1").fetchone():
+                raise Conflict("Use a fresh private data directory for native rehearsal")
+            c.execute("INSERT INTO settings(key,value) VALUES('director_mode','native_rehearsal')")
+
+    def native_status(self):
+        with self.db() as c:
+            enabled=self._native_enabled(c)
+            row=c.execute("SELECT revision FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+        return {"mode":"native_rehearsal" if enabled else "draft_queue",
+                "revision":row["revision"] if row else 0,"canonical":False,
+                "automatic_director":False}
+
+    def native_base(self):
+        """Private local CLI only, never returned by HTTP."""
+        with self.db() as c:
+            if not self._native_enabled(c):raise Conflict("Native rehearsal not enabled")
+            row=c.execute("SELECT private_json FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+        return json.loads(row["private_json"])["pair"] if row else None
+
+    def native_publish(self,request_id,bundle):
+        from local_web.native_publication import prepare_publication,encode
+        from hashlib import sha256
+        # Idempotent exact replay, including after server crash. The public
+        # status never includes hashes or private payloads.
+        with self.db() as c:
+            if not self._native_enabled(c):raise Conflict("Native rehearsal not enabled")
+            prior=c.execute("SELECT revision,bundle_digest FROM native_publications WHERE request_id=?",(request_id,)).fetchone()
+            if prior:
+                if prior["bundle_digest"]!=sha256(encode(bundle).encode("utf-8")).hexdigest():raise Conflict("Different publication for completed request")
+                return {"revision":prior["revision"],"canonical":False}
+            request=c.execute("SELECT t.user_text,t.status,n.base_pair,n.base_world FROM turns t JOIN native_requests n ON n.request_id=t.request_id WHERE t.request_id=? AND t.channel='chronicles'",(request_id,)).fetchone()
+            if not request or request["status"]!="queued":raise Conflict("No exact pending native request")
+            base=c.execute("SELECT private_json FROM native_publications WHERE pair_digest=?",(request["base_pair"],)).fetchone()
+            if bool(base)!=bool(request["base_pair"]):raise Conflict("Missing native base")
+            base=json.loads(base["private_json"])["pair"] if base else None
+        ready=prepare_publication(bundle,base=base,action=request["user_text"])
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            prior=c.execute("SELECT revision,bundle_digest FROM native_publications WHERE request_id=?",(request_id,)).fetchone()
+            if prior:
+                if prior["bundle_digest"]!=ready["bundle_digest"]:raise Conflict("Different publication for completed request")
+                return {"revision":prior["revision"],"canonical":False}
+            head=c.execute("SELECT revision,pair_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+            world=c.execute("SELECT revision,digest FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
+            if ((head["pair_digest"] if head else None)!=request["base_pair"]
+                or (world["digest"] if world else None)!=request["base_world"]
+                or ready["revision"]!=(head["revision"]+1 if head else 1)):
+                raise Conflict("Native request belongs to a stale base")
+            ref=ready["world"]["reference"]
+            if ref["revision"]!=(world["revision"]+1 if world else 1):
+                raise Conflict("Public reference revision must follow exact native turn")
+            stamp=now()
+            cur=c.execute("UPDATE turns SET reply=?,status='done',updated_at=? WHERE request_id=? AND channel='chronicles' AND status='queued' AND user_text=?",
+                (ready["reply"],stamp,request_id,request["user_text"]))
+            if cur.rowcount!=1:raise Conflict("Native request no longer pending")
+            c.execute("INSERT INTO world_reference VALUES(?,?,?,?)",(ref["revision"],ready["world"]["digest"],json.dumps(ref,ensure_ascii=False),stamp))
+            c.execute("INSERT INTO native_publications VALUES(?,?,?,?,?,?,?)",(ready["revision"],request_id,ready["pair_digest"],ready["bundle_digest"],ready["world"]["digest"],ready["private_json"],stamp))
+        return {"revision":ready["revision"],"canonical":False}
