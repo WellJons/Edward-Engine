@@ -156,6 +156,7 @@ def source(c,entry_id):
 
 def audit_index(c):
     """Check all normalized source rows against their immutable turn objects."""
+    from integrations.adventure_talemate_scene import source_entries
     count=c.execute("SELECT COUNT(*) FROM native_archive_turns").fetchone()[0]
     turns=load_turns(c,count) if count else []
     expected=0
