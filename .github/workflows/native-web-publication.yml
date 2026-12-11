@@ -16,6 +16,8 @@ on:
       - integrations/adventure_turn_review.py
       - integrations/adventure_narrative_context.py
       - local_web/archive_audit.py
+      - local_web/archive_storage.py
+      - tests/test_archive_storage.py
       - tests/test_review_console.py
       - 'local_web/world_review*.py'
       - tests/test_world_review.py
