@@ -307,3 +307,71 @@ def qualify(package,*,image,timeout=300):
         "base_commit":p["base_commit"],"draft_hash":draft["hash"],"image":image,
         "process":result,"unit_process_exit_zero":ok,"integration_verified":False,
         "native_qualified":False,"live_enabled":False})
+
+
+def _qualified_report(package,report):
+    p,draft=_validated_package(package)
+    q=_checked(report)
+    if (set(q)!={"scope","status","base_commit","draft_hash","image","process",
+                 "unit_process_exit_zero","integration_verified","native_qualified","live_enabled"}
+        or q["scope"]!="synthetic" or q["status"]!="sandbox_unit_exit_zero"
+        or q["base_commit"]!=p["base_commit"] or q["draft_hash"]!=draft["hash"]
+        or not isinstance(q["image"],str) or not IMAGE_ID.fullmatch(q["image"])
+        or q["unit_process_exit_zero"] is not True or q["integration_verified"] is not False
+        or q["native_qualified"] is not False or q["live_enabled"] is not False
+        or not isinstance(q["process"],dict)
+        or type(q["process"].get("exit_code")) is not int or q["process"]["exit_code"]!=0
+        or q["process"].get("timed_out") is not False or q["process"].get("cleanup_failed") is not False):
+        raise ValueError("Exact successful offline unit-process receipt required")
+    # Hashing is an integrity check, NOT authenticated proof of test execution.
+    return p,draft
+
+
+def seal_candidate(package,unit_report):
+    """Create an inert reviewable Git commit with exactly the two draft files.
+
+    Use a temporary Git index and original Git plumbing: no checkout changes,
+    generated code execution, hooks, branch updates, remote push or live
+    activation. A candidate commit is NOT a qualified release. A separate
+    trusted native test/review still has to examine this exact commit.
+    """
+    p,draft=_qualified_report(package,unit_report)
+    base=p["base_commit"]
+    with tempfile.TemporaryDirectory(prefix="edward-technical-index-") as directory:
+        # Keep Git's index and object commands on this exact local checkout;
+        # do not inherit index/repository redirection from the environment.
+        env={k:v for k,v in os.environ.items() if not k.upper().startswith("GIT_")}
+        env["GIT_INDEX_FILE"]=str(Path(directory)/"index")
+        env.update(GIT_AUTHOR_NAME="Edward technical candidate",
+                   GIT_AUTHOR_EMAIL="candidate@edward.invalid",
+                   GIT_COMMITTER_NAME="Edward technical candidate",
+                   GIT_COMMITTER_EMAIL="candidate@edward.invalid")
+        def command(*args,data=None):
+            return subprocess.run(["git",*map(str,args)],cwd=ROOT,env=env,input=data,
+                check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=120).stdout
+        command("read-tree",base)
+        for item in draft["packet"]["changes"]:
+            raw=item["content"].encode("utf-8")
+            blob=command("hash-object","-w","--no-filters","--stdin",data=raw).decode("ascii").strip()
+            if not SHA.fullmatch(blob):raise ValueError("Unexpected Git blob identity")
+            command("update-index","--add","--cacheinfo","100644,"+blob+","+item["path"])
+        tree=command("write-tree").decode("ascii").strip()
+        if not SHA.fullmatch(tree) or head()!=base:raise ValueError("Base changed while sealing technical candidate")
+        message=("Untrusted Edward adapter candidate\n\n"
+                 "Draft: "+draft["hash"]+"\nUnit receipt: "+unit_report["hash"]+
+                 "\nNative qualification and integration review still required.\n").encode("utf-8")
+        commit=command("-c","commit.gpgsign=false","commit-tree",tree,"-p",base,data=message).decode("ascii").strip()
+        if not SHA.fullmatch(commit):raise ValueError("Unexpected candidate Git commit")
+        parents=command("rev-list","--parents","-n","1",commit).decode("ascii").split()
+        if parents!=[commit,base]:raise ValueError("Candidate parent changed")
+        changed=command("diff-tree","--no-commit-id","--name-only","-r","-z",base,commit)
+        paths_changed=sorted(x.decode("utf-8") for x in changed.split(b"\0") if x)
+        if paths_changed!=sorted(paths(p["adapter"])):raise ValueError("Unexpected committed candidate paths")
+        for item in draft["packet"]["changes"]:
+            if command("show",commit+":"+item["path"])!=item["content"].encode("utf-8"):
+                raise ValueError("Candidate blob differs from exact draft")
+        if head()!=base:raise ValueError("Base changed before returning candidate")
+    return _seal({"scope":"synthetic","status":"candidate_commit_prepared","base_commit":base,
+        "candidate_commit":commit,"tree":tree,"draft_hash":draft["hash"],"unit_receipt":unit_report["hash"],
+        "paths":paths_changed,"native_qualified":False,"integration_verified":False,
+        "branch_updated":False,"remote_pushed":False,"live_enabled":False})
