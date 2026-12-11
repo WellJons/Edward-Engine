@@ -51,6 +51,8 @@ jobs:
           python -m scripts.native_continuous --root "$EDWARD_STORE" turn --request first --action "Inspect the ferry gate." --fixture-review --talemate-python "$TALEMATE_PY"
           python -m scripts.native_continuous --root "$EDWARD_STORE" turn --request second --action "Examine the ferry chain." --fixture-review --talemate-python "$TALEMATE_PY"
           python -m scripts.native_continuous --root "$EDWARD_STORE" verify
+          python -m scripts.native_continuous --root "$EDWARD_STORE" world-discover > "$RUNNER_TEMP/remote-world-options.json"
+          python -c "import json,os; p=json.load(open(os.environ['RUNNER_TEMP']+'/remote-world-options.json')); assert p['scope']=='synthetic' and not p['publication_allowed'] and all(x['kind']=='remote_initiative' for x in p['options'])"
           python -m scripts.native_continuous --root "$EDWARD_STORE" turn --request first --action "Inspect the ferry gate." --fixture-review --talemate-python "$TALEMATE_PY"
           python -m scripts.native_continuous --root "$EDWARD_STORE" status > "$RUNNER_TEMP/native-status.json"
           python -c "import json,os; p=json.load(open(os.environ['RUNNER_TEMP']+'/native-status.json')); assert (p['revision'],p['status'],p['request'],p['publication_allowed'])==(2,'saved','second',False)"
