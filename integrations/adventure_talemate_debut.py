@@ -26,12 +26,14 @@ def _text(value, limit, minimum=1):
     return isinstance(value, str) and minimum <= len(value.strip()) <= limit and value == value.strip()
 
 
-def prepare(world, *, source_id, source_hash, reviewer, scope):
+def prepare(world, *, source_id, source_hash, reviewer, scope, preferred_name=""):
     """Provide one already retained event, no hidden journal or NPC dossier."""
     from integrations.adventure_turn_review import _native_ledger, model_profile
     if (scope != "synthetic" or type(source_id) is not int or source_id <= 0
         or not _text(source_hash, 64) or not re.fullmatch(r"[a-f0-9]{64}", source_hash)
-        or not _text(reviewer, 500, minimum=10)):
+        or not _text(reviewer, 500, minimum=10)
+        or not isinstance(preferred_name,str)
+        or preferred_name and not _text(preferred_name,120)):
         raise ValueError("An exact independently reviewed debut origin is required")
     packet, log = native_journal(world)
     if model_profile(packet) != {"mode": "fixture"}:
@@ -44,9 +46,12 @@ def prepare(world, *, source_id, source_hash, reviewer, scope):
     if source[0]["location_id"] not in ledger["locations"]:
         raise ValueError("Native origin must already be a real world location")
     names = sorted([*ledger["npcs"], packet["player"]])
+    if preferred_name and preferred_name.casefold() in {x.casefold() for x in names}:
+        raise ValueError("Native requested identity already exists")
     return _seal({"scope": scope, "world": world["sha256"],
                   "source": source[0], "location_id": source[0]["location_id"],
-                  "existing_names": names, "reviewer": reviewer,
+                  "existing_names": names, "preferred_name": preferred_name,
+                  "reviewer": reviewer,
                   "status": "generation_brief", "publication_allowed": False})
 
 
@@ -57,7 +62,8 @@ def _check_brief(world, brief):
     p = brief["packet"]
     expected = prepare(world, source_id=p["source"]["id"],
                        source_hash=digest(p["source"]),
-                       reviewer=p["reviewer"], scope=p["scope"])
+                       reviewer=p["reviewer"], scope=p["scope"],
+                       preferred_name=p.get("preferred_name", ""))
     if expected != brief:
         raise ValueError("Native NPC brief changed or world is stale")
     return p
@@ -115,6 +121,9 @@ async def propose(world, brief, *, scene, scope):
         "Only this event is evidence, not another character's hidden dossier: "
         +p["source"]["text"][:2500] + "\n"
         "The established location ID is "+p["location_id"]+". "
+        +("The resolved native scene specifically requests a newcomer named "
+          +p["preferred_name"]+"; retain this exact name. "
+          if p["preferred_name"] else "")
         "Existing names that must NOT be reused: "+", ".join(p["existing_names"][:100])+". "
         "Generate an individual with a distinct concrete, feasible personal goal, "
         "temperament, vulnerability, voice, and formative memories. "
@@ -126,7 +135,7 @@ async def propose(world, brief, *, scene, scope):
         "This is a private suggestion, not an actual arrival or a canon event.")
     request = CharacterGenerationRequest(
         aspects=["name", "description", "attributes", "dialogue_instructions",
-                 "example_dialogue"], name="", content=content, content_role="text",
+                 "example_dialogue"], name=p["preferred_name"], content=content, content_role="text",
         unified=True, consolidate=["name", "description", "attributes",
                                    "dialogue_instructions", "example_dialogue"],
         fill_misses=True, max_attributes=10, max_examples=3,
@@ -139,6 +148,8 @@ async def propose(world, brief, *, scene, scope):
         ])
     result = await creator.generate_character_aspects(request)
     native = _validated_native(result)
+    if p["preferred_name"] and native["name"]!=p["preferred_name"]:
+        raise ValueError("Native character generation changed original requested name")
     if native["name"].casefold() in {n.casefold() for n in p["existing_names"]}:
         raise ValueError("Generated actor collides with existing world identity")
     if (scene.history or scene.archived_history or scene.layered_history
@@ -192,6 +203,7 @@ def project_profile(brief, proposal, *, tier, relationships=None, faction=""):
     if not 1 <= len(memory) <= 8:
         raise ValueError("Missing native formative memory")
     if (native["name"].casefold() in {x.casefold() for x in p["existing_names"]}
+        or (p.get("preferred_name") and native["name"]!=p["preferred_name"])
         or relationships is not None and not isinstance(relationships, dict)
         or not isinstance(faction, str)):
         raise ValueError("Existing identity, relationship or faction mismatch")
