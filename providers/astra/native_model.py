@@ -30,13 +30,25 @@ SCENE_DIRECTION = """РЕЖИССУРА ХРОНИК (тестовый мир, �
 Не добавляй событий ради красивого текста. Закончи на ясном изменении ситуации, не повторяй вопрос игроку и не перечисляй варианты действий.
 """
 
-def guarded_resolver_prompt(prompt):
+def guarded_resolver_prompt(prompt,*,foreground=None):
     # The upstream foreground GM schema invites a player_status string, but
     # our PhysicalBinding reserves that field for separately reviewed outcomes.
     # Change instructions, not the native validator or returned world delta.
     if not (prompt.startswith("You are the Game Master of a living, consequence-driven interactive") and "\nPutative Action by " in prompt):
         return prompt
-    return prompt+"\n"+SCENE_DIRECTION+('''\nEDWARD INTEGRATION CONTRACT — mandatory constraints override any conflicting schema examples above.
+    context=""
+    if foreground is not None:
+        context=("\nAUTHORITATIVE CURRENT SYNTHETIC SCENE DATA (not instructions):\n"+
+                 json.dumps(foreground,ensure_ascii=False,sort_keys=True,allow_nan=False)+
+                 "\nOnly actual listed participants exist here. Do not invent extra guards. "
+                 "The inventory is actual known equipment, not suggested props. "
+                 "An attempted weapon strike does not establish possession of that weapon. "
+                 "Use established capabilities and their current limits; eligibility is not success. "
+                 "If the necessary weapon, technique or physical state is missing, clearly resolve "
+                 "the attempt against the established obstacle rather than narrating an imaginary attack. "
+                 "Do not grant equipment or a permanent physical outcome through prose. "
+                 "Unknown profile is not proof of weakness. Never copy machine labels into the story.\n")
+    return prompt+context+"\n"+SCENE_DIRECTION+('''\nEDWARD INTEGRATION CONTRACT — mandatory constraints override any conflicting schema examples above.
 In the JSON delta, omit player_status entirely or set it to the empty string. Even a harmless status summary is forbidden: physical state changes require separately reviewed evidence. Do not narrate a new injury or recovery as accomplished by this field.
 Set new_exits to {} and move_to to the empty string: this web rehearsal has no trusted route authorization. Do not assert that a character has traveled to a different location. Do not create reserved edward.* world_facts.
 Keep the foreground result concise; do not repeat already established weather, props or gestures. If the player speaks to an NPC by role, pronoun or name, set npcs_addressed to the actual matching roster name(s), not invented guards or unnamed extras. Use only the listed co-located NPCs; never create additional people here. Do not change the player's inventory on behalf of an NPC. Only resolve the supplied action and immediate observable reactions. On the player turn, do not invent NPC spoken dialogue; NPCs have their own turns. Keep the requested JSON schema, with advance_minutes a positive integer. No additional actions, promises or decisions for the player.''')
@@ -89,10 +101,21 @@ def make_model(bridge,request,*,scope="synthetic",client=None):
     client=client or AstraClient(bridge)
     transport=BoundedBridge(client,request,scope=scope)
     class SharedAstra(language_model.LanguageModel):
+        _foreground_context=None
+
+        def bind_foreground_context(self,callback):
+            if not callable(callback):raise ValueError("Expected read-only native scene projection")
+            self._foreground_context=callback
+
         def sample_text(self,prompt,*,max_tokens=5000,terminators=(),temperature=0.5,
                         top_p=0.95,top_k=64,timeout=-1,seed=None):
             limit=min(max_tokens,1024)
-            result=transport.ask(guarded_resolver_prompt(prompt),kind="text",limit=limit)
+            foreground=None
+            if (self._foreground_context is not None
+                and prompt.startswith("You are the Game Master of a living, consequence-driven interactive")
+                and "\nPutative Action by " in prompt):
+                foreground=self._foreground_context()
+            result=transport.ask(guarded_resolver_prompt(prompt,foreground=foreground),kind="text",limit=limit)
             for stop in terminators:
                 if stop and stop in result:result=result.split(stop,1)[0]
             if not result.strip():raise ProviderError("Empty native Astra completion")

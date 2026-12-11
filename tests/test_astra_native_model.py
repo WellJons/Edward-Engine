@@ -57,13 +57,39 @@ class AstraNativeTests(unittest.TestCase):
         with patch("integrations.adventure_physical.deceased",return_value=False),patch("integrations.adventure_turn_review.advance_world_step") as advance:
             self.assertTrue(complete_local_response(sim))
             advance.assert_called_once_with(sim,local_initiative=True,scope="synthetic",foreground_response=True)
-            sim.ledger.get_narrative_log.return_value.append({"id":3,"kind":"npc_resolution","location_id":"gate"})
+            sim.ledger.get_narrative_log.return_value.append({"id":3,"kind":"npc_resolution","location_id":"gate","actor":"Mera"})
             self.assertFalse(complete_local_response(sim))
             advance.assert_called_once()
             sim.ledger.get_narrative_log.return_value.pop()
             sim.ledger.npcs_at_location.return_value=[]
             self.assertFalse(complete_local_response(sim))
             advance.assert_called_once()
+
+    def test_addressed_actor_gets_response_after_bystander(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from scripts.native_turn import complete_local_response
+        sim=Mock();w=sim.ledger
+        w.player_name="Player";w.player_location_id="gate"
+        w.get_narrative_log.return_value=[{"id":1,"kind":"player_action"},
+            {"id":2,"kind":"npc_resolution","location_id":"gate","actor":"Tarin"}]
+        w.npcs_at_location.return_value=[
+            SimpleNamespace(name="Tarin",tier=SimpleNamespace(value="hot"),directly_addressed=False,last_active_tick=2),
+            SimpleNamespace(name="Mera",tier=SimpleNamespace(value="hot"),directly_addressed=True,last_active_tick=0)]
+        with patch("integrations.adventure_physical.deceased",return_value=False),patch("integrations.adventure_turn_review.advance_world_step") as advance:
+            self.assertTrue(complete_local_response(sim))
+            advance.assert_called_once_with(sim,actor="Mera",scope="synthetic",foreground_response=True)
+            w.get_narrative_log.return_value.append({"id":3,"kind":"npc_resolution","location_id":"gate","actor":"Mera"})
+            self.assertFalse(complete_local_response(sim))
+
+    def test_foreground_prompt_uses_actual_equipment_and_participants(self):
+        p="You are the Game Master of a living, consequence-driven interactive world.\nPutative Action by Traveler: swing sword"
+        result=guarded_resolver_prompt(p,foreground={"present":[{"name":"Mera","role":"watch"}],
+            "player_inventory":["cloak"],"player_capability":"walk"})
+        self.assertIn('"player_inventory": ["cloak"]',result)
+        self.assertIn("does not establish possession",result)
+        self.assertIn("Only actual listed participants",result)
+        self.assertEqual(guarded_resolver_prompt("Generate a Storehouse",foreground={"private":"x"}),"Generate a Storehouse")
 
     def test_budget_is_durable_and_retry_same_input_does_not_dispatch(self):
         with tempfile.TemporaryDirectory() as folder:

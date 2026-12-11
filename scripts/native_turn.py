@@ -33,6 +33,24 @@ class NativeProposalRejected(ValueError):
         super().__init__("Native proposal rejected; retain previous approved save")
 
 
+def foreground_context(sim):
+    """Read native state for the GM only; no new generation or world mutation.
+
+    Shared Astra is still synthetic. Do not pass hidden actor profiles,
+    ambitions or secrets through this additional context.
+    """
+    from integrations.adventure_physical import deceased,player_physical_report
+    w=sim.ledger
+    with w.lock:
+        loc=w.get_location(w.player_location_id)
+        return {"location":loc.name if loc is not None else w.player_location_id,
+                "present":[{"name":r.name,"role":r.role_summary}
+                           for r in sorted(w.npcs_at_location(w.player_location_id),key=lambda r:r.name)
+                           if not deceased(w,r.name)],
+                "player_inventory":w.player_inventory,
+                "player_capability":player_physical_report(w)}
+
+
 def complete_local_response(sim):
     """One existing native NPC turn before returning control to the player.
 
@@ -45,14 +63,25 @@ def complete_local_response(sim):
     w=sim.ledger
     log=w.get_narrative_log()
     action=next(e for e in reversed(log) if e["kind"]=="player_action")
-    if any(e["id"]>action["id"] and e["kind"]=="npc_resolution"
-           and e["location_id"]==w.player_location_id for e in log):
+    answered={e["actor"] for e in log if e["id"]>action["id"] and e["kind"]=="npc_resolution"
+              and e["location_id"]==w.player_location_id}
+    if deceased(w,w.player_name):
         return False
-    if deceased(w,w.player_name) or not any(
-        r.tier.value=="hot" and sim.roster.get_live_entity(r.name) is not None
-        and not deceased(w,r.name) for r in w.npcs_at_location(w.player_location_id)):
+    candidates=[r for r in w.npcs_at_location(w.player_location_id)
+                if r.tier.value=="hot" and sim.roster.get_live_entity(r.name) is not None
+                and not deceased(w,r.name) and r.name not in answered]
+    if not candidates:
         return False
-    advance_world_step(sim,local_initiative=True,scope="synthetic",foreground_response=True)
+    addressed=[r for r in candidates if getattr(r,"directly_addressed",False)]
+    if answered and not addressed:
+        return False
+    if addressed:
+        # A previous bystander response must not consume the actual
+        # interlocutor's opportunity. At most one extra local actor.
+        actor=min(addressed,key=lambda r:(r.last_active_tick,r.name)).name
+        advance_world_step(sim,actor=actor,scope="synthetic",foreground_response=True)
+    else:
+        advance_world_step(sim,local_initiative=True,scope="synthetic",foreground_response=True)
     return True
 
 
@@ -108,6 +137,8 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         session=initial(actions,model=model,embedder=embedder)
     try:
         sim,_,routes,_,_=session
+        if astra_bridge is not None:
+            model.bind_foreground_context(lambda:foreground_context(sim))
         before=sim.player_steps_completed
         if before!=(sum(t["packet"]["action"] is not None for t in old["turns"]) if old else 0):
             raise ValueError("Native player-step counter differs from approved human action count")

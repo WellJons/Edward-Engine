@@ -1149,13 +1149,24 @@ PHYSICAL_REPORT_KEY="OwnPhysicalCondition"
 
 def own_physical_report(world,actor):
     """Read-only native NPC context, never a world effect or a second ledger.
+    """
+    if actor==world.player_name:
+        raise ValueError("Physical decision report is NPC-only")
+    return _physical_report(world,actor,controller="world")
+
+
+def player_physical_report(world):
+    """Director's existing player capability projection, not an NPC observation."""
+    return _physical_report(world,world.player_name,controller="player")
+
+
+def _physical_report(world,actor,*,controller):
+    """Read the same actual capability, stock and injury binding.
 
     Resolve the binding at call time (including after cold rehydration and
     checkpoint restore). Concordia evaluates components on worker threads;
     do not block on a world lock which the calling thread might hold.
     """
-    if actor==world.player_name:
-        raise ValueError("Physical decision report is NPC-only")
     lock=world.lock
     if not lock.acquire(blocking=False):
         return "Own physical information temporarily unavailable; do not assume capability or resources."
@@ -1176,7 +1187,7 @@ def own_physical_report(world,actor):
                 continue
             resource_keys.update(ability["cost"])
             resource_keys.update(ability.get("requires_stock",{}))
-            verdict=bound.eligibility(actor,name,"world")
+            verdict=bound.eligibility(actor,name,controller)
             abilities[name]={"status":ability["status"],"limits":ability["limits"],
                              "cost":ability["cost"],"requires_stock":ability.get("requires_stock",{}),
                              "requires_body":ability.get("requires_body",[]),
