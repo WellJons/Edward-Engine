@@ -1337,3 +1337,52 @@ Talemate recipient restore pending. No real model or canon qualification.
 Remaining: publish autonomous turns in ordinary history, automatically
 propose/review summaries with qualified local model, complete delivered
 knowledge lifecycle and integration of remaining native world adapters.
+
+
+## 0.20 — mixed native archive and typed autonomous web commands
+
+0.19 final CI 26b64fe5: Engine/native success, including isolated
+nonempty history worker, reviewed layered catalog and recipient-only
+delivery restoration.
+
+The original Adventure player step counter counts **human actions**,
+not the global reviewed scene revision. A visible autonomous scene has
+`action: null` and an explicit `boundary: continue_world|player_decision`.
+It contains only original reviewed NPC/world source entries. No
+invented "wait", dummy action ID or action of the protagonist. Old
+human-only source envelopes retain their exact existing bytes/hashes.
+Original Talemate source archive, normalized SQLite event index,
+history selection, reviewed summaries, recall and quality checks
+support this mixed shape. CI 1cebab42: Engine/native success: two
+human turns -> two actual NPC-only turns -> another human action in
+a new native process, preserving original sources/IDs and journal.
+
+In the local Chronicle composer, exact standalone text `Продолжай`
+is sent as `command: continue_world`. It is stored as a director
+request, never supplied to Adventure as a character action. To make
+Ed say the word, use an explicit speech action instead.
+Typed requests currently require an existing approved **synthetic
+fixture** timeline with strict quality and world review enabled.
+Prior reviewed scene must end in natural pause; a player decision
+blocks another autonomous step. Replays retain exact request kind.
+
+The ordinary native worker calls the existing agenda's stage_next
+for one local/commander initiative, not another simulation. Its
+candidate has null action. Specialized agenda work (arrivals,
+development, successor), empty/remote-only visibility and real
+model profiles are not supported by this typed publication path yet;
+they are stopped, not silently skipped or replaced with fictional
+player input. Trusted world review explicitly supplies next control
+boundary. For the existing private review console's world acceptance,
+append `--boundary player_decision` or `--boundary continue_world`
+to the existing command. This is a trusted decision, not a model's
+self-approval. Narrative plan must respect it. All existing source
+direction, quality, visibility, archive and backup validators remain.
+
+The new strict end-to-end test uses actual native subprocess proposals,
+fixture independent world/quality responses, trusted review console,
+source-only narration, original Talemate archive, restart and verified
+backup. Mixed archive qualification already passed; full typed web
+queue CI 009e9dff / bbfeac0e pending. No live inference, canon transfer,
+automatic reviewer trust, or install on user PC. This is one reviewed
+initiative per command, not yet an automatic multi-step director loop.
