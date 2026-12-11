@@ -275,12 +275,13 @@ document.querySelectorAll("[data-prefix]").forEach(b=>b.addEventListener("click"
   t.focus();state();
 }));
 function updateInspector(){
-  const p=status?.provider;
+  const native=channel==="chronicles"&&status?.native_provider;
+  const p=native||status?.provider;
   $("provider-name").textContent=p?.label||"Не подключён";
   $("provider-state").textContent=p?.kind==="astra"?
-    (p.connection==="ready"?"Мост на связи":p.connection==="busy"?"Ожидание результата":"Мост не отвечает"):
+    (["ready","connected"].includes(p.connection)?"Мост на связи":p.connection==="busy"?"Ожидание результата":p.connection==="stale"?"Нет свежего сигнала":"Мост не отвечает"):
     p?.configured?"Настроен · тестовый режим":"Ожидание подключения";
-  $("provider-detail").textContent=p?.kind==="astra"?
+  $("provider-detail").textContent=native?"Astra для симуляции и рассказчика. Тестовая летопись; изоляция NPC не подтверждена.":p?.kind==="astra"?
     "Общий контекст Astra. Только тестовые запросы; изоляция NPC не подтверждена.":
     p?.configured?"Контекст ограничен; полная история хранится отдельно.":"Основная летопись не отправляется провайдеру.";
   for(const [id,key] of [["stat-turns","turns"],["stat-replies","replies"],["stat-bookmarks","bookmarks"],["stat-chars","chars"]])

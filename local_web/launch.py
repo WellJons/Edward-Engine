@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 from local_web.store import Store
-from local_web.server import process_lock
+from local_web.server import process_lock,validate_password
 from local_web.native_worker import policy,ROOT
 from scripts.native_session import worker_env
 from scripts.external_engines import concordia_python,talemate_python,preflight_local
@@ -17,6 +17,8 @@ def commands(a):
     config=policy(python=a.concordia_python,model=a.model,embedding=a.embedding_model,bridge=a.astra_bridge,astra_world=getattr(a,"astra_world",False))
     server=[sys.executable,"-m","local_web.server","--data",str(a.data.resolve()),"--port",str(a.port)]
     if a.lan:server.append("--lan")
+    if getattr(a,"lan_pin",False):server.append("--lan-pin")
+    if getattr(a,"astra_world",False):server.extend(["--native-astra-bridge",config["bridge"]])
     worker=[sys.executable,"-m","local_web.native_worker","--data",str(a.data.resolve()),"--concordia-python",config["python"]]
     if a.model:worker.extend(["--model",a.model,"--embedding-model",a.embedding_model])
     elif getattr(a,"astra_world",False):worker.extend(["--astra-world","--timeout","1800"])
@@ -115,6 +117,7 @@ def main():
     publication.add_argument("--talemate-python",type=Path,help="Opt in to exact-source diagnostic publication")
     publication.add_argument("--quality",action="store_true",help="Require trusted saga quality receipt on every turn")
     p.add_argument("--lan",action="store_true");p.add_argument("--port",type=int,default=8765)
+    p.add_argument("--lan-pin",action="store_true",help="Explicit trusted home LAN: six-digit PIN")
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fixture",action="store_true");mode.add_argument("--model");mode.add_argument("--astra-world",action="store_true",help="Shared Astra native synthetic rehearsal, no local LLM")
     p.add_argument("--embedding-model");p.add_argument("--astra-bridge",type=Path)
@@ -130,6 +133,7 @@ def main():
     p.add_argument("--final-review-model",help="Opt into automatic synthetic final publication only after a distinct second local critic passes")
     p.add_argument("--auto-world",action="store_true",help="Opt into bounded full-delta second model review after a manually approved baseline")
     a=p.parse_args()
+    if a.lan_pin and not a.lan:p.error("--lan-pin requires --lan")
     if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
     if a.astra_world and (not a.astra_bridge or a.embedding_model or a.planner_model or a.critic_model or a.world_model or a.final_review_model or a.history_embedding):p.error("Astra world rehearsal uses shared bridge only; trusted manual review, no local model roles")
     if a.astra_bridge and a.astra_bridge.resolve().is_relative_to(ROOT):p.error("Keep bridge outside checkout")
@@ -153,8 +157,9 @@ def main():
         p.error("Launch preflight failed: "+str(exc))
     if a.check:return
     if a.astra_world:print("Astra world SYNTHETIC ONLY: shared context, up to 32 paid model requests per human action, manual review required; no canonical migration.",flush=True)
-    password=os.environ.get("EDWARD_WEB_PASSWORD") or getpass.getpass("Пароль локального сайта (от 12 символов): ")
-    if len(password)<12:p.error("Password must contain at least 12 characters")
+    password=os.environ.get("EDWARD_WEB_PASSWORD") or getpass.getpass("PIN домашнего сайта (6 цифр): " if a.lan_pin else "Пароль локального сайта (от 12 символов): ")
+    try:validate_password(password,a.lan_pin)
+    except ValueError as exc:p.error(str(exc))
     with process_lock(a.data/"launch.lock"):
         store=Store(a.data/"chat.sqlite3");store.enable_native()
         if a.quality:store.enable_quality()
