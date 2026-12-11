@@ -73,8 +73,7 @@ def step(store,config,*,timeout=300):
             except Exception:
                 jobs.move(req,"proposing","failed",error_code="proposal_failed")
                 return "failed"
-            jobs.move(req,"proposing","world_review",artifact=candidate)
-            return "world_review"
+            return jobs.move(req,"proposing","world_review",artifact=candidate)
         if stage=="proposing":
             # A prior process disappeared after marking the expensive step.
             # Do not silently run it again; operator may explicitly retry.
