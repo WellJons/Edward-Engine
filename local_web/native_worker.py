@@ -23,7 +23,7 @@ def policy(*,python,model=None,embedding=None,bridge=None):
         raise ValueError("Invalid model configuration")
     return {"schema":1,"scope":"synthetic","python":str(Path(python).absolute()),
         "model":model,"embedding":embedding,"narrator":"astra" if bridge else "source_only",
-        "bridge":str(Path(bridge).resolve()) if bridge else None}
+        "bridge":str(Path(bridge).resolve()) if bridge else None,"narrator_style":2}
 
 def propose_local(row,base,config,*,timeout=300):
     from scripts.native_session import worker_env
@@ -48,7 +48,7 @@ def narrative_local(row,base,config,*,source_plan=None):
     context=export_context(row["candidate"],row["approval"],base=base)
     if config["narrator"]=="astra":
         from local_web.astra_narrator import draft_from_context
-        return draft_from_context(context,bridge=config["bridge"],source_plan=source_plan)
+        return draft_from_context(context,bridge=config["bridge"],source_plan=source_plan,style_version=config.get("narrator_style",1))
     p=context["packet"];t=p["turn"]["packet"]
     return {"scope":"synthetic","run_id":t["run_id"],"revision":t["revision"],
         "context_hash":p["turn"]["hash"],"player_action":t["action"]["text"],
@@ -62,7 +62,12 @@ def step(store,config,*,timeout=300):
     jobs=Jobs(store);row=jobs.current()
     if row is None:return "idle"
     req=row["request_id"];stage=row["stage"]
-    if row["policy"] is not None and row["policy"]!=config:return "configuration_mismatch"
+    if row["policy"] is not None and row["policy"]!=config:
+        # Resume older pending jobs with their original prompt version.
+        # All other model/bridge/interpreter settings must still match.
+        legacy={k:v for k,v in config.items() if k!="narrator_style"}
+        if row["policy"]==legacy and config.get("narrator_style")==2:config=row["policy"]
+        else:return "configuration_mismatch"
     try:
         if stage is None or stage=="retry_proposal":
             if stage is None:
