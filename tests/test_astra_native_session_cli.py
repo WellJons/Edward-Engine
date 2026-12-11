@@ -66,6 +66,38 @@ class NativeAstraDurabilityTests(unittest.TestCase):
                 evidence="A different operator approved a new unrelated draft without evidence.")
         self.assertEqual(1,len(self.client.sent))
 
+    def test_local_style_feedback_changes_future_not_queued_astra_prompt(self):
+        self.client.response=self.fake_reply()
+        runner.astra_submit(self.root,"second","unused",client=self.client)
+        collected=runner.astra_collect(self.root,"second","unused",client=self.client)
+        runner.astra_approve(self.root,"second",
+            reviewed_hash=collected["draft_hash"],
+            evidence="Operator checked NPC decisions, world causality and Ed's choice boundaries.")
+        feedback=runner.astra_feedback(self.root,"second",rating=2,
+                                      chosen=["too_bookish","forced_drama"])
+        self.assertEqual("style_feedback_saved",feedback["status"])
+        self.assertIn("too_bookish",
+                      {x["tag"] for x in feedback["next_style_profile"]["avoid"]})
+        # Same request remains bound to its original frozen prompt even
+        # after personal ratings have changed.
+        runner.astra_submit(self.root,"second","unused",client=self.client)
+        self.assertEqual(1,len(self.client.sent))
+        with self.assertRaises(ValueError):
+            runner.astra_feedback(self.root,"second",rating=5,
+                                  chosen=["good_dialogue"])
+        from test_astra_native_scene import fixture_pair
+        earlier=fixture_pair(two=False)
+        with patch.object(runner,"_astra_pair",return_value=earlier):
+            runner.astra_submit(self.root,"first","unused",client=self.client)
+        self.assertEqual(2,len(self.client.sent))
+        prompt=[item[0] for item in self.client.sent.values()
+                if "style_feedback" in item[0]]
+        self.assertEqual(1,len(prompt))
+        self.assertIn("Не пересказывай случившееся",prompt[0])
+        self.assertIn("Не создавай неожиданные угрозы",prompt[0])
+        self.assertNotIn("hidden_npc_dossier",prompt[0])
+        self.assertFalse((self.root/"HEAD.json").exists())
+
     def test_immutable_draft_and_original_native_game_state_separated(self):
         self.client.response=self.fake_reply()
         runner.astra_submit(self.root,"second","unused",client=self.client)
