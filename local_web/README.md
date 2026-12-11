@@ -1191,3 +1191,24 @@ cumulative reviewed turns и 64 MiB limit. Quality retrieval читает
 нужны bounded logical checkpoint и более узкий проверяемый actor
 index; нельзя считать реальные модели или бесконечную сессию
 квалифицированными. Канон и пользовательские устройства не менялись.
+
+
+## Предустановочный аудит оригинальных движков (11.12.2026)
+
+См. [полную карту возможностей и интеграционных пробелов](../docs/preinstall-engine-audit.md).
+Проверены pinned Concordia/Talemate, не последние версии upstream.
+Каталог расширен до 34 позиций с конкретными source symbols и fixed tests.
+Проверка каталога и оригинальных memory/knowledge/direction/storylet/news
+suites включена в существующий native-capability-qualification workflow
+для feature/local-web. Новые candidate modules не активированы.
+
+Критический вывод: web launch пока использует диагностическую factory;
+отдельные старые adapters (agenda, military, courier/knowledge,
+progression, successor, arc plan и миграция) не равны интегрированному
+runtime. Сначала переиспользовать их, проверить native audience history
+и semantic retrieval, затем подключить недостающие пути. Не создавать
+новый GM, вторую БД истины или дублирующий editor без сравнительного
+теста. 0.17 final Engine/native CI (c96f25da) success; расширенный
+catalog Engine tests (fbacb70f) success. Original upstream qualification
+runs ffa50460 ещё не подтверждены. Canon import и реальная установка
+не выполнялись.
