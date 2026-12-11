@@ -81,6 +81,8 @@ class Jobs:
                 if not old:raise Conflict("Approved native source required")
                 ready(c,request,json.loads(old["approval"]))
             if next_stage=="world_review" and isinstance(artifact,dict):
+                from local_web.native_preparation import require_candidate
+                require_candidate(c,request,artifact)
                 command=self.store._world_command(c,request)
                 packet=artifact.get("packet",{})
                 if command=="continue_world" and ("action" not in packet or packet["action"] is not None):raise Conflict("Expected world-only candidate")
