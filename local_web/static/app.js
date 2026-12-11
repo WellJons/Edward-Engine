@@ -47,7 +47,7 @@ function state(){
   if(channel==="chronicles"){
     $("heading").textContent="Летопись";
     $("notice").textContent=status?.director?.mode==="native_rehearsal"?
-      "Репетиция Concordia / Talemate · сохранено ходов: "+status.director.revision+" · ожидает проверку режиссёра. Не канон.":
+      "Репетиция Concordia / Talemate · сохранено ходов: "+status.director.revision+(status.director.quality_required?" · строгий контроль качества. Не канон.":" · ожидает проверку режиссёра. Не канон."):
       "Режиссёрский контур пока не подключён. Действия сохраняются в очереди; канон не меняется.";
     $("text").placeholder="Что делает или говорит Эдвард?";
   }else{
@@ -368,7 +368,7 @@ function updateDirectorProgress(){
   $("director-progress").hidden=!show;
   if(!show)return;
   const stage=job?.stage||"queued";
-  const label={queued:"Запрос в очереди",proposing:"Расчёт мира",retry_proposal:"Повтор расчёта ожидает запуска",world_review:"Нужна проверка последствий",approved:"Мир проверен",drafting:"Подготовка повествования",narrative_review:"Нужна проверка текста и публикация",failed:"Обработка остановлена"}[stage]||"Ожидание";
+  const label={queued:"Запрос в очереди",proposing:"Расчёт мира",retry_proposal:"Повтор расчёта ожидает запуска",world_review:"Нужна проверка последствий",approved:"Мир проверен",drafting:"Подготовка повествования",narrative_review:d.quality_required?"Содержательная проверка сцены":"Нужна проверка текста и публикация",failed:"Обработка остановлена"}[stage]||"Ожидание";
   const detail={proposal_failed:"Расчёт не завершён",proposal_interrupted:"Расчёт прерван при перезапуске",draft_failed:"Черновик не получен",worker_configuration:"Конфигурация изменилась"}[job?.error_code];
   const health=d.worker?.state==="configuration_mismatch"?" · Конфигурация обработчика отличается":!d.worker?.online?" · Обработчик вне сети":"";
   $("director-stage").textContent=label+(detail?" · "+detail:"")+health;
