@@ -33,6 +33,30 @@ ROOT=Path(__file__).resolve().parents[1]
 DEFAULT_ROOT=ROOT/"external-runtime"/"native-continuous"
 
 
+def _first_mismatch(a,b,path="$"):
+    """Return only the first changed key/index, never private content."""
+    if type(a) is not type(b):
+        return path+"<type>"
+    if isinstance(a,dict):
+        if set(a)!=set(b):
+            missing=sorted(set(a)^set(b))
+            return path+"."+str(missing[0])+"<key>"
+        for key in sorted(a):
+            mismatched=_first_mismatch(a[key],b[key],path+"."+str(key))
+            if mismatched:
+                return mismatched
+        return None
+    if isinstance(a,list):
+        if len(a)!=len(b):
+            return path+"<length>"
+        for i,(x,y) in enumerate(zip(a,b)):
+            mismatch=_first_mismatch(x,y,path+f"[{i}]")
+            if mismatch:
+                return mismatch
+        return None
+    return path if a!=b else None
+
+
 def _same_native_checkpoint(actual, sealed):
     """Compare every original native byte, excluding ONLY host model markers.
 
@@ -230,8 +254,15 @@ def approve(root,req,*,items=(),evidence=None,fixture_review=False,talemate_pyth
         restored=restore(copy.deepcopy(pair["packet"]["world"]),
                          factory=lambda:factory([]),scope="synthetic")
         try:
-            if not _same_native_checkpoint(snapshot(restored),pair["packet"]["world"]):
-                raise ValueError("Restored original Adventure state differs from paired world")
+            actual=snapshot(restored)
+            if not _same_native_checkpoint(actual,pair["packet"]["world"]):
+                from integrations.adventure_checkpoint import _digest
+                normalized=copy.deepcopy(pair["packet"]["world"])
+                normalized["packet"].pop("diagnostic_model_mode",None)
+                normalized["packet"].pop("diagnostic_model_profile",None)
+                normalized["sha256"]=_digest(normalized["packet"])
+                raise ValueError("Restored original Adventure differs at "+
+                                 str(_first_mismatch(actual,normalized)))
         finally:
             close(restored)
         committed=store.commit(directory,req=req,action_hash=record["action_hash"],
