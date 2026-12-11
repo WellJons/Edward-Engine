@@ -431,10 +431,10 @@ class Store:
         if job is None:
             if required:raise Conflict("Reviewed native world job required")
             return
+        if job["stage"]!="narrative_review":raise Conflict("Orchestrated native request has not reached narrative review")
         if required:
             from local_web.world_review_queue import require_approval
             require_approval(c,request_id,json.loads(job["candidate"]),json.loads(job["approval"]))
-        if job["stage"]!="narrative_review":raise Conflict("Orchestrated native request has not reached narrative review")
         if (bundle.get("candidate")!=json.loads(job["candidate"]) or bundle.get("approval")!=json.loads(job["approval"])
             or bundle.get("narrative",{}).get("packet",{}).get("draft")!=json.loads(job["draft"])):
             raise Conflict("Publication differs from exact orchestrated review artifacts")
