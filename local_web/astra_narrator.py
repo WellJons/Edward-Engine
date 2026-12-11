@@ -11,7 +11,7 @@ from providers.astra.client import ProviderPending,ProviderError
 from core.turns import digest
 from integrations.adventure_narrative_context import export_context,checked_context
 
-def _plan(context,repair=None):
+def _plan(context,repair=None,source_plan=None):
     p=checked_context(context)
     turn=p["turn"];t=turn["packet"]
     current=[{"id":e["id"],"kind":e["kind"],"text":e["text"]} for e in t["consequences"]]
@@ -35,6 +35,9 @@ def _plan(context,repair=None):
         "они будут вставлены отдельно. Верни строго JSON {\"blocks\":[{\"id\":1,\"text\":\"текст\"}]}, "
         "ровно по одному блоку для каждого rewrite_only_ids в указанном порядке.\n"
         +json.dumps(payload,ensure_ascii=False,separators=(",",":")))
+    if source_plan is not None:
+        from local_web.source_direction import narrator_hints
+        prompt+="\nРедакторские акценты относятся только к проверенным источникам, не являются новыми фактами:\n"+json.dumps(narrator_hints(context,source_plan),ensure_ascii=False,separators=(",",":"))
     if repair is not None:
         # Only known criterion names and already visible prior draft enter
         # the shared narrator chat. No private critic reasoning or brief.
@@ -59,8 +62,8 @@ def _plan(context,repair=None):
     if len(prompt)>100000 or len(prompt.encode("utf-8"))>400000:raise ValueError("Astra prompt too large")
     return p,current,rewrite,prompt
 
-def draft_from_context(context,*,bridge,repair=None):
-    p,current,rewrite,prompt=_plan(context,repair)
+def draft_from_context(context,*,bridge,repair=None,source_plan=None):
+    p,current,rewrite,prompt=_plan(context,repair,source_plan)
     t=p["turn"]["packet"]
     changes={}
     if rewrite:
