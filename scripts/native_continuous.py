@@ -62,12 +62,15 @@ def _first_mismatch(a,b,path="$"):
     return path if a!=b else None
 
 
-def _native_restorable_data(native):
-    """Match original Generic.load_from_checkpoint's authoritative fields.
+def _native_restorable_data(native, *, check_rebuilt_hashes=False):
+    """Keep ALL native world/agent memory, excluding known derived indices.
 
-    Upstream Generic snapshots include UI-only component_info and an
-    inspection-only checkpoint_counter. Native restore consumes the actual
-    components, agent memory, role, params and game-master state instead.
+    Upstream Generic.restore ignores UI-only component_info and the
+    inspection counter. Pinned BasicAssociativeMemory.set_state explicitly
+    REBUILDS stored_hashes from restored text using Python hash(), whose seed
+    differs across processes. The authoritative memory text and embeddings
+    are compared in full. On the freshly restored side, check that its
+    derived duplicate index agrees with the actual retained text.
     """
     clone=copy.deepcopy(native)
     if not isinstance(clone,dict):
@@ -81,6 +84,36 @@ def _native_restorable_data(native):
             if not isinstance(value,dict):
                 raise ValueError("Invalid original native actor checkpoint")
             value.pop("component_info",None)
+            components=value.get("components")
+            if not isinstance(components,dict):
+                continue
+            context=components.get("context_components")
+            if not isinstance(context,dict):
+                continue
+            original_memory=context.get("__memory__")
+            if not isinstance(original_memory,dict):
+                continue
+            bank=original_memory.get("memory_bank")
+            if not isinstance(bank,dict) or "stored_hashes" not in bank:
+                continue
+            hashes=bank["stored_hashes"]
+            raw=bank.get("memory_bank")
+            if (not isinstance(hashes,list)
+                or any(type(h) is not int for h in hashes)
+                or not isinstance(raw,str)):
+                raise ValueError("Invalid upstream memory duplicate index")
+            if check_rebuilt_hashes:
+                try:
+                    decoded=json.loads(raw)
+                    texts=decoded["text"]
+                    if not isinstance(texts,dict):
+                        raise ValueError("Expected original associative text column")
+                    expected={hash((text,)) for text in texts.values()}
+                except (KeyError,ValueError,TypeError) as exc:
+                    raise ValueError("Malformed native associative memory") from exc
+                if set(hashes)!=expected:
+                    raise ValueError("Restored native memory duplicate index disagrees with text")
+            del bank["stored_hashes"]
     return clone
 
 
@@ -113,7 +146,8 @@ def _same_native_checkpoint(actual, sealed):
     canonical["packet"]["macro"]=copy.deepcopy(actual_macro)
     expected_native=canonical["packet"].get("native_adventure")
     actual_native=actual.get("packet",{}).get("native_adventure")
-    if _native_restorable_data(expected_native)!=_native_restorable_data(actual_native):
+    if _native_restorable_data(expected_native)!=_native_restorable_data(
+            actual_native,check_rebuilt_hashes=True):
         return False
     # Compare original restorable actor and world components *first*, then
     # normalize only upstream's UI-only inspection values for envelope equality.
@@ -367,7 +401,8 @@ def verify(root):
             sealed["packet"].pop("diagnostic_model_profile",None)
             native_diff=_first_mismatch(
                 _native_restorable_data(sealed["packet"]["native_adventure"]),
-                _native_restorable_data(actual["packet"]["native_adventure"]),
+                _native_restorable_data(actual["packet"]["native_adventure"],
+                                        check_rebuilt_hashes=True),
                 "$.native_restorable")
             if native_diff:
                 raise ValueError("Native Adventure restorable world differs at "+native_diff)
