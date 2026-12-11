@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
+import threading
 from core.turns import digest
 from local_web.store import Store,Conflict
 from local_web.jobs import Jobs,sealed
@@ -114,11 +115,25 @@ def main():
     with process_lock(a.data/"native-worker.lock"):
         store=Store(a.data/"chat.sqlite3")
         if store.native_status()["mode"]!="native_rehearsal":p.error("Enable native rehearsal first")
+        jobs=Jobs(store);stop=threading.Event();health=["starting"]
+        def pulse():
+            while not stop.is_set():
+                try:jobs.heartbeat(health[0])
+                except Exception:pass
+                stop.wait(2)
+        heartbeat=threading.Thread(target=pulse,daemon=True);heartbeat.start()
         last=None
-        while True:
-            status=step(store,config,timeout=a.timeout)
-            if status!=last:print(status,flush=True);last=status
-            if a.once:return
-            time.sleep(1)
+        try:
+            while True:
+                health[0]="working"
+                status=step(store,config,timeout=a.timeout)
+                health[0]=status if status!="proposing" else "working"
+                jobs.heartbeat(health[0])
+                if status!=last:print(status,flush=True);last=status
+                if a.once:return
+                time.sleep(1)
+        except KeyboardInterrupt:pass
+        finally:
+            stop.set();heartbeat.join(5);jobs.heartbeat("offline")
 
 if __name__=="__main__":main()
