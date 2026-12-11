@@ -37,6 +37,10 @@ class LocalStoreTests(unittest.TestCase):
             ids=[r["id"] for r in page["turns"]]+ids
         self.assertEqual(len(set(ids)),125)
         self.assertEqual(len(new.export("chronicles")),125)
+        backup=self.path.with_name("backup.sqlite3")
+        self.assertEqual(new.backup(backup),backup)
+        self.assertEqual(Store(backup).export("chronicles"),new.export("chronicles"))
+        with self.assertRaises(FileExistsError): new.backup(backup)
         self.assertEqual(new.page("sandbox")["turns"],[])
         result=new.search("chronicles","ДЕЙСТВИЕ 0")
         self.assertEqual([r["user_text"] for r in result["turns"]],["Действие 0"])
