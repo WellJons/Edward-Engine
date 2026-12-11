@@ -398,3 +398,79 @@ class AstraNarratorTests(unittest.TestCase):
             self.assertFalse(draft["world_changed"])
             receipt=review_draft(turn,draft,reviewed_hash=digest(draft),evidence="Fixture reviewer",scope="synthetic")
             self.assertEqual(receipt["packet"]["draft"],draft)
+
+
+class NativeWorkerTests(unittest.TestCase):
+    def setUp(self):
+        import sys
+        from local_web.jobs import Jobs
+        from local_web.native_worker import policy
+        self.temp=tempfile.TemporaryDirectory()
+        self.s=Store(Path(self.temp.name)/"chat.sqlite3");self.s.enable_native()
+        self.jobs=Jobs(self.s);self.config=policy(python=sys.executable)
+    def tearDown(self):self.temp.cleanup()
+    def test_interrupted_proposal_requires_explicit_retry(self):
+        from local_web.native_worker import step
+        row=self.s.send("chronicles",rid(),"Choice")
+        req=row["request_id"];self.jobs.begin(req,self.config)
+        self.assertEqual(step(self.s,self.config),"failed")
+        self.assertEqual(self.jobs.current()["error_code"],"proposal_interrupted")
+        with patch("local_web.native_worker.propose_local",return_value={"private":"SECRET_CANDIDATE"}) as propose:
+            self.assertEqual(step(self.s,self.config),"failed")
+            propose.assert_not_called()
+            self.jobs.retry_proposal(req)
+            self.assertEqual(step(self.s,self.config),"world_review")
+            propose.assert_called_once()
+        job=self.s.page("chronicles",include_world=True)["director"]["job"]
+        self.assertEqual(job["stage"],"world_review")
+        self.assertNotIn("SECRET_CANDIDATE",json.dumps(job))
+        self.assertIsNone(self.s.world_reference())
+        self.assertIsNone(self.s.native_base())
+        with self.assertRaises(Conflict):self.s.native_publish(req,{})
+    def test_review_gate_draft_resume_and_cancel(self):
+        from local_web.native_worker import step
+        from providers.astra.client import ProviderPending
+        req=self.s.send("chronicles",rid(),"Choice")["request_id"]
+        with patch("local_web.native_worker.propose_local",return_value={"private":"candidate"}):
+            self.assertEqual(step(self.s,self.config),"world_review")
+        with patch("local_web.native_worker.narrative_local") as narrate:
+            self.assertEqual(step(self.s,self.config),"world_review")
+            narrate.assert_not_called()
+        with patch("integrations.adventure_turn_review.validate_approval",side_effect=ValueError("not reviewed")):
+            with self.assertRaises(ValueError):self.jobs.approve(req,{"receipt":"bad"})
+        self.assertEqual(self.jobs.current()["stage"],"world_review")
+        with patch("integrations.adventure_turn_review.validate_approval"):
+            self.jobs.approve(req,{"receipt":"checked"})
+        with patch("local_web.native_worker.narrative_local",side_effect=ProviderPending("pending")):
+            self.assertEqual(step(self.s,self.config),"drafting")
+        restored=Store(self.s.path)
+        self.assertEqual(restored.native_status()["job"]["stage"],"drafting")
+        with patch("local_web.native_worker.narrative_local",return_value={"private":"draft"}):
+            self.assertEqual(step(restored,self.config),"narrative_review")
+        self.assertEqual(restored.native_status()["revision"],0)
+        self.assertIsNone(restored.native_base())
+        with self.assertRaises(Conflict):restored.native_publish(req,{"candidate":{"different":True}})
+        turn=restored.page("chronicles")["active"]
+        restored.change("chronicles",turn["id"],"cancel")
+        self.assertIsNone(restored.native_status()["job"])
+        self.assertEqual(step(restored,self.config),"idle")
+    def test_configuration_mismatch_no_external_call(self):
+        from local_web.native_worker import step
+        row=self.s.send("chronicles",rid(),"Choice")
+        self.jobs.begin(row["request_id"],self.config)
+        changed={**self.config,"narrator":"astra","bridge":"another"}
+        with patch("local_web.native_worker.propose_local") as propose:
+            self.assertEqual(step(self.s,changed),"configuration_mismatch")
+            propose.assert_not_called()
+        self.assertEqual(self.jobs.current()["stage"],"proposing")
+    def test_cancel_during_calculation_discards_candidate(self):
+        from local_web.native_worker import step
+        row=self.s.send("chronicles",rid(),"First")
+        def cancel(*args,**kwargs):
+            self.s.change("chronicles",row["id"],"cancel")
+            self.s.send("chronicles",rid(),"Second")
+            return {"private":"discard"}
+        with patch("local_web.native_worker.propose_local",side_effect=cancel):
+            self.assertEqual(step(self.s,self.config),"changed")
+        self.assertEqual(self.jobs.current()["user_text"],"Second")
+        self.assertIsNone(self.jobs.current()["candidate"])
