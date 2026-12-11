@@ -26,7 +26,7 @@ def policy(*,python,model=None,embedding=None,bridge=None):
         "model":model,"embedding":embedding,"narrator":"astra" if bridge else "source_only",
         "bridge":str(Path(bridge).resolve()) if bridge else None,"narrator_style":2}
 
-def propose_local(row,base,config,*,timeout=300):
+def propose_local(row,base,config,*,timeout=300,preparation=None):
     from scripts.native_session import worker_env
     from integrations.adventure_turn_review import validate_candidate
     action=None if row.get("command")=="continue_world" else row["user_text"]
@@ -35,15 +35,16 @@ def propose_local(row,base,config,*,timeout=300):
     if not root.is_file():raise ValueError("Native Python interpreter not found")
     with tempfile.TemporaryDirectory(prefix="edward-web-proposal-") as directory:
         folder=Path(directory);inp=folder/"input.json";out=folder/"candidate.json"
-        inp.write_text(sealed({"action":action,"base":base,
-            "model":config["model"],"embedding_model":config["embedding"]}),encoding="utf-8")
+        request={"action":action,"base":base,"model":config["model"],"embedding_model":config["embedding"]}
+        if preparation is not None:request["preparation"]=preparation
+        inp.write_text(sealed(request),encoding="utf-8")
         env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))
         subprocess.run([str(root),"-m","local_web.native_worker_child","--input",str(inp),"--out",str(out)],
             cwd=ROOT,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=timeout)
         if out.stat().st_size>64*1024*1024:raise ValueError("Native output too large")
         candidate=json.loads(out.read_text(encoding="utf-8"))
     p=validate_candidate(candidate,base)
-    if p["action"]!=action:raise ValueError("Native proposal action changed")
+    if p["action"]!=action or p.get("preparation")!=preparation:raise ValueError("Native proposal action or preparation changed")
     return candidate
 
 def narrative_local(row,base,config,*,source_plan=None):
@@ -77,7 +78,9 @@ def step(store,config,*,timeout=300):
                 if not jobs.begin(req,config):return "changed"
             elif not jobs.consume_retry(req):return "changed"
             try:
-                candidate=propose_local(row,store.native_base(),config,timeout=timeout)
+                from local_web.native_preparation import for_request
+                base=store.native_base();preparation=for_request(store,req,base)
+                candidate=propose_local(row,base,config,timeout=timeout,**({"preparation":preparation} if preparation is not None else {}))
             except Exception:
                 jobs.move(req,"proposing","failed",error_code="proposal_failed")
                 return "failed"
