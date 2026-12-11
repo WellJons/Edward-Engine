@@ -402,6 +402,7 @@ The complete original Concordia and Talemate sources are attached as pinned Git 
 
 New private native adapters:
 - [Offscreen regional crises and persistent lifecycle](docs/adventure-regional-events.md).
+- [Reviewed native creation, subminds and cold/hot lifecycle of new NPCs](docs/adventure-npc-debut.md).
 - [Delivered regional news -> individual NPC initiative and personal recall](docs/adventure-regional-response.md).
 - [Emotional memory from actual personal perception](docs/adventure-emotions.md).
 
