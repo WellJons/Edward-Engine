@@ -373,6 +373,26 @@ class Store:
             rows=c.execute("SELECT private_json FROM native_publications ORDER BY revision").fetchall()
         return [json.loads(r["private_json"]) for r in rows]
 
+    def iter_native_history(self,*,expected_head):
+        """Stream validated archive rows at one snapshot; do not load N full saves.
+
+        The caller already obtained the exact head. Verify the same head in
+        the read transaction; abort rather than combine two revisions.
+        Publication and semantic validators remain in the caller.
+        """
+        from hashlib import sha256
+        with self.db() as c:
+            c.execute("BEGIN")
+            if not self._native_enabled(c):raise Conflict("Native rehearsal not enabled")
+            head=c.execute("SELECT pair_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+            if (head["pair_digest"] if head else None)!=expected_head:
+                raise Conflict("Native archive head changed before memory retrieval")
+            for row in c.execute("SELECT private_json,bundle_digest FROM native_publications ORDER BY revision"):
+                raw=row["private_json"]
+                if sha256(raw.encode("utf-8")).hexdigest()!=row["bundle_digest"]:
+                    raise ValueError("Archived publication digest mismatch")
+                yield json.loads(raw)
+
     def native_base(self):
         """Private local CLI only, never returned by HTTP."""
         previous=self.native_previous()
