@@ -481,7 +481,11 @@ def verify_quality_queue(original):
         package=review_snapshot(store,req)
         assert package["packet"]["gate"]=="plan" and package["packet"]["proposal"]==proposal
         assert verify_export(store,package)==package["packet"]
-        assert accept(store,req,proposal,profile=profile)==1
+        # Resume the saved validated plan via the opt-in launch path, not
+        # another model call or trusted world/narrative approval.
+        assert planner_tick(store,planner_profile,model_factory=no_model,auto_plan_profile=profile)=="critic_queued"
+        assert planner_tick(store,planner_profile,model_factory=no_model,auto_plan_profile=profile)=="critic_active"
+        assert store.native_base() is None and jobs.current()["stage"]=="narrative_review"
         try:verify_export(store,package)
         except Conflict:pass
         else:raise AssertionError("Already accepted planner export remains acceptable")
