@@ -1,7 +1,7 @@
 name: Native Adventure foundation
 on:
   push:
-    branches: [integration/concordia-talemate, feature/native-regional-crisis-lifecycle]
+    branches: [integration/concordia-talemate]
   workflow_dispatch:
 permissions:
   contents: read
