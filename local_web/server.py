@@ -145,7 +145,7 @@ class Handler(BaseHTTPRequestHandler):
             ch=q.get("channel",["chronicles"])[0]
             if u.path=="/api/status":
                 return self.respond(200,{"engine":"not_connected","sandbox_model":self.app.model,"canonical":False,
-                    "history":"sqlite","model_context":"bounded","provider":self.app.provider_status()})
+                    "history":"sqlite","model_context":"bounded","provider":self.app.provider_status(),"director":self.app.store.native_status()})
             if u.path=="/api/history":
                 return self.respond(200,self.app.store.page(ch,before=int(q["before"][0]) if "before" in q else None))
             if u.path=="/api/world": return self.respond(200,{"world":self.app.store.world_reference(),"canonical":False})
