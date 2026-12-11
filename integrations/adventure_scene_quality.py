@@ -207,6 +207,9 @@ def review(context,brief,draft,*,direction,continuity,assessment,witness_perform
     if failed:
         return {"status":"rejected","failed":sorted(set(failed)),"draft_hash":digest(draft),
                 "brief_hash":brief["hash"],"world_changed":False}
+    turn=c["turn"]["packet"]
+    if turn["action"] is None and direction.get("stop_reason")!=("player_decision" if turn["boundary"]=="player_decision" else "natural_pause"):
+        raise ValueError("Narrative plan contradicts reviewed autonomous control boundary")
     directed=validate_direction(direction,b["direction"])
     prose="\n".join(x["text"] for x in draft["blocks"])
     performed=validate_continuity(continuity,b["continuity"],prose)
