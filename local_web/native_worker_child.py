@@ -9,11 +9,11 @@ def main():
     p.add_argument("--input",required=True,type=Path);p.add_argument("--out",required=True,type=Path)
     a=p.parse_args()
     request=json.loads(a.input.read_text(encoding="utf-8"))
-    if set(request)!={"action","base","model","embedding_model"}:raise ValueError("Invalid local proposal input")
+    if set(request)-{"preparation"}!={"action","base","model","embedding_model"}:raise ValueError("Invalid local proposal input")
     if request["action"] is None:
         if request["model"] is not None or request["embedding_model"] is not None:raise ValueError("World-only proposal requires fixture profile")
-        result=propose_world(base=request["base"])
-    else:result=propose(request["action"],base=request["base"],model_name=request["model"],embedding_model=request["embedding_model"])
+        result=propose_world(base=request["base"],preparation=request.get("preparation"))
+    else:result=propose(request["action"],base=request["base"],model_name=request["model"],embedding_model=request["embedding_model"],preparation=request.get("preparation"))
     write_new(a.out,result)
 
 if __name__=="__main__":main()
