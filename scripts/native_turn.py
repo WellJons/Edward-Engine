@@ -44,8 +44,8 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
     try:
         sim,_,routes,_,_=session
         before=sim.player_steps_completed
-        if before!=(len(old["turns"]) if old else 0):
-            raise ValueError("Native player-step counter differs from approved global revision")
+        if before!=(sum(t["packet"]["action"] is not None for t in old["turns"]) if old else 0):
+            raise ValueError("Native player-step counter differs from approved human action count")
         if destination is not None:
             routes.authorize_player_move(action,destination)
         sim.play(max_steps=before+1,verbose=False)
