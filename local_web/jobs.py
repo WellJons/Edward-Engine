@@ -4,10 +4,9 @@ The worker never approves its own results. Only the trusted local reviewer
 can advance the approval gate. Browser sees stage names, not private material.
 """
 import json
-from hashlib import sha256
+import time
 from local_web.store import Conflict,now
 
-STAGES={"proposing","world_review","approved","drafting","narrative_review","failed"}
 NEXT={"proposing":{"world_review","failed"},"world_review":{"approved"},
       "approved":{"drafting","failed"},"drafting":{"narrative_review","failed"},
       "failed":set(),"narrative_review":set()}
@@ -20,6 +19,16 @@ def sealed(value):
 def public_job(c):
     row=c.execute("SELECT j.stage,j.updated_at,j.error_code FROM native_jobs j JOIN turns t ON t.request_id=j.request_id WHERE t.channel='chronicles' AND t.status='queued'").fetchone()
     return dict(row) if row else None
+
+def public_worker(c):
+    row=c.execute("SELECT value FROM settings WHERE key='native_worker_heartbeat'").fetchone()
+    if row:
+        try:
+            record=json.loads(row["value"]);age=time.time()-record["time"]
+            if 0<=age<=8 and record["state"]!="offline":
+                return {"online":True,"state":record["state"]}
+        except (ValueError,TypeError,KeyError):pass
+    return {"online":False,"state":"offline"}
 
 class Jobs:
     def __init__(self,store):self.store=store
@@ -77,3 +86,10 @@ class Jobs:
             c.execute("BEGIN IMMEDIATE")
             cur=c.execute("UPDATE native_jobs SET stage='proposing',updated_at=? WHERE request_id=? AND stage='retry_proposal' AND EXISTS(SELECT 1 FROM turns WHERE request_id=? AND status='queued')",(now(),request,request))
             return cur.rowcount==1
+
+    def heartbeat(self,state):
+        if state not in ("starting","working","idle","world_review","narrative_review","drafting","failed","configuration_mismatch","offline","changed","approved","retry_proposal"):
+            raise ValueError("Invalid worker health")
+        value=encode({"time":time.time(),"state":state})
+        with self.store.db() as c:
+            c.execute("INSERT INTO settings(key,value) VALUES('native_worker_heartbeat',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(value,))
