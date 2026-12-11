@@ -26,6 +26,13 @@ def reviewer_command(a):
     if python is None:return None
     return [str(Path(python).absolute()),"-m","local_web.native_review","--data",str(a.data.resolve())]
 
+def critic_command(a):
+    model=getattr(a,"critic_model",None)
+    if not model:return None
+    command=[str(a.concordia_python.absolute()),"-m","local_web.quality_worker","--data",str(a.data.resolve()),"run","--model",model]
+    if getattr(a,"auto_repair",False):command.append("--auto-repair")
+    return command
+
 def stop(children):
     for child in children:
         if child.poll() is None:child.terminate()
@@ -44,13 +51,17 @@ def main():
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fixture",action="store_true");mode.add_argument("--model")
     p.add_argument("--embedding-model");p.add_argument("--astra-bridge",type=Path)
+    p.add_argument("--critic-model",help="Optional installed local Ollama critic for strict quality rehearsal")
+    p.add_argument("--auto-repair",action="store_true",help="Opt in to up to two synthetic Astra style repairs")
     a=p.parse_args()
     if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
     if a.astra_bridge and a.astra_bridge.resolve().is_relative_to(ROOT):p.error("Keep bridge outside checkout")
     if not a.concordia_python.is_file():p.error("Native Python interpreter not found")
     if a.talemate_python is not None and not a.talemate_python.is_file():p.error("Talemate Python interpreter not found")
+    if a.critic_model and a.talemate_python:p.error("Critic requires strict quality, not exact-source mode")
+    if a.auto_repair and not (a.critic_model and a.astra_bridge):p.error("Automatic repair requires explicit critic and Astra bridge")
     if not 1024<=a.port<=65535:p.error("Invalid port")
-    try:server,worker=commands(a);reviewer=reviewer_command(a)
+    try:server,worker=commands(a);reviewer=reviewer_command(a);critic=critic_command(a)
     except ValueError as exc:p.error(str(exc))
     password=os.environ.get("EDWARD_WEB_PASSWORD") or getpass.getpass("Пароль локального сайта (от 12 символов): ")
     if len(password)<12:p.error("Password must contain at least 12 characters")
@@ -58,6 +69,7 @@ def main():
         store=Store(a.data/"chat.sqlite3");store.enable_native()
         if a.quality:store.enable_quality()
         if store.quality_required() and reviewer is not None:p.error("Exact-source reviewer cannot run on strict quality timeline")
+        if critic is not None and not store.quality_required():p.error("Critic requires strict quality timeline")
         children=[]
         try:
             # Browser password is passed only to the server, not the native
@@ -67,6 +79,10 @@ def main():
             if reviewer is not None:
                 print("Exact-source publication enabled; world review and rewritten prose still require trusted review.",flush=True)
                 children.append(subprocess.Popen(reviewer,cwd=ROOT,env=worker_env(ROOT)))
+            if critic is not None:
+                print("Local critic worker enabled; trusted quality approval still required.",flush=True)
+                if a.auto_repair:print("Synthetic Astra repair enabled; may consume provider credits.",flush=True)
+                children.append(subprocess.Popen(critic,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))))
             while all(c.poll() is None for c in children):time.sleep(.5)
             if any(c.poll() not in (None,0) for c in children):
                 raise SystemExit("Local rehearsal process stopped; inspect terminal. Saved history remains intact.")
