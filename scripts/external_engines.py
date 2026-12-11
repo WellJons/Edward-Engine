@@ -197,6 +197,9 @@ def preflight_local():
         (concordia_python(), "import sys; assert sys.version_info[:2] == (3, 12); import ollama; from examples.adventure.adventure_prefab import AdventureSimulation; print('Concordia Adventure + Ollama imported')"),
         (talemate_python(), "import sys; assert sys.version_info[:2] == (3, 12); from talemate.tale_mate import Scene; print('Talemate Scene imported')"),
     )
+    # Also supports the documented direct invocation: python scripts/external_engines.py.
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
     from scripts.native_session import worker_env
     for py, probe in probes:
         if not py.is_file():
