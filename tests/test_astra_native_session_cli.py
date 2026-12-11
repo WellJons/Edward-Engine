@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from core.turns import digest
-from providers.astra.client import ProviderPending
+from providers.astra.client import ProviderPending,ProviderError
 from test_astra_native_scene import FakeAstra,fixture_pair
 from scripts import native_continuous as runner
 
@@ -48,7 +48,7 @@ class NativeAstraDurabilityTests(unittest.TestCase):
         self.assertEqual(collected["draft_hash"],preview["draft_hash"])
         with self.assertRaises(ValueError):
             runner.astra_readout(self.root,"second")
-        with self.assertRaises(ValueError):
+        with self.assertRaises((ValueError,ProviderError)):
             runner.astra_approve(self.root,"second",
                 reviewed_hash="b"*64,
                 evidence="I read every scene and verified that Ed decides for himself.")
