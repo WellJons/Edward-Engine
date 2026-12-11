@@ -47,13 +47,16 @@ class RemotePersonalGrowthTests(unittest.TestCase):
         self.assertEqual([],self.choose())
 
     def test_reject_intention_unfired_storylet_and_unresolved_effect(self):
-        for changed in (
+        self.assertEqual([],pending_sources(
             [event(3,"offscreen_intention",self.log[0]["text"])],
-            [event(3,"offscreen_resolution",json.dumps({
+            {},{"Oren"},self.fired))
+        self.assertEqual([],pending_sources(
+            [event(3,"offscreen_resolution",self.log[0]["text"],actor="Mera")],
+            {},{"Oren"},self.fired))
+        with self.assertRaises(ValueError):
+            pending_sources([event(3,"offscreen_resolution",json.dumps({
                 "beat":"remote_promised_supply","minute":81,"changes":[]}))],
-            [event(3,"offscreen_resolution",self.log[0]["text"],actor="Mera")]
-        ):
-            self.assertEqual([],pending_sources(changed,{},{"Oren"},self.fired))
+                {},self.actors,self.fired)
         with self.assertRaises(ValueError):
             pending_sources(self.log,{},self.actors,{"remote_promised_supply":0})
         with self.assertRaises(ValueError):
