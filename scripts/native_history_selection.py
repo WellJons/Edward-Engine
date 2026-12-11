@@ -21,6 +21,13 @@ async def run(context,*,embedding_model=None,summaries=None):
             class HistoryScene(Scene):
                 @classmethod
                 def scenes_dir(cls):return str(workspace)
+                @property
+                def conversation_format(self):
+                    # Detached history selection has no summarizer agent.
+                    # Use the original native chat-format projection (as
+                    # native audience_documents does) rather than loading
+                    # an unrelated model/client just for its format setting.
+                    return "chat"
             scene=HistoryScene()
             scene.project_name="diagnostic_history"
             embedding=None
