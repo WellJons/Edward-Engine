@@ -503,3 +503,45 @@ async def verify_worker_pipeline(scene_factory,concordia_python):
             assert await advance(store,scene_factory=forbidden_scene)=="idle"
             assert step(store,config)=="idle"
         assert [x["native_revision"] for x in store.export("chronicles")]==[1,2]
+
+
+def verify_segment_publication(first_candidate,first_approval,first_pair,candidate,approval,pair):
+    """SQLite transaction and backup of an actual native scene rollover."""
+    from local_web.native_review import fixture_reference
+    from local_web.archive_audit import audit,verified_backup
+    from integrations.adventure_narrative_context import export_context
+    from integrations.adventure_checkpoint import _digest
+    with tempfile.TemporaryDirectory() as folder:
+        root=Path(folder);path=root/"chat.sqlite3";store=Store(path);store.enable_native()
+        original=None
+        for c,a,p in ((first_candidate,first_approval,first_pair),(candidate,approval,pair)):
+            base=store.native_base();ctx=export_context(c,a,base=base)["packet"]
+            t=ctx["turn"];tp=t["packet"]
+            draft={"scope":"synthetic","run_id":tp["run_id"],"revision":tp["revision"],
+                "context_hash":t["hash"],"player_action":tp["action"]["text"],
+                "history_hash":digest(ctx["prior"]),"blocks":[{"id":e["id"],"kind":e["kind"],
+                    "text":e["text"],"verbatim":e["kind"]=="npc_resolution"} for e in tp["consequences"]],
+                "status":"needs_review","world_changed":False,"history_committed":False}
+            receipt=review_draft(t,draft,reviewed_hash=digest(draft),evidence="Fixture-only source review",scope="synthetic")
+            bundle={"candidate":c,"approval":a,"pair":p,"narrative":receipt,"reference":fixture_reference(t)}
+            req=str(uuid.uuid4());store.send("chronicles",req,tp["action"]["text"])
+            if base is not None:
+                changed=copy.deepcopy(bundle)
+                changed["pair"]["packet"]["segment"]["previous_pair"]="f"*64
+                changed["pair"]["sha256"]=_digest(changed["pair"]["packet"])
+                try:store.native_publish(req,changed)
+                except (ValueError,Conflict):pass
+                else:raise AssertionError("Wrong segment predecessor published")
+                assert store.native_base()==base
+            assert store.native_publish(req,bundle)["revision"]==tp["revision"]
+            assert store.native_publish(req,bundle)["revision"]==tp["revision"]
+            store=Store(path)
+            if original is None:original=store.native_previous()
+        assert store.native_history()[0]==original
+        assert store.native_base()==pair
+        assert [x["native_revision"] for x in store.export("chronicles")]==[1,2]
+        checked=audit(path)
+        assert checked["revision"]==2
+        backup=root/"segmented.sqlite3"
+        assert verified_backup(path,backup)["head_pair"]==pair["sha256"]
+        assert Store(backup).native_history()==store.native_history()
