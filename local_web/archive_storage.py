@@ -5,10 +5,8 @@ Original validators receive exactly the same reconstructed JSON. Global
 reviewed turns are stored once; repeated native message objects and the
 candidate/pair world share content-addressed objects. No canonical scope.
 """
-import copy
 import json
 from hashlib import sha256
-from core.turns import canonical_json
 
 FORMAT="edward-native-storage-v1"
 LIMIT=64*1024*1024
@@ -94,7 +92,8 @@ def pack(c,raw,bundle_digest):
     if p["world"]!=candidate["world"]:raise ValueError("Candidate and pair world differ")
     world=put(c,p["world"])
     turns=p.pop("turns")
-    for t in turns:index_turn(c,t)
+    indexed=c.execute("SELECT COALESCE(MAX(revision),0) FROM native_archive_turns").fetchone()[0]
+    for t in turns[min(indexed,len(turns)):]:index_turn(c,t)
     history=p["native_scene"].pop("history")
     messages=[put(c,m) for m in history]
     del p["world"];del candidate["world"]
@@ -164,5 +163,7 @@ def audit_index(c):
                 raise ValueError("Incomplete archived source index")
     if c.execute("SELECT COUNT(*) FROM native_archive_events").fetchone()[0]!=expected:
         raise ValueError("Unexpected archived event index row")
+    for row in c.execute("SELECT hash,body FROM native_archive_objects"):
+        if hash_text(row["body"])!=row["hash"]:raise ValueError("Archived object integrity mismatch")
     stats=c.execute("SELECT COUNT(*) n,COALESCE(SUM(length(CAST(body AS BLOB))),0) bytes FROM native_archive_objects").fetchone()
     return {"indexed_turns":count,"indexed_events":expected,"objects":stats["n"],"object_bytes":stats["bytes"]}
