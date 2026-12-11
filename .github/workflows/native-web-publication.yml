@@ -18,6 +18,10 @@ on:
       - integrations/adventure_talemate_checkpoint.py
       - integrations/adventure_turn_review.py
       - integrations/adventure_narrative_context.py
+      - integrations/adventure_history_selection.py
+      - integrations/adventure_narrative_recall.py
+      - scripts/native_history_selection.py
+      - tests/test_native_history_selection.py
       - local_web/archive_audit.py
       - local_web/archive_storage.py
       - tests/test_archive_storage.py
