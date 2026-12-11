@@ -1,8 +1,20 @@
 name: Native Adventure foundation
 on:
   push:
-    branches: [integration/concordia-talemate]
+    branches: [main, integration/concordia-talemate]
+    paths:
+      - 'integrations/adventure_*.py'
+      - 'integrations/engine_capabilities.py'
+      - 'tests/test_adventure_*.py'
+      - 'tests/test_native_turn_review.py'
+      - 'scripts/native_*.py'
+      - 'patches/concordia-*.patch'
+      - 'vendor/concordia'
+      - '.github/workflows/native-adventure.yml'
   workflow_dispatch:
+concurrency:
+  group: native-adventure-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -195,6 +207,7 @@ jobs:
           EDWARD_REQUIRE_NATIVE_DEBUT: "1"
           EDWARD_REQUIRE_NATIVE_FRONTIER: "1"
           EDWARD_REQUIRE_NATIVE_CAST: "1"
+          EDWARD_REQUIRE_NATIVE_REMOTE: "1"
           EDWARD_REQUIRE_REGIONAL_RESPONSE: "1"
           EDWARD_REQUIRE_REGIONAL_CRISIS: "1"
           PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
@@ -204,6 +217,9 @@ jobs:
           python -m unittest discover -s tests -p test_adventure_frontier_casting_native.py -v
           python -m unittest discover -s tests -p test_adventure_native_cast_requests_native.py -v
           python -m unittest discover -s tests -p test_adventure_regional_response_native.py -v
+          python -m unittest discover -s tests -p test_adventure_world_initiative_native.py -v
+          python -m unittest discover -s tests -p test_adventure_offscreen_development_native.py -v
+          python -m unittest discover -s tests -p test_adventure_world_clock_native.py -v
       - name: Preserve diagnostic reports
         if: always()
         uses: actions/upload-artifact@v4
