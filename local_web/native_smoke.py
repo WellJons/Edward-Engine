@@ -152,7 +152,7 @@ def verify_quality_publication(first_bundle,second_bundle):
     from integrations.adventure_narrative_context import export_context
     with tempfile.TemporaryDirectory() as folder:
         path=Path(folder)/"quality.sqlite3"
-        store=Store(path);store.enable_native();store.enable_quality()
+        store=Store(path);store.enable_native();store.enable_quality();store.enable_world_review()
         import sys
         from local_web.source_direction import enable,configure_history,history_config,select_history,tick as source_tick,saved
         from local_web import reviewed_summary_catalog as catalog
@@ -195,7 +195,52 @@ def verify_quality_publication(first_bundle,second_bundle):
             jobs=Jobs(store)
             assert jobs.begin(request,{"scope":"synthetic","fixture":True})
             jobs.move(request,"proposing","world_review",artifact=bundle["candidate"])
-            jobs.approve(request,bundle["approval"])
+            from local_web.world_review import evidence as world_evidence,validate_report,RULES
+            from local_web.world_review_queue import WorldQueue
+            from local_web import delegated_world as delegated
+            worldq=WorldQueue(store)
+            first_profile={"mode":"local_ollama","endpoint":"http://127.0.0.1:11434",
+                "model":"fixture-world:latest","model_digest":"a"*64,
+                "embedding_model":"fixture-world:latest","embedding_digest":"a"*64}
+            second_profile=first_profile|{"model":"fixture-second:latest","model_digest":"b"*64,
+                "embedding_model":"fixture-second:latest","embedding_digest":"b"*64}
+            material=world_evidence(bundle["candidate"],base)
+            selected={e["id"] for e in bundle["approval"]["packet"]["turn"]["packet"]["consequences"]}
+            primary_response={"evidence_hash":material["hash"],
+                "criteria":{k:{"verdict":"pass","reason":"Fixture reviewed source only.","refs":["coverage"]} for k in RULES},
+                "visibility":[{"id":e["entry"]["id"],"hash":e["hash"],"verdict":"visible" if e["entry"]["id"] in selected else "private",
+                    "reason":"Fixture exact source perception review.","refs":["journal:"+str(e["entry"]["id"])]} for e in material["packet"]["selectable"]]}
+            primary=validate_report(material,primary_response)
+            assert worldq.begin(request,bundle["candidate"]["sha256"],first_profile)
+            worldq.finish(request,bundle["candidate"]["sha256"],"passed",primary)
+            def no_world_inference():raise AssertionError("Unexpected second world inference")
+            if revision==1:
+                assert delegated.tick(store,second_profile,model_factory=no_world_inference)=="coverage_review_required"
+                jobs.approve(request,bundle["approval"])
+            else:
+                try:full=delegated.material(bundle["candidate"],base)
+                except delegated.CoverageRequired:
+                    # An oversized original-native fixture must not be silently truncated.
+                    assert delegated.tick(store,second_profile,model_factory=no_world_inference)=="coverage_review_required"
+                    jobs.approve(request,bundle["approval"])
+                else:
+                    class SecondWorld:
+                        def sample_text(self,prompt,**kwargs):
+                            assert full["hash"] in prompt
+                            return json.dumps({"material_hash":full["hash"],
+                                "criteria":{k:{"verdict":"pass","reason":"Fixture reviewed exact rule."} for k in RULES},
+                                "changes":[{"index":i,"verdict":"pass","reason":"Fixture reviewed native changed value."} for i in range(len(full["packet"]["changes"]))],
+                                "visibility":[{"id":e["entry"]["id"],"hash":e["hash"],
+                                    "verdict":"visible" if e["entry"]["id"] in selected else "private",
+                                    "reason":"Fixture reviewed exact perception."} for e in full["packet"]["selectable"]],
+                                "boundary":None})
+                    assert delegated.tick(store,second_profile,model_factory=SecondWorld)=="passed"
+                    assert store.native_base()==base
+                    store=Store(path);jobs=Jobs(store)
+                    assert delegated.tick(store,second_profile,model_factory=no_world_inference)=="approved"
+                    bundle["approval"]=jobs.current()["approval"]
+                    assert bundle["approval"]["packet"]["turn"]==original["approval"]["packet"]["turn"]
+                    assert bundle["approval"]["packet"]["evidence"].startswith(delegated.PREFIX)
             source_plan={"context_hash":context["hash"],"mode":"investigation",
                 "beats":[{"id":e["id"],"emphasis":"neutral"} for e in context["packet"]["turn"]["packet"]["consequences"]]}
             class SourcePlanner:
