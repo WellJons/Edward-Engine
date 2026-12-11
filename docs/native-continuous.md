@@ -26,7 +26,13 @@ world/event simulator.
    and seals the original `pair_session_checkpoint`. It never inserts
    unreviewed narrator drafts.
 4. The parent Concordia process independently restores that exact
-   saved world and checks identical checkpoint bytes.
+   saved world and validates both SHA-sealed envelopes plus all original
+   **restorable** world, actor and memory data. Upstream Deep Time UI
+   `component_info` / snapshot counters, Adventure UI `component_info`,
+   TopicBus numeric time representation, and original associative memory
+   `stored_hashes` rebuilt using process-local Python hashes are
+   normalized only as specified by their pinned native implementations.
+   Real NPC memory text, embeddings, world and stock effects must match.
 5. The host writes immutable content-addressed `pairs/` and
    `commits/` files **before** atomically publishing `HEAD.json`.
    Every commit identifies the original player request, approval,
@@ -77,11 +83,20 @@ review or permission to write canon.
 ## Test status
 
 `tests/test_native_session_store.py` exercises single-writer locks,
-idempotence, symlink rejection, and crash before HEAD publication.
-`.github/workflows/native-talemate-smoke.yml` runs two real
-Concordia→Talemate→saved/reloaded player turns using the same CLI and
-checks repeated request IDs plus an independent restore. A successful
-fixture test proves the plumbing, **not** real model quality.
+idempotence, symlink rejection, crash before HEAD publication, and
+native memory / revived NPC source integrity across fresh processes.
+
+**Passing checked-in integrated proof**:
+[Native continuous player loop, commit 9e9b2ad, success](https://github.com/WellJons/Edward-Engine/actions/runs/48789895039).
+The new `.github/workflows/native-continuous.yml` performed two real
+original native Adventure turns, started a fresh Talemate process for
+each, saved exact reviewed world+scene pairs, independently restored
+the world after the second turn and repeated the first request
+without replaying it. It also passed the crash-safety tests.
+The broader `native-talemate-smoke.yml` is separate coverage.
+
+A successful fixture test proves the plumbing, **not** real model quality,
+autonomous offscreen simulation, canonical migration or production readiness.
 
 ## Still missing
 
