@@ -65,7 +65,14 @@ def audit(path):
             bundle=unpack(c,stored,r["bundle_digest"])
             size=len(encode(bundle).encode("utf-8"));largest=max(largest,size);total+=size
             if quality and "quality" not in bundle:raise ValueError("Missing strict quality receipt")
-            ready=prepare_publication(bundle,base=base,action=r["user_text"],previous=previous)
+            command=Store._world_command(c,r["request_id"])
+            if command is not None:
+                if command!="continue_world" or r["user_text"].casefold()!="продолжай" or not quality or previous is None:
+                    raise ValueError("Invalid archived world command")
+                prior_turn=previous["pair"]["packet"]["turns"][-1]["packet"]
+                if prior_turn.get("boundary")=="player_decision" or previous["quality"]["receipt"]["packet"]["direction"]["stop_reason"]!="natural_pause":
+                    raise ValueError("Archived world command crossed player boundary")
+            ready=prepare_publication(bundle,base=base,action=None if command else r["user_text"],previous=previous)
             if (ready["revision"]!=revision or ready["pair_digest"]!=r["pair_digest"]
                 or ready["bundle_digest"]!=r["bundle_digest"] or ready["reply"]!=r["reply"]
                 or ready["world"]["digest"]!=r["world_digest"] or r["ref_digest"]!=r["world_digest"]
