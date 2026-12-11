@@ -36,6 +36,11 @@ DEFAULT_ROOT=ROOT/"external-runtime"/"native-continuous"
 def _first_mismatch(a,b,path="$"):
     """Return only the first changed key/index, never private content."""
     if type(a) is not type(b):
+        # Original TopicBus and JSON save/restore can represent the same
+        # exact timestamp as 1 or 1.0. Python dict equality already
+        # accepts that equality; report only an ACTUAL state difference.
+        if type(a) in (int,float) and type(b) in (int,float) and a==b:
+            return None
         return path+"<type>"
     if isinstance(a,dict):
         if set(a)!=set(b):
