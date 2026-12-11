@@ -1,5 +1,6 @@
 """Real Chromium smoke for the local web UI; synthetic replies only."""
 from pathlib import Path
+import os
 import tempfile
 import threading
 from unittest.mock import patch
@@ -10,6 +11,8 @@ from local_web.store import Store
 from local_web.server import App,Handler
 
 def main():
+    preview=os.environ.get("EDWARD_PREVIEW_DIR")
+    if preview: Path(preview).mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
         store=Store(Path(folder)/"chat.sqlite3")
         # A previous long-running conversation, not just the current page.
@@ -65,6 +68,7 @@ def main():
                     expect(page.locator("#note-text")).to_have_value("Моя заметка — не канон")
                     expect(page.locator("#stat-turns")).to_have_text("46")
                     expect(page.locator("#stat-bookmarks")).to_have_text("1")
+                    if preview: page.screenshot(path=str(Path(preview)/"desktop.png"),animations="disabled")
                     page.locator("#search-open").click()
                     page.locator("#query").fill("СТАРИННАЯ ЗАПИСЬ 0")
                     page.get_by_role("button",name="Найти",exact=True).click()
@@ -87,6 +91,7 @@ def main():
                     page.locator("#inspector-close").click()
                     expect(page.locator("#inspector")).to_be_hidden()
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                    if preview: page.screenshot(path=str(Path(preview)/"mobile.png"),animations="disabled")
                     assert not errors,errors
                     browser.close()
         finally:
