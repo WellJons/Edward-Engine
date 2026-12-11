@@ -995,3 +995,63 @@ projection coverage и backup interruption/overwrite запускаются.
 Следующее: безопасное разделение длинной native timeline на сегменты,
 квалификация реальных моделей, карта переноса оставшихся подсистем,
 полный проверенный импорт и установка. Канон не изменён.
+
+
+## 0.15 — нативные сегменты и поиск прежних сюжетных опор
+
+Итоговые Engine/native CI 0.14 для 0aea5f14 — success.
+
+Существующие schema 2 checkpoint сохраняются без изменения. На
+границе 256 подтверждённых ходов следующий checkpoint переходит в
+schema 3: новая изолированная Talemate Scene, исходный сохранённый
+Adventure world, полная цепочка reviewed turns, segment anchor:
+first_revision, previous_pair, previous_turn, previous_minute,
+prefix_hash. На следующей границе (512, 768...) создаётся очередной
+сегмент. Это не новый мир и не новая история. Глобальные revision,
+event IDs, native player_steps_completed, native journal overlap
+и абсолютное игровое время продолжаются. При начале нового сегмента
+Talemate start_ts равен минуте первого хода этого сегмента; предыдущая
+минута хранится в anchor, а не теряется или обнуляется.
+
+При обычном продолжении восстанавливается активная native Scene и
+сохраняются её предыдущие сообщения. При rollover создаётся свежая
+scene только после точного world approval. Store.native_publish
+проверяет неизменность полного source prefix, единственный новый ход,
+правильный predecessor anchor и предыдущие native messages (внутри
+сегмента); транзакция сохраняет новую pair, prose и public reference
+вместе. Старые публикации и старые сегменты не переписываются.
+Quality pressure, motif и witness continuity продолжают использовать
+полную историю reviewed turns, а не текущую короткую Scene.
+
+archive_audit теперь показывает active_segment, active_segment_turns,
+automatic_segment_rollover и свободное место внутри текущего сегмента.
+Число 256 — ограничение размера одной native Scene, не общий предел
+числа ходов. Старые сохранения не нужно перепаковывать.
+
+Директору дополнительно доступны до восьми исторических событий,
+подобранных существующим core.retrieval.retrieve по словам текущих
+approved events. Это детерминированная лексическая эвристика, не
+утверждение истинности нового знания NPC. Обязательные личные источники
+и reviewed motif anchors сохраняются прежде всего; далее релевантные
+старые и недавние источники в рамках бюджета. projection_version=2
+и projection_hash привязывают выборку. Legacy pending proposals
+используют прежнюю projection, их хеши не меняются.
+
+Ограничения: schema 3 всё ещё содержит полный список reviewed turns;
+SQLite publications сохраняют накопительные копии. 64 MiB limit,
+bounded native journal (2000 retained entries), лимиты prompt и
+disposable semantic recall остаются. Это первый шаг сегментации,
+не доказанная бесконечная работа. Требуется отдельное индексированное
+хранилище source history, порционная загрузка и долговременная
+perception memory, а также испытание сотен реальных модельных ходов.
+Не отключать защитные лимиты и не считать synthetic canon.
+
+CI: bb9c931 и 0c627e3 — Engine/browser/native success. Реальный
+двухходовый fixture с принудительной границей сегмента=1 проверяет
+original Talemate rollover и restore, quality readout, отсутствие
+изменения исходного мира, rejection изменённого segment anchor,
+SQLite commit/replay/audit/verified backup. 881dbde Engine success:
+контрольные (не реальный инференс) source chain на 513 ходов,
+границы 256/512, rejection переписанного prefix. Финальный CI
+исторической retrieval projection ещё выполняется. Канон и ПК
+пользователя не менялись.
