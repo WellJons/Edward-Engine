@@ -77,10 +77,9 @@ class Jobs:
         """Explicit local retry, never automatically repeat an interrupted proposal."""
         with self.store.db() as c:
             c.execute("BEGIN IMMEDIATE")
-            cur=c.execute("UPDATE native_jobs SET stage='proposing',error_code=NULL,updated_at=? WHERE request_id=? AND stage='failed' AND error_code IN ('proposal_failed','proposal_interrupted') AND EXISTS(SELECT 1 FROM turns WHERE request_id=? AND status='queued')",(now(),request,request))
+            cur=c.execute("UPDATE native_jobs SET stage='retry_proposal',error_code=NULL,updated_at=? WHERE request_id=? AND stage='failed' AND error_code IN ('proposal_failed','proposal_interrupted') AND EXISTS(SELECT 1 FROM turns WHERE request_id=? AND status='queued')",(now(),request,request))
             if cur.rowcount!=1:raise Conflict("Only failed local proposal can be retried")
-            # Mark as a new explicit attempt; worker consumes this marker once.
-            c.execute("UPDATE native_jobs SET stage='retry_proposal' WHERE request_id=?",(request,))
+            # Worker consumes this explicit retry marker once.
     def consume_retry(self,request):
         with self.store.db() as c:
             c.execute("BEGIN IMMEDIATE")
