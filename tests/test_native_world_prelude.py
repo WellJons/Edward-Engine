@@ -91,7 +91,9 @@ class NativePrivateWorldStageTests(unittest.TestCase):
                 world.review(self.root,"second",world_hash="c"*64,
                     evidence="A different reviewer pretends this same candidate was checked.")
             fake_packet={"world":{"sha256":"f"*64},
-                         "action":"Inspect the gate.","entries":[]}
+                         "action":"Inspect the gate.","revision":2,
+                         "entries":[{"entry":{"id":100,"kind":"scene_resolution"},
+                                     "hash":"c"*64}]}
             fake_candidate={"packet":fake_packet,
                             "sha256":digest(fake_packet)}
             with patch("scripts.native_turn.propose",return_value=fake_candidate) as propose:
