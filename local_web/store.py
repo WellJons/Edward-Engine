@@ -86,8 +86,16 @@ class Store:
         from local_web.archive_storage import unpack
         from integrations.adventure_talemate_checkpoint import validate_session
         from integrations.adventure_turn_review import model_profile
-        if not Store._native_enabled(c) or not Store._quality_required(c):
-            raise Conflict("Автономное продолжение требует строгой репетиции")
+        if not Store._native_enabled(c):
+            raise Conflict("Автономное продолжение требует тестовой летописи")
+        if not Store._quality_required(c):
+            if not c.execute("SELECT 1 FROM settings WHERE key='astra_story_play' AND value='1'").fetchone():
+                raise Conflict("Автономное продолжение требует строгой репетиции или режима истории Astra")
+            row=c.execute("SELECT private_json,bundle_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+            if row is None:raise Conflict("Сначала требуется опубликованная сцена")
+            from local_web.fast_play import story_predecessor
+            story_predecessor(unpack(c,row["private_json"],row["bundle_digest"]))
+            return
         if not c.execute("SELECT 1 FROM settings WHERE key='world_review_required' AND value='1'").fetchone():
             raise Conflict("Требуется независимая проверка мира")
         row=c.execute("SELECT private_json,bundle_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
@@ -359,6 +367,22 @@ class Store:
             if c.execute("SELECT 1 FROM turns WHERE channel='chronicles' LIMIT 1").fetchone() or c.execute("SELECT 1 FROM world_reference LIMIT 1").fetchone():
                 raise Conflict("Use a fresh private data directory for native rehearsal")
             c.execute("INSERT INTO settings(key,value) VALUES('director_mode','native_rehearsal')")
+
+    def configure_story_play(self,enabled):
+        """Set by explicit foreground launcher; not a canonical mode."""
+        if type(enabled) is not bool:raise ValueError("Expected story mode flag")
+        if enabled:
+            from local_web.fast_play import eligible
+            eligible(self)
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if enabled and (not self._native_enabled(c) or self._quality_required(c)):
+                raise Conflict("Story mode requires non-strict native rehearsal")
+            old=c.execute("SELECT value FROM settings WHERE key='astra_story_play'").fetchone()
+            if bool(old and old["value"]=="1")==enabled:return
+            if c.execute("SELECT 1 FROM turns WHERE channel='chronicles' AND status IN ('queued','running')").fetchone():
+                raise Conflict("Finish the pending turn before switching story mode")
+            c.execute("INSERT INTO settings(key,value) VALUES('astra_story_play',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",("1" if enabled else "0",))
 
     @staticmethod
     def _quality_required(c):

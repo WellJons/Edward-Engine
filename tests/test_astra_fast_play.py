@@ -32,6 +32,26 @@ class FastPlayTests(unittest.TestCase):
             packet["action"]=None
             with self.assertRaises(ValueError):select({},None)
 
+    def test_world_only_requires_explicit_command_and_native_npc_source(self):
+        def entry(i,kind,actor):
+            return {"id":i,"kind":kind,"actor":actor,"location_id":"gate","clock":"00:00","tick":1,"text":"fixture"}
+        packet={"world":{},"action":None,"entries":[{"entry":entry(3,"npc_resolution","Mera"),"hash":"3"}]}
+        with patch("integrations.adventure_turn_review.validate_candidate",return_value=packet),patch("integrations.adventure_turn_review.ledger",return_value=({"player":"Player"},[])),patch("integrations.adventure_turn_review.model_profile",return_value={"mode":"astra_shared_synthetic"}):
+            with self.assertRaises(ValueError):select({},{"base":True})
+            self.assertEqual(select({},{"base":True},world_only=True),{3:"3"})
+            packet["entries"]=[]
+            with self.assertRaises(ValueError):select({},{"base":True},world_only=True)
+
+    def test_story_mode_requires_existing_native_timeline_and_no_pending_switch(self):
+        import uuid
+        with tempfile.TemporaryDirectory() as folder:
+            s=Store(Path(folder)/"test.sqlite3")
+            s.enable_native()
+            s.configure_story_play(True)
+            with self.assertRaises(Conflict):s.send("chronicles",str(uuid.uuid4()),"Продолжай",command="continue_world")
+            s.send("chronicles",str(uuid.uuid4()),"Inspect")
+            with self.assertRaises(Conflict):s.configure_story_play(False)
+
     def test_existing_world_job_is_advanced_without_provider(self):
         row={"stage":"world_review","request_id":"r"}
         with patch("local_web.native_review.Jobs") as jobs,patch("local_web.fast_play.eligible"),patch("local_web.fast_play.approve_pending") as approve:

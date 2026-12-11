@@ -21,13 +21,37 @@ def eligible(store):
     if previous and ("quality" in previous or previous["approval"]["packet"]["evidence"]!=EVIDENCE):
         raise Conflict("Fast play requires its own synthetic timeline")
 
-def select(candidate,base):
+def story_predecessor(previous):
+    """One explicit world-only continuation in an existing synthetic story."""
+    from integrations.adventure_talemate_checkpoint import validate_session
+    from integrations.adventure_turn_review import model_profile
+    if not previous or "quality" in previous or previous["approval"]["packet"]["evidence"]!=EVIDENCE:
+        raise Conflict("Автономное продолжение требует тестовой истории Astra")
+    p=validate_session(previous["pair"])
+    if model_profile(p["world"]["packet"])["mode"]!="astra_shared_synthetic":
+        raise Conflict("Автономное продолжение требует мира Astra")
+    if p["turns"][-1]["packet"].get("boundary")=="player_decision":
+        raise Conflict("Сейчас требуется решение Эда")
+    return p
+
+
+def select(candidate,base,*,world_only=False):
     from integrations.adventure_turn_review import validate_candidate,ledger,model_profile
     from integrations.adventure_talemate_scene import _entry
     p=validate_candidate(candidate,base)
     w,log=ledger(p["world"])
-    if p["action"] is None or p.get("preparation") is not None or model_profile(w)["mode"]!="astra_shared_synthetic":
-        raise ValueError("Fast play only supports explicit Astra synthetic player actions")
+    if p.get("preparation") is not None or model_profile(w)["mode"]!="astra_shared_synthetic":
+        raise ValueError("Fast play only supports Astra synthetic world")
+    if p["action"] is None:
+        if not world_only or base is None:raise ValueError("Explicit synthetic world command required")
+        # stage_world_turn has already restricted these entries to current
+        # local autonomous events and verified no human action/state change.
+        # Only native NPC resolutions are selected here.
+        chosen={x["entry"]["id"]:x["hash"] for x in p["entries"]
+                if x["entry"]["kind"]=="npc_resolution" and x["entry"]["actor"]!=w["player"]}
+        if not chosen:raise ValueError("No visible local NPC result")
+        return chosen
+    if world_only:raise ValueError("World command must not invent human input")
     action=_entry([e for e in log if e["kind"]=="player_action"][-1])
     selected={}
     has_scene=False
@@ -48,9 +72,14 @@ def approve_pending(store,row):
     if row["stage"]!="world_review" or not (row["policy"] or {}).get("astra_world"):
         raise Conflict("Expected Astra synthetic world proposal")
     base=store.native_base()
-    selected=select(row["candidate"],base)
+    world_only=row.get("command")=="continue_world"
+    if world_only:
+        if not row["policy"].get("astra_story_play"):raise Conflict("Story play required")
+        story_predecessor(store.native_previous())
+    selected=select(row["candidate"],base,world_only=world_only)
     receipt=approve(row["candidate"],base=base,reviewed_hashes=selected,
-        world_hash=row["candidate"]["packet"]["world"]["sha256"],evidence=EVIDENCE,scope="synthetic")
+        world_hash=row["candidate"]["packet"]["world"]["sha256"],evidence=EVIDENCE,scope="synthetic",
+        boundary="player_decision" if world_only else None)
     Jobs(store).approve(row["request_id"],receipt)
 
 def exact_draft(context):

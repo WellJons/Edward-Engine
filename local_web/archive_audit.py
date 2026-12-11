@@ -67,11 +67,20 @@ def audit(path):
             if quality and "quality" not in bundle:raise ValueError("Missing strict quality receipt")
             command=Store._world_command(c,r["request_id"])
             if command is not None:
-                if command!="continue_world" or r["user_text"].casefold()!="продолжай" or not quality or previous is None:
+                if command!="continue_world" or r["user_text"].casefold()!="продолжай" or previous is None:
                     raise ValueError("Invalid archived world command")
-                prior_turn=previous["pair"]["packet"]["turns"][-1]["packet"]
-                if prior_turn.get("boundary")=="player_decision" or previous["quality"]["receipt"]["packet"]["direction"]["stop_reason"]!="natural_pause":
-                    raise ValueError("Archived world command crossed player boundary")
+                if quality:
+                    prior_turn=previous["pair"]["packet"]["turns"][-1]["packet"]
+                    if prior_turn.get("boundary")=="player_decision" or previous["quality"]["receipt"]["packet"]["direction"]["stop_reason"]!="natural_pause":
+                        raise ValueError("Archived world command crossed player boundary")
+                else:
+                    from local_web.fast_play import story_predecessor,EVIDENCE
+                    story_predecessor(previous)
+                    job=c.execute("SELECT policy FROM native_jobs WHERE request_id=?",(r["request_id"],)).fetchone()
+                    if (not job or not json.loads(job["policy"]).get("astra_story_play")
+                        or bundle["approval"]["packet"]["evidence"]!=EVIDENCE
+                        or bundle["approval"]["packet"]["turn"]["packet"].get("boundary")!="player_decision"):
+                        raise ValueError("Missing explicit synthetic story command provenance")
             ready=prepare_publication(bundle,base=base,action=None if command else r["user_text"],previous=previous)
             if (ready["revision"]!=revision or ready["pair_digest"]!=r["pair_digest"]
                 or ready["bundle_digest"]!=r["bundle_digest"] or ready["reply"]!=r["reply"]

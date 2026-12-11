@@ -162,6 +162,42 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         close(session)
 
 
+def propose_astra_world(*,base,astra_bridge,astra_request):
+    """Explicit local world step, no dummy player action and no new engine.
+
+    One native active NPC acts on their own agenda; a later director
+    may support longer autonomous arcs. Never assume a player decision
+    may be skipped or advance offscreen-only time to manufacture a reply.
+    """
+    from providers.astra.native_model import profile,make_model
+    from examples.adventure.adventure_prefab import default_embedder
+    from integrations.adventure_turn_review import model_profile,advance_world_step,stage_world_turn
+    from integrations.adventure_physical import deceased
+    old=validate_session(base)
+    if old["turns"][-1]["packet"].get("boundary")=="player_decision":
+        raise WorldContinuationRequiresReview("player_decision_required")
+    p=profile(astra_bridge)
+    if model_profile(old["world"]["packet"])!=p:
+        raise ValueError("Saved model profile differs")
+    model=make_model(astra_bridge,astra_request,scope="synthetic")
+    session=restore(copy.deepcopy(old["world"]),factory=lambda:factory([],model=model,embedder=default_embedder),scope="synthetic")
+    try:
+        sim=session[0];w=sim.ledger
+        model.bind_foreground_context(lambda:foreground_context(sim))
+        if deceased(w,w.player_name) or not any(
+            r.tier.value=="hot" and sim.roster.get_live_entity(r.name) is not None
+            and not deceased(w,r.name) for r in w.npcs_at_location(w.player_location_id)):
+            raise WorldContinuationRequiresReview("specialist_review_required")
+        advance_world_step(sim,local_initiative=True,scope="synthetic")
+        world=snapshot(session)
+        world["packet"]["diagnostic_model_mode"]=p["mode"]
+        world["packet"]["diagnostic_model_profile"]=p
+        world["sha256"]=_digest(world["packet"])
+        return stage_world_turn(world,base=base,scope="synthetic")
+    finally:
+        close(session)
+
+
 def propose_world(*,base,preparation=None,model_name=None,embedding_model=None):
     """One bounded world initiative, not another human input.
 

@@ -182,6 +182,8 @@ def main():
             from local_web.fast_play import eligible
             try:eligible(store)
             except (ValueError,RuntimeError) as exc:p.error(str(exc))
+        try:store.configure_story_play(a.astra_story_play)
+        except (ValueError,RuntimeError) as exc:p.error(str(exc))
         if store.quality_required() and reviewer is not None:p.error("Exact-source reviewer cannot run on strict quality timeline")
         if (critic is not None or planner is not None) and not store.quality_required():p.error("Planner and critic require strict quality timeline")
         children=[]

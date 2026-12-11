@@ -2,7 +2,7 @@
 import argparse
 import json
 from pathlib import Path
-from scripts.native_turn import propose,propose_world,write_new,NativeProposalRejected
+from scripts.native_turn import propose,propose_world,propose_astra_world,write_new,NativeProposalRejected
 from integrations.adventure_turn_review import WorldContinuationRequiresReview
 
 def main():
@@ -13,10 +13,13 @@ def main():
     if set(request)-{"preparation","astra_bridge","astra_request"}!={"action","base","model","embedding_model"}:raise ValueError("Invalid local proposal input")
     if ("astra_bridge" in request)!=("astra_request" in request):raise ValueError("Incomplete Astra request")
     if request["action"] is None:
-        if request.get("astra_bridge"):
-            write_new(a.out,{"proposal_blocked":"specialist_review_required"});return
         try:
-            result=propose_world(base=request["base"],preparation=request.get("preparation"),model_name=request["model"],embedding_model=request["embedding_model"])
+            if request.get("astra_bridge"):
+                if request.get("preparation") is not None or request["model"] is not None or request["embedding_model"] is not None:
+                    raise WorldContinuationRequiresReview("specialist_review_required")
+                result=propose_astra_world(base=request["base"],astra_bridge=request["astra_bridge"],astra_request=request["astra_request"])
+            else:
+                result=propose_world(base=request["base"],preparation=request.get("preparation"),model_name=request["model"],embedding_model=request["embedding_model"])
         except WorldContinuationRequiresReview as exc:
             # Never include private actor names, agenda details or prompts.
             write_new(a.out,{"proposal_blocked":exc.code});return
