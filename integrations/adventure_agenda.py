@@ -139,12 +139,6 @@ def discover(base,*,boundary,scope,factory=None):
                         "source_id":r["source_id"],"source_hash":r["source_hash"]}))
                     if sum(x["kind"]=="psychology_proposal" for x in options)>=4:
                         break
-                try:
-                    actor=next_local_initiative(sim,scope=scope)
-                except ValueError:
-                    pass
-                else:
-                    options.append(_option("local_initiative",{"actor":actor}))
                 # A native actor's resolved spawn_npc request is retained
                 # before its otherwise volatile casting queue is discarded.
                 # It is an opportunity to generate, not an automatic person.
@@ -153,6 +147,12 @@ def discover(base,*,boundary,scope,factory=None):
                     options.append(_option("native_cast_proposal",{
                         "source_id":item["source_id"],"source_hash":item["source_hash"],
                         "preferred_name":item["name"]}))
+                try:
+                    actor=next_local_initiative(sim,scope=scope)
+                except ValueError:
+                    pass
+                else:
+                    options.append(_option("local_initiative",{"actor":actor}))
                 # Individually delivered news may provoke a new independent
                 # native decision; no local or global player broadcast.
                 from integrations.adventure_regional_response import opportunities as regional_response_opportunities
