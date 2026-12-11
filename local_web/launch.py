@@ -38,7 +38,7 @@ def planner_command(a):
     if not model:return None
     cmd=[str(a.concordia_python.absolute()),"-m","local_web.planner_queue","--data",str(a.data.resolve()),"--model",model]
     if getattr(a,"history_python",None):
-        cmd.extend(["--history-python",str(a.history_python.resolve())])
+        cmd.extend(["--history-python",str(a.history_python.absolute())])
         if getattr(a,"history_embedding",None):cmd.extend(["--history-embedding",a.history_embedding])
     return cmd
 
