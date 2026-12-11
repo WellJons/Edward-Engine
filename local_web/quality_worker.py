@@ -26,7 +26,9 @@ def repair_astra(store,attempt):
     if p["status"]!="model_rejected" or p["publication_allowed"] is not False:
         raise ValueError("Repair requires rejected model proposal")
     ctx=export_context(row["candidate"],row["approval"],base=store.native_base())
-    return draft_from_context(ctx,bridge=config["bridge"],repair={
+    from local_web.source_direction import enabled,saved
+    source_plan=saved(store,row["request_id"],ctx) if enabled(store) else None
+    return draft_from_context(ctx,bridge=config["bridge"],source_plan=source_plan,repair={
         "request":row["request_id"],"attempt":attempt["attempt"],
         "failed":p["failed"],"draft":row["draft"]})
 
