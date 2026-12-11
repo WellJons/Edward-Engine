@@ -14,9 +14,41 @@ KIND = "regional_crisis_review"
 PREFIX = "edward.regional.crisis."
 
 
-def _previous(world):
-    """Rebuild reviewed regional states from retained native ledger receipts."""
+def _state_key(polity, event_id):
+    # Global facts may be exported to other systems: never store source detail
+    # or the polity's readable name there, only opaque identifiers and hashes.
+    return PREFIX + digest(polity)[:20] + "." + event_id
+
+
+def _previous(world, polities):
+    """Recover compact state even after the 2000-entry native log rolls over.
+
+    Facts hold status+fingerprint, not the event content. The private journal
+    carries detail while retained. A sealed world checkpoint authenticates
+    facts; local journal receipts are additionally checked when present.
+    """
+    codes = {digest(p)[:20]: p for p in polities}
+    if len(codes) != len(polities):
+        raise ValueError("Ambiguous regional polity identities")
     latest = {}
+    facts = world.to_dict()["world_facts"]
+    for key, value in facts.items():
+        if not key.startswith(PREFIX):
+            continue
+        tail = key[len(PREFIX):]
+        code, sep, event_id = tail.partition(".")
+        if (not sep or code not in codes or len(event_id) != 64
+            or any(c not in "0123456789abcdef" for c in event_id)
+            or not isinstance(value, str) or ":" not in value):
+            raise ValueError("Malformed regional crisis state")
+        status, fingerprint = value.split(":", 1)
+        if (status not in ("active", "resolved") or len(fingerprint) != 64
+            or any(c not in "0123456789abcdef" for c in fingerprint)
+            or event_id in latest):
+            raise ValueError("Duplicate or invalid regional event state")
+        latest[event_id] = {"event_id": event_id, "polity": codes[code],
+                            "status": status, "fingerprint": fingerprint,
+                            "crisis": None}
     for entry in world.get_narrative_log():
         if entry["kind"] != KIND:
             continue
@@ -27,19 +59,21 @@ def _previous(world):
             "event_id", "polity", "status", "fingerprint", "source_hash",
             "crisis", "minute", "reviewer"}
             or receipt["status"] not in ("active", "resolved")
-            or not isinstance(receipt["polity"], str)
             or not isinstance(receipt["reviewer"], str)
             or not receipt["reviewer"].strip()
-            or receipt["event_id"] != digest({"polity": receipt["polity"],
-                "kind": receipt["crisis"]["kind"], "where": receipt["crisis"]["where"]})):
+            or not isinstance(receipt["crisis"], (dict, type(None)))):
             raise ValueError("Invalid retained regional receipt")
-        latest[receipt["event_id"]] = receipt
-    facts = world.to_dict()["world_facts"]
-    for event_id, receipt in latest.items():
-        if facts.get(PREFIX + event_id) != digest(receipt):
-            raise ValueError("Regional event journal and native facts disagree")
-    if any(key.startswith(PREFIX) and key[len(PREFIX):] not in latest for key in facts):
-        raise ValueError("Unpaired regional crisis fact")
+        if receipt["crisis"] is not None:
+            crisis = receipt["crisis"]
+            if receipt["event_id"] != digest({"polity": receipt["polity"],
+                    "kind": crisis["kind"], "where": crisis["where"]}):
+                raise ValueError("Regional receipt identity mismatch")
+        prior = latest.get(receipt["event_id"])
+        if prior is None or prior["polity"] != receipt["polity"]:
+            raise ValueError("Regional receipt has no native state fact")
+        if (prior["status"] == receipt["status"]
+            and prior["fingerprint"] == receipt["fingerprint"]):
+            prior["crisis"] = copy.deepcopy(receipt["crisis"])
     return latest
 
 
@@ -52,10 +86,10 @@ def scan_session(session, *, scope):
     with world.lock:
         if macro is None or macro.world is not world or macro.cycle != macro.due_cycle():
             raise ValueError("Expected synchronized native macro world")
-        previous = _previous(world)
         polities = sorted(macro._context.planet.civ.polities)
         if len(polities) > 64:
             raise ValueError("Regional diagnostic exceeds reviewed polity budget")
+        previous = _previous(world, polities)
         reports = {polity: macro.polity_crisis_review(polity, scope=scope)
                    for polity in polities}
         active = {}
@@ -141,7 +175,8 @@ def stage(base, prepared, *, event_id, reviewer, scope, factory=None):
             if chosen not in scan_session(session, scope=scope):
                 raise ValueError("Regional native observation changed before staging")
             receipt = copy.deepcopy(chosen) | {"minute": world.clock_minutes, "reviewer": reviewer}
-            world.set_world_fact(PREFIX + event_id, digest(receipt))
+            world.set_world_fact(_state_key(chosen["polity"], event_id),
+                                 chosen["status"] + ":" + chosen["fingerprint"])
             world.append_narrative_entry(kind=KIND, actor="StoryDirector",
                 text=json.dumps(receipt, ensure_ascii=False, sort_keys=True),
                 location_id="offscreen_macro:" + chosen["polity"])
