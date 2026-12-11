@@ -63,6 +63,16 @@ class Jobs:
         elif error_code is not None:raise ValueError("Unexpected error")
         with self.store.db() as c:
             c.execute("BEGIN IMMEDIATE")
+            if next_stage=="approved":
+                # Preserve fixture/manual legacy transitions when the opt-in
+                # world gate is absent, but never bypass an existing review.
+                required=c.execute("SELECT 1 FROM settings WHERE key='world_review_required' AND value='1'").fetchone()
+                has_review=c.execute("SELECT 1 FROM native_world_reviews WHERE request_id=?",(request,)).fetchone()
+                if required or has_review:
+                    from local_web.world_review_queue import require_approval
+                    old=c.execute("SELECT candidate FROM native_jobs WHERE request_id=? AND stage='world_review'",(request,)).fetchone()
+                    if not old:raise Conflict("Exact world review required")
+                    require_approval(c,request,json.loads(old["candidate"]),artifact)
             sql="UPDATE native_jobs SET stage=?,updated_at=?,error_code=?";args=[next_stage,now(),error_code]
             if field:sql+=","+field+"=?";args.append(sealed(artifact))
             cur=c.execute(sql+" WHERE request_id=? AND stage=? AND EXISTS(SELECT 1 FROM turns WHERE request_id=? AND status='queued')",[*args,request,expected,request])
