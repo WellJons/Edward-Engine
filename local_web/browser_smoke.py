@@ -68,6 +68,42 @@ def main():
                     expect(page.locator("#note-text")).to_have_value("Моя заметка — не канон")
                     expect(page.locator("#stat-turns")).to_have_text("46")
                     expect(page.locator("#stat-bookmarks")).to_have_text("1")
+                    page.locator("#world-open").click()
+                    expect(page.locator("#world-source")).to_contain_text("Пока нет проверенных сведений")
+                    page.locator("#world-close").click()
+                    store.install_world_reference({"schema":1,"scope":"fixture","revision":1,"reviewer":"fixture",
+                        "source":"Тестовый атлас","scene":{"title":"Старая башня","date":"День теста","place":"Башня",
+                        "description":"Виден знакомый путник.","mood":"night","present":["traveler"]},
+                        "hero":{"name":"Эдвард","condition":"Тестовое состояние","inventory":None,"abilities":["Тестовый свет"]},
+                        "people":[{"id":"traveler","name":"Путник","description":"Известный собеседник","last_seen":"Башня"}],
+                        "places":[{"id":"tower","name":"Башня","description":"Видимый ориентир","kind":"landmark"},
+                            {"id":"village","name":"Деревня","description":"Знакомое место","kind":"other"}],
+                        "routes":[{"from":"tower","to":"village","label":"Известный путь"}],
+                        "chronology":[{"id":"first","title":"Встреча","date":"День теста","description":"Тестовая встреча"}]},expected=None)
+                    page.locator("#world-open").click()
+                    expect(page.locator("#world-source")).to_contain_text("Тестовый срез")
+                    expect(page.locator(".map-node")).to_have_count(2)
+                    page.locator(".map-node").filter(has_text="Башня").click()
+                    expect(page.locator(".map-detail")).to_contain_text("Известный путь")
+                    if preview: page.screenshot(path=str(Path(preview)/"atlas.png"),animations="disabled")
+                    page.locator(".atlas-tabs [data-world-tab=people]").click()
+                    expect(page.locator("#world-content")).to_contain_text("Путник")
+                    page.locator("#world-query").fill("неизвестное имя")
+                    expect(page.locator("#world-content")).not_to_contain_text("Путник")
+                    page.locator(".atlas-tabs [data-world-tab=chronology]").click()
+                    expect(page.locator("#world-content")).to_contain_text("Встреча")
+                    page.locator(".atlas-tabs [data-world-tab=hero]").click()
+                    expect(page.locator("#world-content")).to_contain_text("Не установлено")
+                    expect(page.locator("#world-content")).to_contain_text("Тестовый свет")
+                    page.locator("#world-close").click()
+                    expect(page.locator("#world-scene-title")).to_have_text("Старая башня")
+                    expect(page.locator("body")).to_have_attribute("data-mood","night")
+                    page.locator("#settings-open").click()
+                    page.locator("#reading-size").select_option("large")
+                    page.locator("#scene-atmosphere").uncheck()
+                    expect(page.locator("body")).to_have_attribute("data-reading","large")
+                    expect(page.locator("body")).to_have_attribute("data-mood","neutral")
+                    page.locator("#settings-close").click()
                     if preview: page.screenshot(path=str(Path(preview)/"desktop.png"),animations="disabled")
                     page.locator("#search-open").click()
                     page.locator("#query").fill("СТАРИННАЯ ЗАПИСЬ 0")
@@ -92,6 +128,10 @@ def main():
                     expect(page.locator("#inspector")).to_be_hidden()
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                     if preview: page.screenshot(path=str(Path(preview)/"mobile.png"),animations="disabled")
+                    page.locator("#world-open").click()
+                    expect(page.locator("#world-dialog")).to_be_visible()
+                    expect(page.locator(".map-node")).to_have_count(2)
+                    page.locator("#world-close").click()
                     assert not errors,errors
                     browser.close()
         finally:
