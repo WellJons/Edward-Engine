@@ -20,6 +20,11 @@ CREATE TABLE IF NOT EXISTS native_archive_events(
     entry_id INTEGER PRIMARY KEY, revision INTEGER NOT NULL REFERENCES native_archive_turns(revision),
     entry_hash TEXT NOT NULL, kind TEXT NOT NULL, actor TEXT NOT NULL, body TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS native_archive_events_revision ON native_archive_events(revision,entry_id);
+CREATE TABLE IF NOT EXISTS native_archive_quality(
+    revision INTEGER PRIMARY KEY REFERENCES native_publications(revision),
+    pair_digest TEXT NOT NULL, bundle_digest TEXT NOT NULL, turn_hash TEXT NOT NULL,
+    quality_json TEXT NOT NULL, proof_hash TEXT NOT NULL);
+
 """
 
 
@@ -167,3 +172,75 @@ def audit_index(c):
         if hash_text(row["body"])!=row["hash"]:raise ValueError("Archived object integrity mismatch")
     stats=c.execute("SELECT COUNT(*) n,COALESCE(SUM(length(CAST(body AS BLOB))),0) bytes FROM native_archive_objects").fetchone()
     return {"indexed_turns":count,"indexed_events":expected,"objects":stats["n"],"object_bytes":stats["bytes"]}
+
+
+def quality_proof(bundle,revision,pair_digest,bundle_digest):
+    """Derived from a fully validated publication, never from a model proposal."""
+    if "quality" not in bundle:return None
+    t=bundle["pair"]["packet"]["turns"][-1]
+    q=bundle["quality"]
+    if (t["packet"]["revision"]!=revision or bundle["pair"]["sha256"]!=pair_digest
+        or q["brief"]["packet"]["turn_hash"]!=t["hash"]):
+        raise ValueError("Quality archive identity differs from publication")
+    p={"revision":revision,"pair_digest":pair_digest,"bundle_digest":bundle_digest,
+       "turn_hash":t["hash"],"quality_json":encode(q)}
+    return tuple(p.values())+(hash_text(encode(p)),)
+
+
+def index_quality(c,bundle,revision,pair_digest,bundle_digest):
+    values=quality_proof(bundle,revision,pair_digest,bundle_digest)
+    if values is None:return
+    c.execute("INSERT OR IGNORE INTO native_archive_quality VALUES(?,?,?,?,?,?)",values)
+    row=c.execute("SELECT * FROM native_archive_quality WHERE revision=?",(revision,)).fetchone()
+    if row is None or tuple(row)!=values:raise ValueError("Archived quality proof changed")
+
+
+def read_quality(row,*,revision,pair_digest,bundle_digest,turn_hash):
+    """Verify local derived receipt index. Full audit cross-checks original bundle."""
+    if (row["revision"]!=revision or row["pair_digest"]!=pair_digest
+        or row["bundle_digest"]!=bundle_digest or row["turn_hash"]!=turn_hash):
+        raise ValueError("Quality proof belongs to another published turn")
+    p={k:row[k] for k in ("revision","pair_digest","bundle_digest","turn_hash","quality_json")}
+    if len(p["quality_json"].encode("utf-8"))>LIMIT or hash_text(encode(p))!=row["proof_hash"]:
+        raise ValueError("Archived quality proof checksum differs")
+    q=json.loads(p["quality_json"])
+    if (not isinstance(q,dict) or set(q)!={"brief","receipt"}
+        or encode(q)!=p["quality_json"]):
+        raise ValueError("Invalid archived quality proof")
+    b=q["brief"];r=q["receipt"]
+    if (hash_text(encode(b["packet"]))!=b["hash"] or hash_text(encode(r["packet"]))!=r["hash"]
+        or b["packet"]["turn_hash"]!=turn_hash or r["packet"]["brief_hash"]!=b["hash"]
+        or r["packet"]["status"]!="quality_approved"):
+        raise ValueError("Invalid archived quality receipt")
+    return q
+
+
+def iter_quality(c,prior,*,expected_head):
+    """Read only previous receipts from a consistent publication snapshot.
+
+    Index rows are derived local data; not a cryptographic signature.
+    Missing legacy rows fall back to full reconstruction and validation.
+    Corrupt existing index rows never silently fall back.
+    """
+    from integrations.adventure_talemate_checkpoint import validate_session
+    head=c.execute("SELECT pair_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+    if (head["pair_digest"] if head else None)!=expected_head:
+        raise ValueError("Archive head changed before quality retrieval")
+    count=0
+    for pub in c.execute("""SELECT revision,pair_digest,bundle_digest FROM native_publications ORDER BY revision"""):
+        count+=1
+        if count>len(prior) or pub["revision"]!=count:
+            raise ValueError("Unexpected archived quality revision")
+        t=prior[count-1]
+        row=c.execute("SELECT * FROM native_archive_quality WHERE revision=?",(count,)).fetchone()
+        if row is None:
+            raw=c.execute("SELECT private_json FROM native_publications WHERE revision=?",(count,)).fetchone()
+            bundle=unpack(c,raw["private_json"],pub["bundle_digest"])
+            if validate_session(bundle["pair"])["turns"]!=prior[:count] or "quality" not in bundle:
+                raise ValueError("Legacy quality history differs")
+            q=bundle["quality"]
+        else:
+            q=read_quality(row,revision=count,pair_digest=pub["pair_digest"],
+                bundle_digest=pub["bundle_digest"],turn_hash=t["hash"])
+        yield {"turn_hash":t["hash"],"quality":q}
+    if count!=len(prior):raise ValueError("Missing prior quality revision")
