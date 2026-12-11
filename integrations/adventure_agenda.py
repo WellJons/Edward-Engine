@@ -170,6 +170,15 @@ def discover(base,*,boundary,scope,factory=None):
                 from integrations.adventure_regional_response import opportunities as regional_response_opportunities
                 for item in regional_response_opportunities(session,scope=scope):
                     options.append(_option("regional_report_response",item))
+                # The ORIGINAL Deep Time polity system independently
+                # negotiates or breaches treaties and embargoes. Index
+                # only its public native publication privately, never the
+                # unpublished plans or an invented diplomatic resolution.
+                from integrations.adventure_macro_treaties import scan_session as native_treaty_changes
+                native_treaties=native_treaty_changes(session,scope=scope)
+                if native_treaties is not None:
+                    options.append(_option("native_macro_treaty_review",{
+                        "record_hash":native_treaties["packet"]["record_hash"]}))
                 # Preserve native offscreen crises as private reviewed history.
                 # Reading a macro crisis does not make it known to the player.
                 from integrations.adventure_regional_events import scan_session
@@ -208,8 +217,13 @@ def discover(base,*,boundary,scope,factory=None):
                     options.append(_option("frontier_expansion",{"location_id":stub.location_id}))
                 # Bounded deterministic choices; always retain local
                 # initiative if available, even when remote work is queued.
+                # Preserve at least one path to autonomous agency under
+                # a large backlog of private receipts. The native actor
+                # still chooses their own action, not the agenda ranking.
+                protected={"local_initiative","remote_initiative",
+                           "native_political_initiative","native_journey_arrival"}
                 options=options[:15]+[x for x in options[15:]
-                    if x["kind"] in ("local_initiative","remote_initiative")]
+                    if x["kind"] in protected][:16]
                 options=list({x["id"]:x for x in options}.values())
                 if not options:
                     status="no_eligible_work"
@@ -230,6 +244,7 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     from integrations.adventure_talemate_progression import prepare
     from integrations.adventure_talemate_debut import prepare as prepare_npc_debut
     from integrations.adventure_regional_events import prepare as prepare_region,stage as stage_region
+    from integrations.adventure_macro_treaties import scan_session as scan_native_treaties,stage as stage_native_treaties
     from integrations.adventure_regional_response import stage as stage_regional_response
     from integrations.adventure_frontier_casting import discover as discover_frontier, stage as stage_frontier
     from integrations.adventure_world_clock import stage as stage_timed
@@ -263,6 +278,17 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     elif kind=="regional_crisis_review":
         regional=prepare_region(base,scope=scope,factory=factory)
         result=stage_region(base,regional,event_id=args["event_id"],reviewer=reviewer,
+            scope=scope,factory=factory)
+    elif kind=="native_macro_treaty_review":
+        session=_session(base,factory)
+        try:
+            native_offer=scan_native_treaties(session,scope=scope)
+        finally:
+            close(session)
+        if (native_offer is None or
+            native_offer["packet"]["record_hash"]!=args["record_hash"]):
+            raise ValueError("Stale original national treaty publication")
+        result=stage_native_treaties(base,native_offer,reviewer=reviewer,
             scope=scope,factory=factory)
     elif kind=="regional_report_response":
         result=stage_regional_response(base,recipient=args["recipient"],
@@ -430,7 +456,8 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             approval_record=resolved
         elif d!="accept":
             raise ValueError("No-development decision requires a personal opportunity")
-        elif kind in ("formation_arrival","regional_crisis_review","frontier_expansion"):
+        elif kind in ("formation_arrival","regional_crisis_review",
+                       "native_macro_treaty_review","frontier_expansion"):
             if decision["visible"]:
                 raise ValueError("Private offscreen review cannot assert player observations")
             world=payload["packet"]["world"]
