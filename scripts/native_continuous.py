@@ -365,6 +365,18 @@ def verify(root):
                 raise ValueError("Native Adventure verify macro mismatch at "+macro_diff)
             sealed["packet"].pop("diagnostic_model_mode",None)
             sealed["packet"].pop("diagnostic_model_profile",None)
+            native_diff=_first_mismatch(
+                _native_restorable_data(sealed["packet"]["native_adventure"]),
+                _native_restorable_data(actual["packet"]["native_adventure"]),
+                "$.native_restorable")
+            if native_diff:
+                raise ValueError("Native Adventure restorable world differs at "+native_diff)
+            if actual["sha256"]!=_digest(actual["packet"]):
+                raise ValueError("Restored Adventure SHA is not authentic")
+            saved=state["pair"]["packet"]["world"]
+            if saved["sha256"]!=_digest(saved["packet"]):
+                raise ValueError("Original Adventure SHA is not authentic")
+            sealed["packet"]["native_adventure"]=copy.deepcopy(actual["packet"]["native_adventure"])
             sealed["packet"]["macro"]=copy.deepcopy(actual["packet"]["macro"])
             sealed["sha256"]=_digest(sealed["packet"])
             raise ValueError("Native Adventure verify diverged at "+
