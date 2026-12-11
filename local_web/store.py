@@ -77,17 +77,29 @@ class Store:
                 world=c.execute("SELECT digest FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
                 c.execute("INSERT INTO native_requests VALUES(?,?,?)",(request_id,head["pair_digest"] if head else None,world["digest"] if world else None))
             return dict(c.execute("SELECT * FROM turns WHERE id=?",(cur.lastrowid,)).fetchone())
-    def page(self,ch,before=None,limit=40):
+    def page(self,ch,before=None,limit=40,*,include_world=False,known_world=None):
         channel(ch)
         if type(limit) is not int or not 1<=limit<=100 or (before is not None and (type(before) is not int or before<1)):
             raise ValueError("Invalid page")
         with self.db() as c:
+            if include_world:c.execute("BEGIN")
             q="SELECT turns.*,(SELECT revision FROM native_publications WHERE request_id=turns.request_id) AS native_revision,EXISTS(SELECT 1 FROM bookmarks WHERE turn_id=turns.id) AS bookmarked FROM turns WHERE channel=?"; args=[ch]
             if before is not None: q+=" AND id<?"; args.append(before)
             rows=c.execute(q+" ORDER BY id DESC LIMIT ?",[*args,limit+1]).fetchall()
             active=c.execute("SELECT * FROM turns WHERE channel=? AND status IN ('queued','running')",(ch,)).fetchone()
-            return {"turns":[dict(r) for r in reversed(rows[:limit])],"has_more":len(rows)>limit,
+            result={"turns":[dict(r) for r in reversed(rows[:limit])],"has_more":len(rows)>limit,
                     "active":dict(active) if active else None}
+            if include_world:
+                head=c.execute("SELECT revision FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+                result["director"]={"mode":"native_rehearsal" if self._native_enabled(c) else "draft_queue",
+                    "revision":head["revision"] if head else 0,"canonical":False,"automatic_director":False}
+                world=c.execute("SELECT digest,body FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
+                result["world_digest"]=world["digest"] if world else None
+                if result["world_digest"]!=known_world or not world:
+                    from local_web.world import packet
+                    result["world"]=packet(json.loads(world["body"])) if world else None
+                    if world and result["world"]["digest"]!=world["digest"]:raise ValueError("Stored public reference checksum differs")
+            return result
     def claim(self):
         with self.db() as c:
             c.execute("BEGIN IMMEDIATE")
