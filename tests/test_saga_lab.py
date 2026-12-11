@@ -96,3 +96,14 @@ class LabTests(unittest.TestCase):
                 self.assertEqual(len(list(root.glob("summary-*.json"))),2)
                 with self.assertRaises(ValueError):
                     run(root,spec=spec|{"changed":True},critic=None,planner=None,world_reviewer=None,world_call=world)
+
+
+    def test_child_workers_keep_only_validated_local_model_endpoint(self):
+        from scripts.native_session import worker_env
+        with patch.dict("os.environ",{"OLLAMA_HOST":"127.0.0.1:11435",
+                                     "UNRELATED_TEST_SECRET":"never-pass"},clear=True):
+            env=worker_env(".")
+            self.assertEqual(env["OLLAMA_HOST"],"http://127.0.0.1:11435")
+            self.assertNotIn("UNRELATED_TEST_SECRET",env)
+        with patch.dict("os.environ",{"OLLAMA_HOST":"https://external.example"},clear=True):
+            with self.assertRaises(ValueError):worker_env(".")
