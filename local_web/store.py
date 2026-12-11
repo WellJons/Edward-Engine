@@ -57,6 +57,8 @@ class Store:
             c.executescript(DDL)
             from local_web.native_arc_catalog import DDL as ARC_DDL
             c.executescript(ARC_DDL)
+            from local_web.native_preparation import DDL as PREPARATION_DDL
+            c.executescript(PREPARATION_DDL)
     @contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=10)
@@ -505,6 +507,8 @@ class Store:
     @staticmethod
     def _check_job_bundle(c,request_id,bundle):
         from local_web.quality_queue import require_publishable
+        from local_web.native_preparation import require_candidate
+        require_candidate(c,request_id,bundle.get("candidate",{}))
         require_publishable(c,request_id,bundle)
         job=c.execute("SELECT stage,candidate,approval,draft FROM native_jobs WHERE request_id=?",(request_id,)).fetchone()
         required=c.execute("SELECT 1 FROM settings WHERE key='world_review_required' AND value='1'").fetchone()
