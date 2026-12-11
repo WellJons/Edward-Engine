@@ -5,6 +5,7 @@ own the audience graph. This adapter does not generate facts or grant access.
 Only the already reviewed viewer history is eligible in this synthetic path.
 """
 from core.turns import digest
+from integrations.adventure_talemate_scene import source_entries,first_source_id
 from integrations.adventure_narrative_context import checked_context
 
 MAX_LAYERS=2
@@ -53,7 +54,7 @@ def _record(context,record):
     if any(p[k]!=e[k] for k in ("scope","viewer","run_id","source_hash")):
         raise ValueError("Summary source or audience changed")
     if len(p["text"])>=sum(len(x["text"]) for t in e["turns"] for x in
-            [t["packet"]["action"],*t["packet"]["consequences"]]):
+            source_entries(t["packet"])):
         raise ValueError("Summary is not a reduction of source text")
     return p
 
@@ -91,7 +92,7 @@ def mount(context,scene,records):
         marker=(m.meta or {}).get("edward_source")
         if marker:positions[marker["entry_id"]]=i
     def start_of(revision):
-        pos=positions[turns[revision-1]["packet"]["action"]["id"]]
+        pos=positions[first_source_id(turns[revision-1]["packet"])]
         if pos and scene.history[pos-1].typ=="time":
             return pos-1
         return pos
