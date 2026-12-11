@@ -64,6 +64,9 @@ def propose_local(row,base,config,*,timeout=300,preparation=None):
 def narrative_local(row,base,config,*,source_plan=None):
     from integrations.adventure_narrative_context import export_context
     context=export_context(row["candidate"],row["approval"],base=base)
+    from local_web.fast_play import EVIDENCE,exact_draft
+    if config.get("astra_world") and row["approval"]["packet"]["evidence"]==EVIDENCE:
+        return exact_draft(context)
     if config["narrator"]=="astra":
         from local_web.astra_narrator import draft_from_context
         return draft_from_context(context,bridge=config["bridge"],source_plan=source_plan,style_version=config.get("narrator_style",1))

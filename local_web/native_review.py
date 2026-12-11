@@ -24,6 +24,7 @@ def source_receipt(row,base):
     """Bind the draft to its approved world and exact previous visible history."""
     from integrations.adventure_narrative_context import export_context,checked_context
     from integrations.adventure_talemate_scene import review_draft
+    from local_web.fast_play import EVIDENCE
     if row["stage"]!="narrative_review":
         raise Conflict("Expected exact pending narrative review")
     context=checked_context(export_context(row["candidate"],row["approval"],base=base))
@@ -38,7 +39,7 @@ def source_receipt(row,base):
     if draft!=expected or digest(draft)!=digest(expected):
         raise SemanticReviewRequired("Only exact approved source text can be automatically published")
     return review_draft(turn,draft,reviewed_hash=digest(draft),
-        evidence="Automatic exact-source comparison; prior trusted world review; no semantic model approval",
+        evidence=("Synthetic fast play: exact source, no semantic review" if row["approval"]["packet"]["evidence"]==EVIDENCE else "Automatic exact-source comparison; prior trusted world review; no semantic model approval"),
         scope="synthetic")
 
 
@@ -100,9 +101,20 @@ async def publish_exact(store,request,*,scene_factory):
     return store.native_publish(request,bundle)
 
 
-async def advance(store,*,scene_factory):
+async def advance(store,*,scene_factory,fast_play=False):
     row=Jobs(store).current()
     if not row:return "idle"
+    if fast_play:
+        from local_web.fast_play import eligible,approve_pending,EVIDENCE
+        try:
+            eligible(store)
+            if row["stage"]=="world_review":
+                approve_pending(store,row)
+                return "approved"
+            if row["stage"]=="narrative_review" and row["approval"]["packet"]["evidence"]!=EVIDENCE:
+                return "manual_review_required"
+        except (Conflict,ValueError):
+            return "fast_play_blocked"
     if row["stage"]!="narrative_review":return row["stage"] or "queued"
     previous=store.native_previous()
     if store.quality_required() or (previous and "quality" in previous):
@@ -118,6 +130,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data",type=Path,required=True)
     parser.add_argument("--once",action="store_true")
+    parser.add_argument("--astra-fast-play",action="store_true",help="Opt-in synthetic foreground source, no semantic review")
     args=parser.parse_args()
     root=Path(__file__).resolve().parents[1]
     if args.data.resolve().is_relative_to(root):parser.error("Keep private data outside checkout")
@@ -130,7 +143,7 @@ def main():
         async def loop():
             last=None
             while True:
-                status=await advance(store,scene_factory=Scene)
+                status=await advance(store,scene_factory=Scene,fast_play=args.astra_fast_play)
                 if status!=last:print(status,flush=True);last=status
                 if args.once:return
                 await asyncio.sleep(1)

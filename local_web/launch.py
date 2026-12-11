@@ -28,8 +28,12 @@ def commands(a):
 
 def reviewer_command(a):
     python=getattr(a,"talemate_python",None)
+    fast=getattr(a,"astra_fast_play",False)
+    if python is None and fast:python=talemate_python()
     if python is None:return None
-    return [str(Path(python).absolute()),"-m","local_web.native_review","--data",str(a.data.resolve())]
+    cmd=[str(Path(python).absolute()),"-m","local_web.native_review","--data",str(a.data.resolve())]
+    if fast:cmd.append("--astra-fast-play")
+    return cmd
 
 def critic_command(a):
     model=getattr(a,"critic_model",None)
@@ -118,6 +122,7 @@ def main():
     publication.add_argument("--quality",action="store_true",help="Require trusted saga quality receipt on every turn")
     p.add_argument("--lan",action="store_true");p.add_argument("--port",type=int,default=8765)
     p.add_argument("--lan-pin",action="store_true",help="Explicit trusted home LAN: six-digit PIN")
+    p.add_argument("--astra-fast-play",action="store_true",help="Synthetic only: publish native foreground text without manual or semantic review")
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fixture",action="store_true");mode.add_argument("--model");mode.add_argument("--astra-world",action="store_true",help="Shared Astra native synthetic rehearsal, no local LLM")
     p.add_argument("--embedding-model");p.add_argument("--astra-bridge",type=Path)
@@ -134,6 +139,7 @@ def main():
     p.add_argument("--auto-world",action="store_true",help="Opt into bounded full-delta second model review after a manually approved baseline")
     a=p.parse_args()
     if a.lan_pin and not a.lan:p.error("--lan-pin requires --lan")
+    if a.astra_fast_play and (not a.astra_world or a.quality or a.source_direction or a.world_model or a.planner_model or a.critic_model or a.final_review_model):p.error("Fast play is only for non-strict Astra synthetic rehearsal")
     if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
     if a.astra_world and (not a.astra_bridge or a.embedding_model or a.planner_model or a.critic_model or a.world_model or a.final_review_model or a.history_embedding):p.error("Astra world rehearsal uses shared bridge only; trusted manual review, no local model roles")
     if a.astra_bridge and a.astra_bridge.resolve().is_relative_to(ROOT):p.error("Keep bridge outside checkout")
@@ -156,7 +162,7 @@ def main():
     except (ValueError,OSError,RuntimeError,subprocess.SubprocessError) as exc:
         p.error("Launch preflight failed: "+str(exc))
     if a.check:return
-    if a.astra_world:print("Astra world SYNTHETIC ONLY: shared context, up to 32 paid model requests per human action, manual review required; no canonical migration.",flush=True)
+    if a.astra_world:print("Astra world SYNTHETIC ONLY: shared context, up to 32 paid model requests per human action; "+("fast foreground publication, no semantic review" if a.astra_fast_play else "manual review required")+"; no canonical migration.",flush=True)
     password=os.environ.get("EDWARD_WEB_PASSWORD") or getpass.getpass("PIN домашнего сайта (6 цифр): " if a.lan_pin else "Пароль локального сайта (от 12 символов): ")
     try:validate_password(password,a.lan_pin)
     except ValueError as exc:p.error(str(exc))
@@ -169,6 +175,10 @@ def main():
         from local_web.source_direction import history_config,configure_history
         configure_history(store,history_config(a.history_python,a.history_embedding,layered=a.history_layered) if a.history_python else None)
         if direction_enabled(store) and not (planner and a.astra_bridge):p.error("This timeline requires planner and Astra bridge")
+        if a.astra_fast_play:
+            from local_web.fast_play import eligible
+            try:eligible(store)
+            except (ValueError,RuntimeError) as exc:p.error(str(exc))
         if store.quality_required() and reviewer is not None:p.error("Exact-source reviewer cannot run on strict quality timeline")
         if (critic is not None or planner is not None) and not store.quality_required():p.error("Planner and critic require strict quality timeline")
         children=[]
@@ -178,7 +188,7 @@ def main():
             children.append(subprocess.Popen(server,cwd=ROOT,env=worker_env(ROOT,{"EDWARD_WEB_PASSWORD":password})))
             children.append(subprocess.Popen(worker,cwd=ROOT,env=worker_env(ROOT)))
             if reviewer is not None:
-                print("Exact-source publication enabled; world review and rewritten prose still require trusted review.",flush=True)
+                print("Synthetic fast play: native foreground text, no additional model call." if a.astra_fast_play else "Exact-source publication enabled; world review and rewritten prose still require trusted review.",flush=True)
                 children.append(subprocess.Popen(reviewer,cwd=ROOT,env=worker_env(ROOT)))
             if critic is not None:
                 print("Local critic worker enabled; trusted quality approval still required.",flush=True)
