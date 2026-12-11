@@ -81,3 +81,27 @@ class ArchiveStorageTests(unittest.TestCase):
         self.assertEqual(source(self.c,2)["entry"],turn(1)["packet"]["consequences"][0])
         self.assertEqual(source(self.c,1026)["entry"],turn(513)["packet"]["consequences"][0])
         self.assertEqual(audit_index(self.c)["indexed_events"],1026)
+
+
+    def test_quality_receipt_reader_does_not_restore_513_historical_worlds(self):
+        from unittest.mock import patch
+        from local_web.archive_storage import index_quality,iter_quality
+        self.c.execute("CREATE TABLE native_publications(revision INTEGER PRIMARY KEY,pair_digest TEXT,bundle_digest TEXT,private_json TEXT)")
+        prior=[turn(i) for i in range(1,514)]
+        expected=[]
+        for i,t in enumerate(prior,1):
+            brief_packet={"turn_hash":t["hash"],"witnesses":[],"motifs":[],"turning_points":[]}
+            brief={"packet":brief_packet,"hash":digest(brief_packet)}
+            receipt_packet={"status":"quality_approved","brief_hash":brief["hash"],"witness_performance":[]}
+            receipt={"packet":receipt_packet,"hash":digest(receipt_packet)}
+            q={"brief":brief,"receipt":receipt}
+            pair_hash=digest({"fixture_pair":i});bundle_hash=digest({"fixture_bundle":i})
+            self.c.execute("INSERT INTO native_publications VALUES(?,?,?,?)",(i,pair_hash,bundle_hash,"not loaded"))
+            index_quality(self.c,{"pair":{"sha256":pair_hash,"packet":{"turns":[t]}},"quality":q},
+                          i,pair_hash,bundle_hash)
+            expected.append({"turn_hash":t["hash"],"quality":q})
+        with patch("local_web.archive_storage.unpack",side_effect=AssertionError("World restored")):
+            self.assertEqual(list(iter_quality(self.c,prior,expected_head=pair_hash)),expected)
+            with self.assertRaises(ValueError):list(iter_quality(self.c,prior,expected_head="changed"))
+            self.c.execute("UPDATE native_archive_quality SET turn_hash='wrong' WHERE revision=42")
+            with self.assertRaises(ValueError):list(iter_quality(self.c,prior,expected_head=pair_hash))
