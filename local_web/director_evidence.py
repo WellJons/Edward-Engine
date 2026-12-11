@@ -22,10 +22,11 @@ def inventory(context,world,history):
            [t["packet"]["action"],*t["packet"]["consequences"]]}
     p,log=native_journal(world)
     points=turning_points_from_world(context,world)
-    if len(history)!=len(c["prior"]):
-        raise ValueError("Exact prior quality history required")
+    count=0
     old_profiles={};old_performance={};old_motifs={};old_points={};old_memories={};old_personal={}
     for i,bundle in enumerate(history):
+        count+=1
+        if count>len(c["prior"]):raise ValueError("Unexpected future quality history")
         saved=validate_session(bundle["pair"])
         if saved["turns"]!=c["prior"][:i+1] or "quality" not in bundle:
             raise ValueError("Prior quality history differs")
@@ -46,6 +47,7 @@ def inventory(context,world,history):
             old_motifs[m["id"]]=m
         for point in b["turning_points"]:
             old_points[(point["viewer"],point["source_id"])]=point
+    if count!=len(c["prior"]):raise ValueError("Exact prior quality history required")
     # Current witnesses must have a personal receipt or be the actor of a
     # reviewed NPC resolution. Being in the same room proves nothing.
     known={}
