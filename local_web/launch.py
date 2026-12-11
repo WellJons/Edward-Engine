@@ -21,6 +21,11 @@ def commands(a):
     if a.astra_bridge:worker.extend(["--astra-bridge",config["bridge"]])
     return server,worker
 
+def reviewer_command(a):
+    python=getattr(a,"talemate_python",None)
+    if python is None:return None
+    return [str(Path(python).absolute()),"-m","local_web.native_review","--data",str(a.data.resolve())]
+
 def stop(children):
     for child in children:
         if child.poll() is None:child.terminate()
@@ -32,6 +37,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--data",type=Path,default=Path.home()/".edward-rehearsal")
     p.add_argument("--concordia-python",type=Path,required=True)
+    p.add_argument("--talemate-python",type=Path,help="Opt in to exact-source publication using prepared native Talemate environment")
     p.add_argument("--lan",action="store_true");p.add_argument("--port",type=int,default=8765)
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fixture",action="store_true");mode.add_argument("--model")
@@ -40,8 +46,9 @@ def main():
     if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
     if a.astra_bridge and a.astra_bridge.resolve().is_relative_to(ROOT):p.error("Keep bridge outside checkout")
     if not a.concordia_python.is_file():p.error("Native Python interpreter not found")
+    if a.talemate_python is not None and not a.talemate_python.is_file():p.error("Talemate Python interpreter not found")
     if not 1024<=a.port<=65535:p.error("Invalid port")
-    try:server,worker=commands(a)
+    try:server,worker=commands(a);reviewer=reviewer_command(a)
     except ValueError as exc:p.error(str(exc))
     password=os.environ.get("EDWARD_WEB_PASSWORD") or getpass.getpass("Пароль локального сайта (от 12 символов): ")
     if len(password)<12:p.error("Password must contain at least 12 characters")
@@ -53,6 +60,9 @@ def main():
             # process or optional Astra provider.
             children.append(subprocess.Popen(server,cwd=ROOT,env=worker_env(ROOT,{"EDWARD_WEB_PASSWORD":password})))
             children.append(subprocess.Popen(worker,cwd=ROOT,env=worker_env(ROOT)))
+            if reviewer is not None:
+                print("Exact-source publication enabled; world review and rewritten prose still require trusted review.",flush=True)
+                children.append(subprocess.Popen(reviewer,cwd=ROOT,env=worker_env(ROOT)))
             while all(c.poll() is None for c in children):time.sleep(.5)
             if any(c.poll() not in (None,0) for c in children):
                 raise SystemExit("Local rehearsal process stopped; inspect terminal. Saved history remains intact.")
