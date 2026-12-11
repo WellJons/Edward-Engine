@@ -62,8 +62,8 @@ def installed_profile(model_name,embedding_model,*,client=None):
 NPC_TOKEN_LIMIT = 1024
 CHOICE_ATTEMPTS = 3
 
-def _prompt(model_name,system,prompt):
-    text=f"{system}\n\n{prompt}"
+def _prompt(model_name,prompt):
+    text=prompt
     # Older Qwen3 templates may ignore the API think flag. Also supply the
     # documented soft switch. Actual template behavior still needs a probe.
     if _tag(model_name).rsplit("/",1)[-1].lower().startswith("qwen3:"):
@@ -71,10 +71,13 @@ def _prompt(model_name,system,prompt):
     return text
 
 def _generate(client,model_name,system,prompt,*,options,format=None):
-    kw={"model":model_name,"prompt":_prompt(model_name,system,prompt),
+    kw={"model":model_name,"messages":[{"role":"system","content":system},
+        {"role":"user","content":_prompt(model_name,prompt)}],
         "options":options,"keep_alive":"10m","stream":False,"think":False}
     if format is not None:kw["format"]=format
-    return client.generate(**kw)
+    row=client.chat(**kw)
+    # Read only the final message content, never the separate thinking field.
+    return {"response":row["message"]["content"]}
 
 def _text(client,model_name,system,prompt,*,max_tokens,terminators,temperature,top_p,top_k,seed):
     if type(max_tokens) is not int or max_tokens<1:raise ValueError("Positive NPC token budget required")
@@ -85,6 +88,8 @@ def _text(client,model_name,system,prompt,*,max_tokens,terminators,temperature,t
     result=row["response"]
     if not isinstance(result,str) or not result.strip():raise ValueError("Empty native model response")
     # Don't pass an explicit, incomplete reasoning block as NPC speech.
+    if "</think>" in result and "<think>" not in result:
+        raise ValueError("Unexpected unwrapped model reasoning")
     if "<think>" in result:
         if result.count("<think>")!=1 or result.count("</think>")!=1 or not result.lstrip().startswith("<think>"):
             raise ValueError("Incomplete native model reasoning")
@@ -137,7 +142,10 @@ def factories(model_name, embedding_model):
             return result
 
     def model_factory(actor):
-        model=InteractiveOllama(model_name)
+        model=InteractiveOllama(model_name,system_message=(
+            "Perform the requested simulation task using the provided character context. "
+            "Follow its exact output format, language, and perspective. "
+            "Return only the requested answer, not commentary about the task."))
         model._client=ollama.Client(host=endpoint,timeout=120)
         return model
 
