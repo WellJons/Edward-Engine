@@ -61,14 +61,16 @@ def pending_sources(log, facts, actors, fired, *, limit=3):
 def opportunities(sim, *, scope, limit=3):
     """Inspect actual original native roster and fire log, not planned beats."""
     from examples.adventure.adventure_prefab import AdventureSimulation
+    from examples.adventure.world_ledger import NpcTier
     from integrations.adventure_physical import deceased
     if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
         or sim.is_turn_busy() or type(limit) is not int or not 1<=limit<=8):
         raise ValueError("Stopped synthetic native world required for offscreen development")
     w=sim.ledger
     with w.lock:
-        actors={r.name for r in w.all_npcs().values()
-            if r.name!=w.player_name and r.tier.value in ("hot","warm")
+        active=w.npcs_in_tier(NpcTier.HOT)+w.npcs_in_tier(NpcTier.WARM)
+        actors={r.name for r in active
+            if r.name!=w.player_name
             and not deceased(w,r.name)
             and sim.roster.get_live_entity(r.name) is not None}
         return pending_sources(w.get_narrative_log(),w.to_dict()["world_facts"],
