@@ -189,6 +189,7 @@ def verify_quality_queue(original):
     from local_web.native_quality import build_brief
     from local_web.quality_queue import QualityQueue
     from local_web.quality_worker import tick
+    from local_web.native_planner import snapshot,propose,accept
     from integrations.adventure_scene_quality import review,CRITERIA
     from integrations.adventure_narrative_context import export_context
     with tempfile.TemporaryDirectory() as folder:
@@ -201,7 +202,7 @@ def verify_quality_queue(original):
         jobs.move(req,"proposing","world_review",artifact=bundle["candidate"])
         jobs.approve(req,bundle["approval"]);jobs.move(req,"approved","drafting")
         ctx=export_context(bundle["candidate"],bundle["approval"],base=None)
-        inputs={"witnesses":[],"motifs":[],"previous_pressure":"low","recent_modes":[]}
+        inputs={"witnesses":[],"motifs":[],"previous_pressure":None,"recent_modes":[]}
         brief=build_brief(ctx,bundle["candidate"]["packet"]["world"],inputs,previous=None)
         draft=copy.deepcopy(bundle["narrative"]["packet"]["draft"])
         draft["history_hash"]=digest(ctx["packet"]["prior"])
@@ -227,8 +228,23 @@ def verify_quality_queue(original):
                 calls.append(prompt)
                 return json.dumps({"brief_hash":brief["hash"],"draft_hash":digest(current),
                     "assessment":assessment,"witness_performance":[]})
+        evidence=snapshot(store,req)[-1]
+        assert evidence["packet"]["witnesses"]==[]
+        assert "REMOTE_PRIVATE_SESSION_478" not in json.dumps(evidence)
+        class Planner:
+            def sample_text(self,prompt,**kwargs):
+                if "REVIEW PROPOSAL" in prompt:
+                    return json.dumps({"evidence_hash":evidence["hash"],"witnesses":[],"motifs":[]})
+                return json.dumps({"brief_hash":brief["hash"],"draft_hash":digest(draft),**plan})
+        proposal=propose(store,req,model=Planner())
+        assert proposal["packet"]["publication_allowed"] is False
+        stale=copy.deepcopy(proposal);stale["packet"]["draft_hash"]="changed";stale["hash"]=digest(stale["packet"])
+        try:accept(store,req,stale,profile=profile)
+        except Conflict:pass
+        else:raise AssertionError("Stale planner proposal accepted")
         queue=QualityQueue(store)
-        assert queue.enqueue(req,inputs,plan,profile)==1
+        assert queue.current() is None
+        assert accept(store,req,proposal,profile=profile)==1
         assert queue.enqueue(req,inputs,plan,profile)==1
         assert tick(store,{"fixture":"different"},model_factory=Critic)=="configuration_mismatch"
         assert not calls
