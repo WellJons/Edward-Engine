@@ -43,7 +43,7 @@ def model_profile(world_packet):
     return p
 
 
-def stage(world,*,base,action,scope):
+def stage(world,*,base,action,scope,preparation=None):
     if scope!="synthetic" or not isinstance(action,str) or not action.strip() or len(action)>16000:
         raise ValueError("Expected explicit synthetic human action")
     previous=validate_session(base) if base is not None else None
@@ -69,9 +69,15 @@ def stage(world,*,base,action,scope):
     choices=[_entry(e) for e in log if e["id"]>latest["id"] and e["kind"] in _KINDS]
     if not choices or len(choices)>32:
         raise ValueError("No bounded candidate consequences to review")
-    return _seal({"scope":scope,"base":base["sha256"] if base else None,
+    packet={"scope":scope,"base":base["sha256"] if base else None,
         "revision":revision,"world":world,"action":action,
-        "entries":[{"entry":e,"hash":digest(e)} for e in choices]})
+        "entries":[{"entry":e,"hash":digest(e)} for e in choices]}
+    if preparation is not None:
+        from integrations.adventure_preparation import verify_followup
+        if base is None:raise ValueError("Preparation requires an approved base")
+        verify_followup(base,preparation,world)
+        packet["preparation"]=preparation
+    return _seal(packet)
 
 
 def validate_candidate(candidate,base):
@@ -79,8 +85,8 @@ def validate_candidate(candidate,base):
         or _digest(candidate["packet"])!=candidate["sha256"]):
         raise ValueError("Candidate integrity mismatch")
     p=candidate["packet"]
-    expected=(stage_world_turn(p["world"],base=base,scope=p["scope"]) if p["action"] is None
-              else stage(p["world"],base=base,action=p["action"],scope=p["scope"]))
+    expected=(stage_world_turn(p["world"],base=base,scope=p["scope"],preparation=p.get("preparation")) if p["action"] is None
+              else stage(p["world"],base=base,action=p["action"],scope=p["scope"],preparation=p.get("preparation")))
     if expected!=candidate:
         raise ValueError("Candidate does not match approved base or native journal")
     return p
@@ -400,7 +406,7 @@ def archive_autonomous(scene,candidate,approval,*,base,scope):
     return _archive_turn(scene,candidate["packet"]["world"],turn,base=base,scope=scope)
 
 
-def stage_world_turn(world,*,base,scope):
+def stage_world_turn(world,*,base,scope,preparation=None):
     """Same publication candidate contract; null action is a typed world turn."""
     if base is None or scope!="synthetic":raise ValueError("Approved synthetic base required")
     old=validate_session(base)
@@ -410,5 +416,10 @@ def stage_world_turn(world,*,base,scope):
     raw=stage_autonomous(world,base=old["world"],scope=scope)["packet"]
     if not raw["entries"]:raise ValueError("No visible native autonomous event to publish")
     if _player_death(world["packet"]):raise ValueError("Successor transition needs specialized review")
-    return _seal({"scope":scope,"base":base["sha256"],"revision":len(old["turns"])+1,
-        "world":world,"action":None,"entries":raw["entries"]})
+    packet={"scope":scope,"base":base["sha256"],"revision":len(old["turns"])+1,
+        "world":world,"action":None,"entries":raw["entries"]}
+    if preparation is not None:
+        from integrations.adventure_preparation import verify_followup
+        verify_followup(base,preparation,world)
+        packet["preparation"]=preparation
+    return _seal(packet)
