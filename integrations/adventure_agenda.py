@@ -156,6 +156,12 @@ def discover(base,*,boundary,scope,factory=None):
                 for event in scan_session(session,scope=scope)[:4]:
                     options.append(_option("regional_crisis_review",{
                         "event_id":event["event_id"],"status":event["status"]}))
+                # Original native FrontierArchitect already generates a
+                # location and its resident. Offer only a known adjacent
+                # unexpanded stub; never invent a region or player journey.
+                for stub in sorted(w.unexpanded_adjacent_locations(w.player_location_id),
+                                   key=lambda x:x.location_id)[:3]:
+                    options.append(_option("frontier_expansion",{"location_id":stub.location_id}))
                 # Bounded deterministic choices; always retain local
                 # initiative if available, even when remote work is queued.
                 options=options[:15]+[x for x in options[15:] if x["kind"]=="local_initiative"]
@@ -179,6 +185,7 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     from integrations.adventure_talemate_progression import prepare
     from integrations.adventure_regional_events import prepare as prepare_region,stage as stage_region
     from integrations.adventure_regional_response import stage as stage_regional_response
+    from integrations.adventure_frontier_casting import discover as discover_frontier, stage as stage_frontier
     from integrations.adventure_turn_review import advance_world_step,stage_autonomous
     from scripts.native_session_rehearsal import snapshot,close
     if scope!="synthetic" or not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>256:
@@ -207,6 +214,10 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     elif kind=="regional_report_response":
         result=stage_regional_response(base,recipient=args["recipient"],
             message_id=args["message_id"],report_hash=args["report_hash"],
+            reviewer=reviewer,scope=scope,factory=factory)
+    elif kind=="frontier_expansion":
+        offer=discover_frontier(base,scope=scope,factory=factory)
+        result=stage_frontier(base,offer,location_id=args["location_id"],
             reviewer=reviewer,scope=scope,factory=factory)
     elif kind=="local_initiative":
         session=_session(base,factory)
@@ -350,7 +361,7 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             approval_record=resolved
         elif d!="accept":
             raise ValueError("No-development decision requires a personal opportunity")
-        elif kind in ("formation_arrival","regional_crisis_review"):
+        elif kind in ("formation_arrival","regional_crisis_review","frontier_expansion"):
             if decision["visible"]:
                 raise ValueError("Private offscreen review cannot assert player observations")
             world=payload["packet"]["world"]
