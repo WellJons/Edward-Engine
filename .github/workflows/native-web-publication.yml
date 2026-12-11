@@ -5,6 +5,7 @@ on:
     branches: [feature/local-web]
     paths:
       - 'local_web/native_*.py'
+      - local_web/jobs.py
       - local_web/store.py
       - tests/native_talemate_session.py
       - '.github/workflows/native-web-publication.yml'
@@ -28,6 +29,8 @@ jobs:
           python scripts/external_engines.py prepare-adventure
           python scripts/external_engines.py check-adventure
           python -m pip install -e ./vendor/concordia PyYAML
+      - name: Record independent native Python path
+        run: echo "EDWARD_WEB_CONCORDIA_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
       - name: Actual two-turn native fixture
         run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_session_rehearsal --out "${{ runner.temp }}/turns.json"
       - name: Install original pinned Talemate
