@@ -40,6 +40,7 @@ def planner_command(a):
     if getattr(a,"history_python",None):
         cmd.extend(["--history-python",str(a.history_python.absolute())])
         if getattr(a,"history_embedding",None):cmd.extend(["--history-embedding",a.history_embedding])
+        if getattr(a,"history_layered",False):cmd.append("--history-layered")
     return cmd
 
 def world_critic_command(a):
@@ -70,6 +71,7 @@ def main():
     p.add_argument("--source-direction",action="store_true",help="Plan editorial emphasis from approved visible sources before Astra")
     p.add_argument("--history-python",type=Path,help="Use original Talemate perspective history selector before narration")
     p.add_argument("--history-embedding",help="Optional installed local embedding for disposable semantic recall")
+    p.add_argument("--history-layered",action="store_true",help="Use explicitly reviewed native summary layers")
     p.add_argument("--world-model",help="Require separate local review of world consequences before narration")
     p.add_argument("--auto-repair",action="store_true",help="Opt in to up to two synthetic Astra style repairs")
     a=p.parse_args()
@@ -80,7 +82,7 @@ def main():
     if (a.critic_model or a.planner_model or a.world_model) and a.talemate_python:p.error("Planner and critic require strict quality, not exact-source mode")
     if a.source_direction and not (a.planner_model and a.astra_bridge):p.error("Source direction needs local planner and Astra bridge")
     if a.history_python and not (a.history_python.is_file() and a.source_direction and a.planner_model and a.astra_bridge):p.error("Native history needs Talemate Python and strict source direction")
-    if a.history_embedding and not a.history_python:p.error("History embedding requires --history-python")
+    if (a.history_embedding or a.history_layered) and not a.history_python:p.error("History options require --history-python")
     if a.auto_repair and not (a.critic_model and a.astra_bridge):p.error("Automatic repair requires explicit critic and Astra bridge")
     if not 1024<=a.port<=65535:p.error("Invalid port")
     try:server,worker=commands(a);reviewer=reviewer_command(a);critic=critic_command(a);planner=planner_command(a);world_critic=world_critic_command(a)
@@ -94,7 +96,7 @@ def main():
         from local_web.source_direction import enable as enable_direction,enabled as direction_enabled
         if a.source_direction:enable_direction(store)
         from local_web.source_direction import history_config,configure_history
-        configure_history(store,history_config(a.history_python,a.history_embedding) if a.history_python else None)
+        configure_history(store,history_config(a.history_python,a.history_embedding,layered=a.history_layered) if a.history_python else None)
         if direction_enabled(store) and not (planner and a.astra_bridge):p.error("This timeline requires planner and Astra bridge")
         if store.quality_required() and reviewer is not None:p.error("Exact-source reviewer cannot run on strict quality timeline")
         if (critic is not None or planner is not None) and not store.quality_required():p.error("Planner and critic require strict quality timeline")
