@@ -656,3 +656,74 @@ brief до симуляции/повествования, контролируе
 world candidate, переход от trusted gates к квалифицированному
 автономному циклу. Затем перенос канона и локальная установка.
 Никакой live canon на этом этапе не активирован.
+
+
+## 0.11 — ограниченный повтор мира и режиссура до текста (development)
+
+Исправлен отказ native CI 0.10 при слишком большом world review evidence.
+Полный исходный пакет остаётся доступен локально. Модель получает
+детерминированную ограниченную projection: журнал и selectable events
+не обрезаются, крупные разделы явно перечисляются в omitted_sections с
+хешем и размером. В отчёте сохраняются projection_hash и перечень
+исключений. Модель не может ссылаться на содержимое исключённого раздела.
+Если сам журнал превышает бюджет, проверка останавливается.
+Это не полное покрытие канона и не основание для auto-approval.
+
+### Повтор расчёта
+
+Только после rejected/failed world review, доверенный режиссёр может
+явно поставить повтор исходного действия:
+
+```powershell
+python -m local_web.world_review_queue --data "$HOME/.edward-world-review" retry --request "UUID" --candidate-hash "EXACT_REJECTED_SHA256" --reason "REVIEWED_REASON_FOR_RECALCULATION"
+```
+
+Архивируются неизменённые rejected candidate и report, проверяется
+исходный approved base, сохраняются UUID действия, input и policy.
+Старый candidate/approval/draft не переходят в новый расчёт. Новый
+расчёт выполняется прежним native worker на той же базе. Два повтора
+максимум; identical rejected candidate hash приводит к world_repeat
+и остановке. Новая ветка снова проходит world review. Не использовать
+для поиска удобного исхода: это не целевое исправление причинности,
+не гарантированная семантическая дедупликация, и не автоматический
+reroll. Технические сбои остаются отдельным explicit retry механизмом.
+
+```powershell
+python -m local_web.world_review_queue --data "$HOME/.edward-world-review" history --request "UUID" --out "$HOME/rejected-world-branches.json"
+```
+
+### Предварительная режиссура рассказчика
+
+Новый opt-in --source-direction в новой strict quality репетиции требует
+локальный --planner-model и явно настроенный --astra-bridge.
+В существующем planner worker после exact world approval, до drafting,
+создаётся один source-only plan: режим и фиксированная редакторская метка
+для каждого подтверждённого события в исходном порядке. Внешней Astra
+передаются только проверенные видимые источники и стандартные инструкции
+по акцентам (neutral, sensory, consequence, interaction, tension, quiet).
+Никакого свободного текста локального планировщика, private NPC dossiers,
+world checkpoint или новых событий. План привязан к context/approval,
+сохраняется в SQLite, восстанавливается после рестарта без нового вызова.
+Interrupted/invalid planning останавливает ход; ручной переход в drafting
+и публикация не обходят обязательность плана. При repair сохраняется
+тот же план. Более подробный private director/critic остаётся после
+черновика; source-direction не заменяет проверку качества и не является
+полноценным предсимуляционным режиссёром.
+
+```powershell
+python -m local_web.launch --quality --fixture --data "$HOME/.edward-directed" --concordia-python "C:\EdwardDirector\director-venv\Scripts\python.exe" --world-model "INSTALLED_WORLD_REVIEWER" --planner-model "INSTALLED_PLANNER" --critic-model "INSTALLED_CRITIC" --astra-bridge "$HOME/astra-test-bridge" --source-direction
+```
+
+Astra bridge требует отдельного тестового чата без инструментов и может
+расходовать кредиты. Реальные модели не квалифицированы. Предварительные
+метки не добавляют factual claims и не снимают trusted approvals.
+
+CI: исправленный 0.10 e54238bc — Engine/browser/native success.
+b1114ab7 — Engine и Native success, regression projection/retry.
+Новый native smoke c2a76853 проверяет блокировку раннего drafting,
+source planner, рестарт, неизменный план, запрет свободного текста,
+исходную генерацию и repair через fixture bridge, итоговую публикацию.
+Последний CI ещё не подтверждён. Следующая точка — квалификация моделей
+на сценариях с разными NPC, знаниями, масштабом и эмоциями, затем
+проверяемый автономный цикл и импорт реального канона. Не наращивать
+пустые слои вместо проверки поведения живых моделей.
