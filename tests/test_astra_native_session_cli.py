@@ -101,6 +101,24 @@ class NativeAstraDurabilityTests(unittest.TestCase):
         self.assertNotIn("hidden_npc_dossier",prompt)
         self.assertFalse((self.root/"HEAD.json").exists())
 
+    def test_rejected_unapproved_draft_can_teach_style_but_not_be_praised(self):
+        self.client.response=self.fake_reply()
+        runner.astra_submit(self.root,"second","unused",client=self.client)
+        runner.astra_collect(self.root,"second","unused",client=self.client)
+        with self.assertRaises(ValueError):
+            runner.astra_readout(self.root,"second")
+        with self.assertRaises(ValueError):
+            runner.astra_feedback(self.root,"second",rating=5,
+                                  chosen=["good_dialogue"])
+        record=runner.astra_feedback(self.root,"second",rating=2,
+                                      chosen=["too_bookish","forced_drama"])
+        self.assertEqual("style_feedback_saved",record["status"])
+        with self.assertRaises(ValueError):
+            runner.astra_feedback(self.root,"second",rating=2,
+                                  chosen=["flat_npcs"])
+        self.assertFalse((self.root/"HEAD.json").exists())
+        self.assertEqual([],list((self.root/"commits").iterdir()))
+
     def test_immutable_draft_and_original_native_game_state_separated(self):
         self.client.response=self.fake_reply()
         runner.astra_submit(self.root,"second","unused",client=self.client)
