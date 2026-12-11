@@ -43,12 +43,12 @@ def propose_local(row,base,config,*,timeout=300):
     if p["action"]!=row["user_text"]:raise ValueError("Native proposal action changed")
     return candidate
 
-def narrative_local(row,base,config):
+def narrative_local(row,base,config,*,source_plan=None):
     from integrations.adventure_narrative_context import export_context
     context=export_context(row["candidate"],row["approval"],base=base)
     if config["narrator"]=="astra":
         from local_web.astra_narrator import draft_from_context
-        return draft_from_context(context,bridge=config["bridge"])
+        return draft_from_context(context,bridge=config["bridge"],source_plan=source_plan)
     p=context["packet"];t=p["turn"]["packet"]
     return {"scope":"synthetic","run_id":t["run_id"],"revision":t["revision"],
         "context_hash":p["turn"]["hash"],"player_action":t["action"]["text"],
@@ -80,9 +80,17 @@ def step(store,config,*,timeout=300):
             jobs.move(req,"proposing","failed",error_code="proposal_interrupted")
             return "failed"
         if stage in ("approved","drafting"):
+            from local_web.source_direction import enabled,saved
+            base=store.native_base();source_plan=None
+            if enabled(store):
+                if config["narrator"]!="astra":return "configuration_mismatch"
+                from integrations.adventure_narrative_context import export_context
+                context=export_context(row["candidate"],row["approval"],base=base)
+                try:source_plan=saved(store,req,context)
+                except Conflict:return stage
             if stage=="approved":jobs.move(req,"approved","drafting")
             try:
-                draft=narrative_local(row,store.native_base(),config)
+                draft=narrative_local(row,base,config,source_plan=source_plan) if source_plan is not None else narrative_local(row,base,config)
             except ProviderPending:return "drafting"
             except Exception:
                 jobs.move(req,"drafting","failed",error_code="draft_failed")
