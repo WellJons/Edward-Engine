@@ -141,8 +141,14 @@ def _verify(root,req,*,required):
 
 
 def verified(root,req):
-    """Caller holds store.locked(); return only approved original native world."""
-    return _verify(root,store.request_id(req),required=False)
+    """Optional reviewed remote step; first human turn has no prior world."""
+    req=store.request_id(req)
+    if store.current(root) is None:
+        if (_read(root,req,"world-candidate") is not None
+            or _read(root,req,"world-approval") is not None):
+            raise ValueError("A remote initiative cannot precede the initial Ed turn")
+        return None
+    return _verify(root,req,required=False)
 
 
 def stage(root,req,choice,*,reviewer):
