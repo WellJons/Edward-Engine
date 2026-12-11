@@ -317,6 +317,36 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
         bad=copy.deepcopy(selection);bad["packet"]["recalled"][0]["hash"]="0"*64
         bad["hash"]=digest(bad["packet"])
         with pytest.raises(ValueError):validate_history(context2,bad)
+    # Reviewed summaries are not model-generated facts. Reuse the original
+    # native two-level audience graph and history selection on exact spans.
+    from integrations.adventure_reviewed_summaries import reviewed,validate as validate_catalog
+    from integrations.adventure_history_selection import select,material
+    kw={"reviewer":"fixture director","reason":"Fixture reviewed every exact source within the span.","attest":True}
+    left=reviewed(context2,1,12,text="The gate has a brass hinge. Routine weather and supply accounts.",**kw)
+    right=reviewed(context2,13,24,text="Routine weather and supply accounts were checked repeatedly.",**kw)
+    top=reviewed(context2,1,24,text="The gate has a brass hinge; routine accounts followed.",children=[left["hash"],right["hash"]],**kw)
+    catalog=[left,right,top]
+    assert len(validate_catalog(context2,catalog))==3
+    with tempfile.TemporaryDirectory() as work:
+        native_scene=persistence_scene_factory()
+        native_scene.character_data={}
+        native_scene.project_name="diagnostic_summary_selection"
+        selection=await select(context2,scene=native_scene,workspace=Path(work),
+                               summaries=catalog,budget=1800)
+        m=material(context2,selection)
+        assert selection["packet"]["method"]=="talemate-layered-v1"
+        assert top["hash"] in selection["packet"]["summaries"],selection["packet"]
+        assert any(e["id"]==prior[-1]["packet"]["consequences"][0]["id"] for e in m["recent"])
+        assert m["summaries"][0]["text"]==top["packet"]["text"]
+        from talemate.knowledge.perspectives import source_reference,select_character_view
+        native_scene.character_data["Uninformed"]=Character(name="Uninformed")
+        ref=source_reference(native_scene,"summary","edward-reviewed-"+top["hash"],layer=1)
+        assert select_character_view(native_scene,ref,"Uninformed").status!="ready"
+        assert "PRIVATE_ARCHIVE_FILLER" not in json.dumps(m)
+        forged=copy.deepcopy(catalog);forged[0]["packet"]["viewer"]="Uninformed"
+        forged[0]["hash"]=digest(forged[0]["packet"])
+        with pytest.raises(ValueError):validate_catalog(context2,forged)
+        with pytest.raises(ValueError):validate_catalog(context2,[left,top])
     # Exercise the actual local embedding adapter, mocking only Ollama's
     # network boundary. Repeated inputs must not cause another inference.
     import ollama
