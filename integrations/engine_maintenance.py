@@ -48,7 +48,8 @@ def _checked(value):
 
 
 def _git(*args,cwd=None):
-    return subprocess.run(["git",*map(str,args)],cwd=ROOT if cwd is None else cwd,
+    env={k:v for k,v in os.environ.items() if not k.upper().startswith("GIT_")}
+    return subprocess.run(["git",*map(str,args)],cwd=ROOT if cwd is None else cwd,env=env,
         check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=120).stdout
 
 
@@ -375,3 +376,43 @@ def seal_candidate(package,unit_report):
         "candidate_commit":commit,"tree":tree,"draft_hash":draft["hash"],"unit_receipt":unit_report["hash"],
         "paths":paths_changed,"native_qualified":False,"integration_verified":False,
         "branch_updated":False,"remote_pushed":False,"live_enabled":False})
+
+
+def retain_candidate(package,unit_report,candidate):
+    """Keep the exact inert commit reachable, without a branch/checkout change.
+
+    A namespaced local Git ref protects the candidate from ordinary GC.
+    It is not a trusted qualification, runtime selection or remote publish.
+    """
+    p,draft=_qualified_report(package,unit_report);r=_checked(candidate)
+    if (set(r)!={"scope","status","base_commit","candidate_commit","tree","draft_hash","unit_receipt",
+                "paths","native_qualified","integration_verified","branch_updated","remote_pushed","live_enabled"}
+        or r["scope"]!="synthetic" or r["status"]!="candidate_commit_prepared"
+        or r["base_commit"]!=p["base_commit"] or r["draft_hash"]!=draft["hash"]
+        or r["unit_receipt"]!=unit_report["hash"] or r["paths"]!=sorted(paths(p["adapter"]))
+        or any(r[k] is not False for k in ("native_qualified","integration_verified","branch_updated","remote_pushed","live_enabled"))
+        or not isinstance(r["candidate_commit"],str) or not SHA.fullmatch(r["candidate_commit"])
+        or not isinstance(r["tree"],str) or not SHA.fullmatch(r["tree"])):
+        raise ValueError("Exact inert candidate receipt required")
+    commit=r["candidate_commit"];base=r["base_commit"]
+    if (_git("rev-list","--parents","-n","1",commit).decode("ascii").split()!=[commit,base]
+        or _git("rev-parse",commit+"^{tree}").decode("ascii").strip()!=r["tree"]):
+        raise ValueError("Candidate parent or tree differs")
+    changed=sorted(v.decode("utf-8") for v in _git("diff-tree","--no-commit-id","--name-only","-r","-z",base,commit).split(b"\0") if v)
+    if changed!=r["paths"]:raise ValueError("Unexpected candidate tree paths")
+    for item in draft["packet"]["changes"]:
+        if _committed_file(commit,item["path"])!=item["content"]:raise ValueError("Changed candidate source")
+    msg=_git("show","-s","--format=%B",commit).decode("utf-8")
+    if "Draft: "+draft["hash"] not in msg.splitlines() or "Unit receipt: "+unit_report["hash"] not in msg.splitlines():
+        raise ValueError("Candidate commit does not bind receipts")
+    if head()!=base:raise ValueError("Candidate base changed")
+    ref="refs/edward/technical/candidates/"+commit
+    # compare-and-swap from absent, or idempotently retain the exact same SHA
+    existing=_git("for-each-ref","--format=%(refname) %(objectname)",ref).decode("ascii").splitlines()
+    if existing:
+        if existing!=[ref+" "+commit]:raise ValueError("Candidate ref differs")
+    else:
+        _git("update-ref","--no-deref",ref,commit,"0"*40)
+    return _seal({"scope":"synthetic","status":"candidate_retained","ref":ref,"candidate_commit":commit,
+        "candidate_receipt":candidate["hash"],"base_commit":base,"draft_hash":draft["hash"],
+        "native_qualified":False,"integration_verified":False,"remote_pushed":False,"live_enabled":False})
