@@ -443,7 +443,8 @@ def verify_quality_queue(original):
                 "presence_beats":[],"motif_beats":[],"hook":{"mode":"investigation","event_ids":ids,
                 "stake":"The crossing remains unresolved.","open_question":"What can the traveler learn?",
                 "next_pressure":"Wait for a meaningful next decision."}}}
-        profile={"fixture":"critic"};calls=[]
+        profile={"mode":"local_ollama","endpoint":"http://127.0.0.1:11434","model":"fixture-critic:latest",
+            "model_digest":"a"*64,"embedding_model":"fixture-critic:latest","embedding_digest":"a"*64};calls=[]
         class Critic:
             def sample_text(self,prompt,**kwargs):
                 current=Jobs(store).current()["draft"]
@@ -548,10 +549,52 @@ def verify_quality_queue(original):
         try:store.native_publish(req,changed)
         except Conflict:pass
         else:raise AssertionError("Changed critic plan published")
-        assert store.native_publish(req,bundle)=={"revision":1,"canonical":False}
+        # Actual paired archive publication via explicit second-critic delegation.
+        # Both verdicts and model fingerprints are fixtures, not real inference.
+        import asyncio
+        from local_web.delegated_review import tick as final_tick,label
+        from integrations.adventure_scene_quality import propose_model_assessment
+        from talemate.tale_mate import Scene
+        final_profile=profile|{"model":"fixture-final:latest","embedding_model":"fixture-final:latest",
+            "model_digest":"b"*64,"embedding_digest":"b"*64}
+        assessments=[]
+        def final_assess(material,selected):
+            assert selected==final_profile
+            assert set(material)=={"context","brief","draft","plan"}
+            assert "PRIVATE_CRITIC_REASON" not in json.dumps(material)
+            assessments.append(True)
+            return propose_model_assessment(material["context"],material["brief"],material["draft"],
+                model=Critic(),scope="synthetic",**material["plan"])
+        def never_assess(*_):raise AssertionError("Repeated independent inference")
+        # This synchronous fixture may be called by an async upstream test.
+        from concurrent.futures import ThreadPoolExecutor
+        def run_final(st,selected,assessor):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                return pool.submit(lambda:asyncio.run(final_tick(st,selected,assess=assessor,scene_factory=Scene))).result()
+        assert run_final(store,profile,never_assess)=="distinct_model_required"
+        assert run_final(store,final_profile,final_assess)=="passed"
+        assert len(assessments)==1 and store.native_base() is None
+        assert store.native_status()["delegated_review_job"]=={"stage":"passed"}
+        # A new DB connection resumes exact publication without another
+        # model call. Native archive construction is the real Talemate path.
+        store=Store(path)
+        assert run_final(store,final_profile,never_assess)=="published"
+        assert run_final(store,final_profile,never_assess)=="idle"
         assert store.native_status()["quality_job"] is None
-        assert queue.current() is None
-        assert store.native_previous()["quality"]==bundle["quality"]
+        assert store.native_status()["delegated_review_job"] is None
+        assert QualityQueue(store).current() is None
+        published=store.native_previous()
+        assert published["quality"]["receipt"]["packet"]["reviewer"].startswith("Delegated synthetic second-critic review ")
+        assert published["candidate"]==bundle["candidate"] and published["approval"]==bundle["approval"]
+        from local_web.archive_audit import audit,verified_backup
+        assert audit(path)["revision"]==1
+        backup=Path(folder)/"delegated-backup.sqlite3"
+        verified_backup(path,backup)
+        with Store(backup).db() as db:
+            db.execute("DELETE FROM native_delegated_reviews")
+        try:audit(backup)
+        except Conflict:pass
+        else:raise AssertionError("Delegated publication accepted without independent proof")
 
 
 def verify_world_delta(bundle,base):
