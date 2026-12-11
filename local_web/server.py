@@ -20,7 +20,7 @@ from providers.astra.client import ProviderPending
 
 STATIC=Path(__file__).with_name("static")
 ASSETS={"/":("index.html","text/html; charset=utf-8"),"/app.js":("app.js","text/javascript; charset=utf-8"),
-        "/style.css":("style.css","text/css; charset=utf-8")}
+        "/style.css":("style.css","text/css; charset=utf-8"),"/world.js":("world.js","text/javascript; charset=utf-8")}
 MAX_BODY=100000
 PRIVATE_NETWORKS=tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))
 
@@ -148,6 +148,7 @@ class Handler(BaseHTTPRequestHandler):
                     "history":"sqlite","model_context":"bounded","provider":self.app.provider_status()})
             if u.path=="/api/history":
                 return self.respond(200,self.app.store.page(ch,before=int(q["before"][0]) if "before" in q else None))
+            if u.path=="/api/world": return self.respond(200,{"world":self.app.store.world_reference(),"canonical":False})
             if u.path=="/api/overview": return self.respond(200,self.app.store.overview(ch))
             if u.path=="/api/bookmarks": return self.respond(200,self.app.store.bookmarks(ch,before=int(q["before"][0]) if "before" in q else None))
             if u.path=="/api/search":
