@@ -396,6 +396,13 @@ Migration `crown_physical_courier_journey_and_delivery` (`sql/crown_physical_cou
 Three rollback diagnostics passed before and after deployment: `verify_crown_physical_courier_rollback.sql`, `verify_crown_courier_absent_rollback.sql`, `verify_crown_courier_death_rollback.sql`. The successful fixture consumed two units of food and water, delayed delivery through a closed road, and registered receipt only after arrival; absent and dead courier cases produced failed status with no receipt. Diagnostic distances, abilities, actors and recipient relocation are hypothetical, not canon. Runtime remained revision 112, minute 0, await_player, seven events, zero diagnostic actors and dispatches. RLS is enabled, new functions are not executable by anon/authenticated. Local PC build unchanged.
 
 
-## External engines integration branch
+## External engines (main)
 
-The complete original Concordia and Talemate sources are attached as pinned Git submodules. See [integration architecture, setup and acceptance gates](docs/external-engines.md). Native adapters are gated to synthetic contexts until isolation and live orchestration are verified. No live database change is part of this branch.
+The complete original Concordia and Talemate sources are attached as pinned Git submodules. See [integration architecture, setup and acceptance gates](docs/external-engines.md). All subsequent development is committed to `main`.
+
+New private native adapters:
+- [Offscreen regional crises and persistent lifecycle](docs/adventure-regional-events.md).
+- [Delivered regional news -> individual NPC initiative and personal recall](docs/adventure-regional-response.md).
+- [Emotional memory from actual personal perception](docs/adventure-emotions.md).
+
+Native engine integrations remain `scope="synthetic"` pending full runtime and canonical migration qualification. A successful unit test does not make the feature live. No new canon scene or database mutation is implied by commits to `main`.
