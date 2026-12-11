@@ -40,6 +40,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS native_publications(revision INTEGER PRIMARY KEY,request_id TEXT NOT NULL UNIQUE REFERENCES turns(request_id),pair_digest TEXT NOT NULL UNIQUE,bundle_digest TEXT NOT NULL UNIQUE,world_digest TEXT NOT NULL,private_json TEXT NOT NULL,created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_requests(request_id TEXT PRIMARY KEY REFERENCES turns(request_id),base_pair TEXT,base_world TEXT);
             CREATE TABLE IF NOT EXISTS native_jobs(request_id TEXT PRIMARY KEY REFERENCES native_requests(request_id),stage TEXT NOT NULL,policy TEXT NOT NULL,candidate TEXT,approval TEXT,draft TEXT,error_code TEXT,updated_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS native_planner_jobs(request_id TEXT NOT NULL REFERENCES native_jobs(request_id),draft_hash TEXT NOT NULL,stage TEXT NOT NULL,profile TEXT NOT NULL,proposal TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(request_id,draft_hash));
             CREATE TABLE IF NOT EXISTS native_quality_attempts(request_id TEXT NOT NULL REFERENCES native_jobs(request_id),attempt INTEGER NOT NULL,stage TEXT NOT NULL,original_draft TEXT NOT NULL,brief_hash TEXT NOT NULL,inputs TEXT NOT NULL,plan TEXT NOT NULL,profile TEXT NOT NULL,report TEXT,repaired_draft TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(request_id,attempt));
             CREATE TABLE IF NOT EXISTS world_reference(revision INTEGER PRIMARY KEY,digest TEXT NOT NULL UNIQUE,body TEXT NOT NULL,created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
@@ -101,6 +102,8 @@ class Store:
                 result["director"]["worker"]=public_worker(c)
                 from local_web.quality_queue import public_quality
                 result["director"]["quality_job"]=public_quality(c)
+                from local_web.planner_queue import public_planner
+                result["director"]["planner_job"]=public_planner(c)
                 world=c.execute("SELECT digest,body FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
                 result["world_digest"]=world["digest"] if world else None
                 if result["world_digest"]!=known_world or not world:
@@ -326,9 +329,11 @@ class Store:
             job=public_job(c);worker=public_worker(c);quality=self._quality_required(c)
             from local_web.quality_queue import public_quality
             quality_job=public_quality(c)
+            from local_web.planner_queue import public_planner
+            planner_job=public_planner(c)
         return {"mode":"native_rehearsal" if enabled else "draft_queue",
                 "revision":row["revision"] if row else 0,"canonical":False,
-                "automatic_director":False,"job":job,"worker":worker,"quality_required":quality,"quality_job":quality_job}
+                "automatic_director":False,"job":job,"worker":worker,"quality_required":quality,"quality_job":quality_job,"planner_job":planner_job}
 
     def native_previous(self):
         """Private local review only; never exposed through the HTTP API."""
