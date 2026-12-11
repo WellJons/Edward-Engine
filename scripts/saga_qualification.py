@@ -154,7 +154,7 @@ def load_generated(path,case):
     return result["draft"]
 
 
-def local_critic(name,*,system_message="Evaluate the supplied fictional evidence. Return JSON only."):
+def local_critic(name,*,system_message="Act as a critical editor. Return only the requested JSON, not prose."):
     from integrations.concordia_local import installed_profile,local_endpoint,_tag
     from concordia.contrib.language_models.ollama.ollama_model import OllamaLanguageModel
     import ollama
