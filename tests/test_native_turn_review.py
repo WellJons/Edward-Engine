@@ -36,6 +36,43 @@ class NativeTurnReviewTests(unittest.TestCase):
             propose(INVALID)
 
 
+    def test_native_restore_preserves_non_dominant_last_winning_voice(self):
+        from scripts.native_session_rehearsal import initial,factory,snapshot,close
+        from integrations.adventure_checkpoint import restore,restore_native_voice_winners
+        from examples.adventure.world_ledger import DEFAULT_WORLD_LEDGER_COMPONENT_KEY
+        from examples.adventure.roster_manager import DEFAULT_ROSTER_COMPONENT_KEY
+        from examples.adventure.adventure_specific_components import DEFAULT_NPC_SUBMIND_COUNCIL_COMPONENT_KEY
+        session=initial([]);restored=None
+        try:
+            world=session[0].ledger;actor="Tarin"
+            rec=world.get_npc(actor)
+            dominant=rec.dominant_sub_mind().name
+            other=next(v.name for v in rec.sub_minds.values() if v.name!=dominant)
+            world.update_npc_sub_minds(actor,last_winning_voice=other)
+            saved=snapshot(session);original=copy.deepcopy(saved)
+            restored=restore(copy.deepcopy(saved),factory=lambda:factory([]),scope="synthetic")
+            game=restored[0]
+            self.assertEqual(other,game.ledger.get_npc(actor).last_winning_voice)
+            native=saved["packet"]["native_adventure"]
+            parts=native["game_masters"][game.game_master.name]["components"]["context_components"]
+            record=parts[DEFAULT_WORLD_LEDGER_COMPONENT_KEY]
+            # Reproduce the upstream per-voice setter's last write after
+            # council restore, regardless of parallel component order.
+            actual=game.ledger.get_npc(actor)
+            game.ledger.update_npc_sub_minds(actor,sub_minds=actual.sub_minds)
+            self.assertEqual(dominant,game.ledger.get_npc(actor).last_winning_voice)
+            restore_native_voice_winners(game,native,record)
+            self.assertEqual(other,game.ledger.get_npc(actor).last_winning_voice)
+            bad=copy.deepcopy(native)
+            council=bad["game_masters"][game.game_master.name]["components"]["context_components"][DEFAULT_ROSTER_COMPONENT_KEY]["live_entity_states"][actor]["context_components"][DEFAULT_NPC_SUBMIND_COUNCIL_COMPONENT_KEY]
+            council["last_winning_voice"]=dominant
+            with self.assertRaisesRegex(ValueError,"council and ledger disagree"):
+                restore_native_voice_winners(game,bad,record)
+            self.assertEqual(saved,original)
+        finally:
+            if restored is not None:close(restored)
+            close(session)
+
     def test_native_repeated_text_is_distinct_across_ticks_and_actors(self):
         from scripts.native_session_rehearsal import initial,close
         session=initial([])
