@@ -10,6 +10,9 @@ def main():
     sub.add_parser("pending")
     sub.add_parser("native-enable")
     sub.add_parser("native-status")
+    n=sub.add_parser("native-job-export");n.add_argument("--out",required=True,type=Path)
+    n=sub.add_parser("native-job-approve");n.add_argument("--request",required=True);n.add_argument("--world-hash",required=True);n.add_argument("--entry",action="append",required=True);n.add_argument("--evidence",required=True)
+    n=sub.add_parser("native-job-retry");n.add_argument("--request",required=True)
     n=sub.add_parser("native-base");n.add_argument("--out",required=True,type=Path)
     n=sub.add_parser("native-publish");n.add_argument("--request",required=True);n.add_argument("--file",required=True,type=Path)
     n=sub.add_parser("native-astra-draft");n.add_argument("--request",required=True)
@@ -26,6 +29,34 @@ def main():
     elif a.command=="native-enable":
         s.enable_native();print(json.dumps(s.native_status()))
     elif a.command=="native-status":print(json.dumps(s.native_status()))
+    elif a.command=="native-job-export":
+        from local_web.jobs import Jobs,sealed
+        import os
+        if a.out.resolve().is_relative_to(Path(__file__).resolve().parents[1]):p.error("Use private output outside checkout")
+        job=Jobs(s).current()
+        if job is None:print("No pending native job.")
+        else:
+            raw=sealed(job).encode("utf-8")
+            a.out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+            fd=os.open(a.out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+            with os.fdopen(fd,"wb") as f:f.write(raw)
+            print("Private job exported.")
+    elif a.command=="native-job-approve":
+        from local_web.jobs import Jobs
+        from integrations.adventure_turn_review import approve
+        jobs=Jobs(s);row=jobs.current()
+        if not row or row["request_id"]!=a.request or row["stage"]!="world_review":p.error("Exact job awaiting world review required")
+        entries={}
+        for item in a.entry:
+            ident,sep,h=item.partition(":")
+            if not sep or not ident.isdecimal() or int(ident) in entries:p.error("Use unique ID:SHA256 entries")
+            entries[int(ident)]=h
+        receipt=approve(row["candidate"],base=s.native_base(),reviewed_hashes=entries,world_hash=a.world_hash,evidence=a.evidence,scope="synthetic")
+        jobs.approve(a.request,receipt)
+        print("World reviewed. Worker can prepare narrative draft.")
+    elif a.command=="native-job-retry":
+        from local_web.jobs import Jobs
+        Jobs(s).retry_proposal(a.request);print("Explicit local proposal retry queued.")
     elif a.command=="native-base":
         if a.out.resolve().is_relative_to(Path(__file__).resolve().parents[1]):p.error("Use private output outside repository")
         base=s.native_base()
