@@ -8,9 +8,9 @@ from integrations.concordia_local import _text,_choice,NPC_TOKEN_LIMIT,CHOICE_AT
 
 class FakeClient:
     def __init__(self,*responses):self.responses=list(responses);self.calls=[]
-    def generate(self,**kwargs):
+    def chat(self,**kwargs):
         self.calls.append(kwargs)
-        return {"response":self.responses.pop(0)}
+        return {"message":{"content":self.responses.pop(0),"thinking":"private reasoning must never be returned"}}
 
 class BoundedNativeModelTests(unittest.TestCase):
     def text(self,client,**kw):
@@ -21,7 +21,9 @@ class BoundedNativeModelTests(unittest.TestCase):
         call=client.calls[0]
         self.assertIs(call["think"],False)
         self.assertFalse(call["stream"])
-        self.assertTrue(call["prompt"].endswith("/no_think"))
+        self.assertEqual(call["messages"][0],{"role":"system","content":"system"})
+        self.assertEqual(call["messages"][1]["role"],"user")
+        self.assertTrue(call["messages"][1]["content"].endswith("/no_think"))
         self.assertEqual(call["options"]["num_predict"],NPC_TOKEN_LIMIT)
         self.assertEqual(call["options"]["stop"],["\n"])
         self.assertEqual(call["options"]["seed"],7)
@@ -32,6 +34,7 @@ class BoundedNativeModelTests(unittest.TestCase):
     def test_reasoning_not_forwarded(self):
         self.assertEqual(self.text(FakeClient("<think>private</think> action")),"action")
         with self.assertRaises(ValueError):self.text(FakeClient("<think>unfinished"))
+        with self.assertRaises(ValueError):self.text(FakeClient("leaked reasoning</think> action"))
         with self.assertRaises(ValueError):self.text(FakeClient(""))
     def test_constrained_choice_retries_and_exact_output(self):
         c=FakeClient('{"choice":true}','{"choice":99}','{"choice":1}')
