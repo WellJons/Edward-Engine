@@ -120,6 +120,8 @@ def audit(path):
             segment_number=(revision-1)//MAX_SESSION_TURNS+1
             world,log=native_journal(data["world"])
             journal_count=len(log);minute=world["minute"]
+        from local_web.native_arc_catalog import audit as audit_arcs
+        arc_records=audit_arcs(c,previous["pair"]["packet"]["turns"] if previous else [])
         has_index=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_archive_turns'").fetchone()
         index=audit_index(c) if has_index else {"indexed_turns":0,"indexed_events":0,"objects":0,"object_bytes":0}
         if normalized and index["indexed_turns"]!=revision:
