@@ -183,12 +183,13 @@ def worker(args):
         else:
             from integrations.concordia_local import factories,installed_profile
             profile=installed_profile(args.model,args.embedding_model)
-            models,embedders=factories(args.model,args.embedding_model)
+            models,embedders=factories(args.model,args.embedding_model,cpu_embeddings=args.cpu_embeddings,telemetry=progress)
             result=qualify(models("diagnostic-native-world"),
                            embedders("diagnostic-native-world"),long_recall=args.long_recall,progress=progress)
             if installed_profile(args.model,args.embedding_model)!=profile:
                 raise ValueError("Installed model artifacts changed during probe")
             result["model_profile"]=profile
+            result["runtime_options"]={"cpu_embeddings":args.cpu_embeddings}
         if args.fixture:
             result["model_profile"]={"mode":"fixture"}
         if progress is not None:progress("worker completed")
@@ -204,10 +205,11 @@ def main():
     parser.add_argument("--worker",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--concordia-python",type=Path,default=concordia_python())
     parser.add_argument("--timeout",type=int,default=600)
+    parser.add_argument("--cpu-embeddings",action="store_true",help="Diagnostic only: request CPU embedding inference")
     parser.add_argument("--progress-file",type=Path,help="New private timing log outside checkout; no prompts or model output")
     parser.add_argument("--out",type=Path,help="New private qualification receipt file; never overwrite")
     args=parser.parse_args()
-    if args.fixture and (args.model or args.embedding_model):
+    if args.fixture and (args.model or args.embedding_model or args.cpu_embeddings):
         parser.error("Choose fixture OR real model")
     if not args.fixture and (not args.model or not args.embedding_model):
         parser.error("Specify both already-installed local model names")
@@ -227,6 +229,7 @@ def main():
     cmd+=["--fixture"] if args.fixture else ["--model",args.model,"--embedding-model",args.embedding_model]
     if args.long_recall:
         cmd.append("--long-recall")
+    if args.cpu_embeddings:cmd.append("--cpu-embeddings")
     if args.progress_file:
         cmd.extend(["--progress-file",str(args.progress_file)])
     env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))
@@ -243,6 +246,8 @@ def main():
         or result.get("long_recall")!=args.long_recall
         or result.get("model_mode")!=("fixture" if args.fixture else "local_ollama")):
         raise RuntimeError("Invalid native qualification receipt")
+    if not args.fixture and result.get("runtime_options")!={"cpu_embeddings":args.cpu_embeddings}:
+        raise RuntimeError("Probe runtime options mismatch")
     from integrations.adventure_turn_review import model_profile
     profile=model_profile({"diagnostic_model_mode":result["model_mode"],
                            "diagnostic_model_profile":result["model_profile"]})
