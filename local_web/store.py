@@ -39,6 +39,7 @@ class Store:
             );
             CREATE TABLE IF NOT EXISTS native_publications(revision INTEGER PRIMARY KEY,request_id TEXT NOT NULL UNIQUE REFERENCES turns(request_id),pair_digest TEXT NOT NULL UNIQUE,bundle_digest TEXT NOT NULL UNIQUE,world_digest TEXT NOT NULL,private_json TEXT NOT NULL,created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_requests(request_id TEXT PRIMARY KEY REFERENCES turns(request_id),base_pair TEXT,base_world TEXT);
+            CREATE TABLE IF NOT EXISTS native_world_commands(request_id TEXT PRIMARY KEY REFERENCES native_requests(request_id),command TEXT NOT NULL CHECK(command='continue_world'));
             CREATE TABLE IF NOT EXISTS native_jobs(request_id TEXT PRIMARY KEY REFERENCES native_requests(request_id),stage TEXT NOT NULL,policy TEXT NOT NULL,candidate TEXT,approval TEXT,draft TEXT,error_code TEXT,updated_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_world_retries(request_id TEXT NOT NULL REFERENCES native_jobs(request_id),attempt INTEGER NOT NULL,candidate_hash TEXT NOT NULL,candidate TEXT NOT NULL,report TEXT,review_stage TEXT NOT NULL,reason TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(request_id,attempt),UNIQUE(request_id,candidate_hash));
             CREATE TABLE IF NOT EXISTS native_world_reviews(request_id TEXT NOT NULL REFERENCES native_jobs(request_id),candidate_hash TEXT NOT NULL,stage TEXT NOT NULL,profile TEXT NOT NULL,report TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(request_id,candidate_hash));
@@ -65,18 +66,48 @@ class Store:
         except BaseException:
             c.rollback(); raise
         finally: c.close()
-    def send(self,ch,request_id,text):
+    @staticmethod
+    def _world_command(c,request_id):
+        # Read-only audits of pre-command archives must remain supported.
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_world_commands'").fetchone():return None
+        row=c.execute("SELECT command FROM native_world_commands WHERE request_id=?",(request_id,)).fetchone()
+        return row["command"] if row else None
+
+    @staticmethod
+    def _require_world_boundary(c):
+        from local_web.archive_storage import unpack
+        from integrations.adventure_talemate_checkpoint import validate_session
+        from integrations.adventure_turn_review import model_profile
+        if not Store._native_enabled(c) or not Store._quality_required(c):
+            raise Conflict("Автономное продолжение требует строгой репетиции")
+        if not c.execute("SELECT 1 FROM settings WHERE key='world_review_required' AND value='1'").fetchone():
+            raise Conflict("Требуется независимая проверка мира")
+        row=c.execute("SELECT private_json,bundle_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+        if row is None:raise Conflict("Сначала требуется опубликованная сцена")
+        previous=unpack(c,row["private_json"],row["bundle_digest"])
+        p=validate_session(previous["pair"])
+        if model_profile(p["world"]["packet"])!={"mode":"fixture"}:
+            raise Conflict("Автономный режим пока проверяется на диагностической истории")
+        last=p["turns"][-1]["packet"]
+        direction=previous["quality"]["receipt"]["packet"]["direction"]
+        if last.get("boundary")=="player_decision" or direction["stop_reason"]!="natural_pause":
+            raise Conflict("Сейчас требуется решение Эда, а не продолжение мира")
+
+    def send(self,ch,request_id,text,*,command=None):
         channel(ch); text=message(text)
+        if command is not None and (command!="continue_world" or ch!="chronicles" or text.casefold()!="продолжай"):
+            raise ValueError("Invalid director command")
         if not isinstance(request_id,str): raise ValueError("Invalid request ID")
         request_id=str(uuid.UUID(request_id))
         with self.db() as c:
             c.execute("BEGIN IMMEDIATE")
             prior=c.execute("SELECT * FROM turns WHERE request_id=?",(request_id,)).fetchone()
             if prior:
-                if prior["channel"]!=ch or prior["user_text"]!=text: raise Conflict("Request ID conflict")
+                if prior["channel"]!=ch or prior["user_text"]!=text or self._world_command(c,request_id)!=command: raise Conflict("Request ID conflict")
                 return dict(prior)
             if c.execute("SELECT 1 FROM turns WHERE channel=? AND status IN ('queued','running')",(ch,)).fetchone():
                 raise Conflict("Предыдущий ход ещё не завершён")
+            if command is not None:self._require_world_boundary(c)
             stamp=now()
             cur=c.execute("INSERT INTO turns(channel,request_id,user_text,status,created_at,updated_at) VALUES(?,?,?,'queued',?,?)",
                 (ch,request_id,text,stamp,stamp))
@@ -84,6 +115,7 @@ class Store:
                 head=c.execute("SELECT pair_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
                 world=c.execute("SELECT digest FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
                 c.execute("INSERT INTO native_requests VALUES(?,?,?)",(request_id,head["pair_digest"] if head else None,world["digest"] if world else None))
+                if command is not None:c.execute("INSERT INTO native_world_commands VALUES(?,?)",(request_id,command))
             return dict(c.execute("SELECT * FROM turns WHERE id=?",(cur.lastrowid,)).fetchone())
     def page(self,ch,before=None,limit=40,*,include_world=False,known_world=None):
         channel(ch)
@@ -422,6 +454,9 @@ class Store:
                 return {"revision":prior["revision"],"canonical":False}
             request=c.execute("SELECT t.user_text,t.status,n.base_pair,n.base_world FROM turns t JOIN native_requests n ON n.request_id=t.request_id WHERE t.request_id=? AND t.channel='chronicles'",(request_id,)).fetchone()
             if not request or request["status"]!="queued":raise Conflict("No exact pending native request")
+            command=self._world_command(c,request_id)
+            if command is not None:self._require_world_boundary(c)
+            action=None if command=="continue_world" else request["user_text"]
             if self._quality_required(c) and "quality" not in bundle:raise Conflict("Saga quality receipt required")
             self._check_job_bundle(c,request_id,bundle)
             base=c.execute("SELECT private_json,bundle_digest FROM native_publications WHERE pair_digest=?",(request["base_pair"],)).fetchone()
@@ -431,9 +466,9 @@ class Store:
         if previous is not None and "quality" in previous and "quality" not in bundle:
             raise Conflict("Established quality chain cannot be downgraded")
         if "quality" in bundle:
-            ready=prepare_publication(bundle,base=base,action=request["user_text"],previous=previous)
+            ready=prepare_publication(bundle,base=base,action=action,previous=previous)
         else:
-            ready=prepare_publication(bundle,base=base,action=request["user_text"])
+            ready=prepare_publication(bundle,base=base,action=action)
         with self.db() as c:
             c.execute("BEGIN IMMEDIATE")
             prior=c.execute("SELECT revision,bundle_digest FROM native_publications WHERE request_id=?",(request_id,)).fetchone()
@@ -442,6 +477,8 @@ class Store:
                 return {"revision":prior["revision"],"canonical":False}
             if self._quality_required(c) and "quality" not in bundle:raise Conflict("Saga quality receipt required")
             self._check_job_bundle(c,request_id,bundle)
+            if self._world_command(c,request_id)!=command:raise Conflict("Native request command changed")
+            if command is not None:self._require_world_boundary(c)
             head=c.execute("SELECT revision,pair_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
             world=c.execute("SELECT revision,digest FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
             if ((head["pair_digest"] if head else None)!=request["base_pair"]
