@@ -290,3 +290,59 @@ class WorldReferenceTests(unittest.TestCase):
                 r=c.getresponse();self.assertEqual(r.status,404);r.read()
             finally:
                 c.close();server.shutdown();server.server_close();thread.join()
+
+
+class NativePublicationStorageTests(unittest.TestCase):
+    """Storage transaction contracts; native semantic verification has separate CI."""
+    def test_explicit_mode_and_cancelled_request(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s=Store(Path(folder)/"chat.sqlite3")
+            self.assertEqual(s.native_status()["mode"],"draft_queue")
+            s.enable_native()
+            self.assertEqual(s.native_status()["mode"],"native_rehearsal")
+            self.assertIsNone(s.native_base())
+            a=s.send("chronicles",rid(),"Human choice")
+            with self.assertRaises(Conflict):s.director_reply(a["request_id"],"Not reviewed")
+            with self.assertRaises(Conflict):s.install_world_reference(world_fixture(),expected=None)
+            s.change("chronicles",a["id"],"cancel")
+            with self.assertRaises(Conflict):s.native_publish(a["request_id"],{})
+            self.assertIsNone(s.world_reference())
+            self.assertEqual(s.native_status()["revision"],0)
+            s2=Store(Path(folder)/"old.sqlite3")
+            a=s2.send("chronicles",rid(),"Old draft")
+            s2.director_reply(a["request_id"],"Old reply")
+            with self.assertRaises(Conflict):s2.enable_native()
+            self.assertEqual(s2.native_status()["mode"],"draft_queue")
+    def test_transaction_rollback_replay_and_public_fields(self):
+        from local_web.world import packet
+        from local_web.native_publication import encode
+        from hashlib import sha256
+        import sqlite3
+        with tempfile.TemporaryDirectory() as folder:
+            s=Store(Path(folder)/"chat.sqlite3");s.enable_native()
+            a=s.send("chronicles",rid(),"Human choice")
+            payload={"pair":{"fixture_private":"SECRET_SAVE_MARKER"}}
+            ready={"bundle_digest":sha256(encode(payload).encode()).hexdigest(),
+                "pair_digest":"fixture-pair","revision":1,"reply":"Reviewed visible text",
+                "world":packet(world_fixture()),"private_json":encode(payload)}
+            # Mock only the native validation boundary. This test proves
+            # SQLite atomicity, not authenticity of the synthetic pair.
+            with patch("local_web.native_publication.prepare_publication",return_value=ready) as verify:
+                with s.db() as c:
+                    c.execute("CREATE TRIGGER reject_test BEFORE INSERT ON native_publications BEGIN SELECT RAISE(ABORT,'test failure'); END")
+                with self.assertRaises(sqlite3.IntegrityError):s.native_publish(a["request_id"],payload)
+                self.assertIsNone(s.world_reference())
+                self.assertIsNone(s.native_base())
+                self.assertEqual(s.page("chronicles")["active"]["request_id"],a["request_id"])
+                with s.db() as c:c.execute("DROP TRIGGER reject_test")
+                self.assertEqual(s.native_publish(a["request_id"],payload)["revision"],1)
+                verify.assert_called_with(payload,base=None,action="Human choice")
+                self.assertEqual(s.native_publish(a["request_id"],payload)["revision"],1)
+                with self.assertRaises(Conflict):s.native_publish(a["request_id"],{"different":True})
+            s=Store(s.path)
+            self.assertEqual(s.native_base(),payload["pair"])
+            self.assertEqual(s.world_reference()["reference"]["revision"],1)
+            self.assertEqual(s.page("chronicles")["turns"][0]["native_revision"],1)
+            self.assertIsNone(s.page("chronicles")["active"])
+            self.assertNotIn("SECRET_SAVE_MARKER",json.dumps(s.export("chronicles")))
+            self.assertNotIn("SECRET_SAVE_MARKER",json.dumps(s.native_status()))
