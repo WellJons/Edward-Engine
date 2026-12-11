@@ -20,10 +20,11 @@ STATIC=Path(__file__).with_name("static")
 ASSETS={"/":("index.html","text/html; charset=utf-8"),"/app.js":("app.js","text/javascript; charset=utf-8"),
         "/style.css":("style.css","text/css; charset=utf-8")}
 MAX_BODY=100000
+PRIVATE_NETWORKS=tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))
 
 @contextmanager
 def process_lock(path):
-    path.parent.mkdir(parents=True,exist_ok=True)
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     with path.open("a+b") as f:
         f.seek(0,2)
         if f.tell()==0: f.write(b"0"); f.flush()
@@ -77,12 +78,15 @@ class Handler(BaseHTTPRequestHandler):
     def app(self): return self.server.app
     def host_ok(self):
         try:
+            peer=ipaddress.ip_address(self.client_address[0])
+            if not (peer.is_loopback or (self.server.lan and peer.version==4 and any(peer in n for n in PRIVATE_NETWORKS))):
+                return False
             u=urlsplit("http://"+self.headers.get("Host",""))
             if u.username or u.password or u.path or u.query or u.fragment or u.port!=self.server.server_port: return False
             if u.hostname=="localhost": return True
             ip=ipaddress.ip_address(u.hostname)
             return ip.is_loopback or (self.server.lan and ip.version==4 and
-                any(ip in ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")))
+                any(ip in n for n in PRIVATE_NETWORKS))
         except (ValueError,TypeError): return False
     def authenticated(self):
         try:
