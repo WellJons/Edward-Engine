@@ -1,0 +1,160 @@
+"""Private operator handoff for strict synthetic rehearsals.
+
+Exports one exact review packet per gate. A trusted local reviewer must
+inspect it and explicitly attest acceptance. Never accept a model result
+merely because it says passed. No browser endpoint, no canonical writes.
+"""
+import argparse
+import asyncio
+import json
+import os
+from pathlib import Path
+from core.turns import digest
+from local_web.store import Store,Conflict
+from local_web.jobs import Jobs,sealed
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+def snapshot(store,request):
+    from local_web.world_review_queue import WorldQueue
+    from local_web.planner_queue import PlannerQueue
+    from local_web.quality_queue import QualityQueue
+    from local_web.native_planner import snapshot as planning_snapshot
+    from local_web.native_quality import pending_context
+    if not store.quality_required():raise Conflict("Strict synthetic quality rehearsal required")
+    job=Jobs(store).current()
+    if not job or job["request_id"]!=request:raise Conflict("Exact pending request required")
+    previous=store.native_previous()
+    base=previous["pair"] if previous else None
+    if job["stage"]=="world_review":
+        task=WorldQueue(store).current()
+        if not task or task["request_id"]!=request or task["stage"]!="passed":
+            raise Conflict("No passed world proposal to inspect")
+        from local_web.world_review import evidence,validate_report
+        material=evidence(job["candidate"],base)
+        if validate_report(material,task["report"]["packet"]["response"])!=task["report"]:
+            raise ValueError("Saved world report differs from evidence")
+        p={"gate":"world","candidate":job["candidate"],"base":base,
+            "report":task["report"],"profile":task["profile"],
+            "coverage":material["packet"]["unprojected"],
+            "omitted_sections":task["report"]["packet"]["omitted_sections"]}
+    elif job["stage"]=="narrative_review":
+        task=QualityQueue(store).current()
+        if task and task["stage"]=="passed":
+            row,context,brief=pending_context(store,request,task["inputs"])
+            report=task["report"]["proposal"];r=report["packet"]
+            if (row!=job or task["original_draft"]!=job["draft"]
+                or task["report"]["brief"]!=brief or digest(r)!=report["hash"]
+                or r["status"]!="model_pass_proposal" or r["failed"]
+                or r["publication_allowed"] is not False or r["world_changed"] is not False
+                or r["brief_hash"]!=brief["hash"] or r["draft_hash"]!=digest(job["draft"])):
+                raise Conflict("Critic report no longer matches exact pending scene")
+            p={"gate":"narrative","context":context,"brief":brief,"draft":job["draft"],
+                "inputs":task["inputs"],"plan":task["plan"],"report":report,
+                "profile":task["profile"],"attempt":task["attempt"]}
+        elif not task or task["stage"]=="repaired" or (task["stage"]=="failed" and task["report"] is None):
+            plan=PlannerQueue(store).current()
+            if not plan or plan["request_id"]!=request or plan["stage"]!="ready":
+                raise Conflict("No ready planning proposal to inspect")
+            row,context,world,prev,evidence=planning_snapshot(store,request)
+            proposal=plan["proposal"];r=proposal["packet"]
+            if (row!=job or prev!=previous or digest(r)!=proposal["hash"]
+                or r["evidence_hash"]!=evidence["hash"] or r["draft_hash"]!=digest(job["draft"])):
+                raise Conflict("Planner result no longer matches exact pending scene")
+            p={"gate":"plan","context":context,"evidence":evidence,"draft":job["draft"],
+                "proposal":proposal,"profile":plan["profile"]}
+        else:raise Conflict("Critic is not at an acceptance gate")
+    else:raise Conflict("No model proposal ready for trusted review")
+    if Jobs(store).current()!=job or store.native_previous()!=previous:
+        raise Conflict("Scene changed during export")
+    packet={"scope":"synthetic","request":request,"base_hash":base["sha256"] if base else None,
+        "action":job["user_text"],"canonical":False,"publication_allowed":False,**p}
+    return {"packet":packet,"hash":digest(packet)}
+
+
+def verify_export(store,package):
+    if (not isinstance(package,dict) or set(package)!={"packet","hash"}
+        or digest(package["packet"])!=package["hash"]):
+        raise ValueError("Changed review export")
+    p=package["packet"]
+    if snapshot(store,p["request"])!=package:raise Conflict("Review export is stale; inspect current proposal")
+    return p
+
+
+async def accept(store,package,*,attest,evidence_text,critic_profile=None,scene_factory=None):
+    """Apply one explicitly reviewed gate, preserving all underlying validators."""
+    if attest is not True:raise ValueError("Explicit trusted attestation required")
+    if not isinstance(evidence_text,str) or not 15<=len(evidence_text.strip())<=2000:
+        raise ValueError("Describe the actual review performed")
+    p=verify_export(store,package);req=p["request"]
+    if p["gate"]=="world":
+        if critic_profile is not None or scene_factory is not None:raise ValueError("Unexpected world acceptance options")
+        from local_web.world_review_queue import WorldQueue
+        receipt=WorldQueue(store).accept(req,evidence_text=evidence_text,
+            expected_candidate=p["candidate"]["sha256"],expected_report=p["report"]["hash"])
+        return {"status":"world_approved","request":req,"approval_hash":receipt["sha256"],"canonical":False}
+    if p["gate"]=="plan":
+        if not isinstance(critic_profile,dict) or scene_factory is not None:
+            raise ValueError("Exact installed critic profile required for plan acceptance")
+        from local_web.native_planner import accept as accept_plan
+        attempt=accept_plan(store,req,p["proposal"],profile=critic_profile)
+        return {"status":"critic_queued","request":req,"attempt":attempt,"canonical":False}
+    if p["gate"]!="narrative" or scene_factory is None or critic_profile is not None:
+        raise ValueError("Native Talemate runtime required for final review")
+    # The operator explicitly attests these exact judgments after inspection.
+    # No extra model call, and no arbitrary replacement of the reviewed plan.
+    from local_web.native_quality import publish_reviewed
+    report=p["report"]["packet"]
+    judgment={"brief_hash":p["brief"]["hash"],"draft_hash":digest(p["draft"]),
+        "judgment":p["plan"]|{"assessment":report["assessment"],
+            "witness_performance":report["witness_performance"],"reviewer":evidence_text}}
+    return await publish_reviewed(store,req,p["inputs"],judgment,scene_factory=scene_factory)
+
+
+def write_private(path,value):
+    raw=sealed(value).encode("utf-8")
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    with os.fdopen(fd,"wb") as file:file.write(raw)
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data",type=Path,required=True)
+    sub=parser.add_subparsers(dest="command",required=True)
+    sub.add_parser("status")
+    x=sub.add_parser("export");x.add_argument("--request",required=True);x.add_argument("--out",type=Path,required=True)
+    a=sub.add_parser("accept");a.add_argument("--file",type=Path,required=True)
+    a.add_argument("--attest-reviewed",action="store_true");a.add_argument("--evidence",required=True)
+    a.add_argument("--critic-model")
+    args=parser.parse_args()
+    paths=[args.data]+[getattr(args,k) for k in ("out","file") if hasattr(args,k)]
+    if any(v.resolve().is_relative_to(ROOT) for v in paths):parser.error("Use private paths outside checkout")
+    if not (args.data/"chat.sqlite3").is_file():parser.error("Existing rehearsal database required")
+    store=Store(args.data/"chat.sqlite3")
+    if not store.quality_required():parser.error("Strict quality rehearsal required")
+    if args.command=="status":
+        print(json.dumps(store.native_status(),ensure_ascii=False,indent=2));return
+    if args.command=="export":
+        package=snapshot(store,args.request)
+        write_private(args.out,package)
+        print(json.dumps({"gate":package["packet"]["gate"],"hash":package["hash"],"canonical":False}));return
+    if not args.attest_reviewed:parser.error("Inspect the full private export first; explicit --attest-reviewed required")
+    if args.file.stat().st_size>64*1024*1024:parser.error("Review export exceeds limit")
+    package=json.loads(args.file.read_text(encoding="utf-8-sig"))
+    p=verify_export(store,package)
+    profile=None;scene=None
+    if p["gate"]=="plan":
+        if not args.critic_model:parser.error("Specify the installed critic model")
+        from integrations.concordia_local import installed_profile
+        profile=installed_profile(args.critic_model,args.critic_model)
+    elif args.critic_model:parser.error("Critic model applies only to planning gate")
+    if p["gate"]=="narrative":
+        from talemate.tale_mate import Scene
+        scene=Scene
+    result=asyncio.run(accept(store,package,attest=True,evidence_text=args.evidence,
+        critic_profile=profile,scene_factory=scene))
+    print(json.dumps(result,ensure_ascii=False))
+
+if __name__=="__main__":main()
