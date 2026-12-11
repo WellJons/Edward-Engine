@@ -33,6 +33,13 @@ def _git(path, *args, env=None, capture=False, check=True):
         stderr=subprocess.PIPE if capture else None, check=check, text=True)
 
 
+def _apply_patch(path, patch, *flags, env=None):
+    """Read unified diff as bytes; Windows checkout may have converted LF to CRLF."""
+    payload = Path(patch).read_bytes().replace(b"\r\n", b"\n")
+    return subprocess.run(["git", "apply", *flags, "--unidiff-zero", "-"], cwd=path,
+                          env=env, input=payload, check=True)
+
+
 def _identity(name, cfg):
     path = ROOT / cfg["path"]
     if not (path / ".git").exists():
@@ -63,7 +70,7 @@ def _profile_matches(path, patches=ADVENTURE_PATCHES):
         env["GIT_INDEX_FILE"] = str(Path(directory) / "index")
         _git(path, "read-tree", "HEAD", env=env)
         for patch in patches:
-            _git(path, "apply", "--cached", "--unidiff-zero", patch, env=env)
+            _apply_patch(path, patch, "--cached", env=env)
         return _git(path, "diff", "--quiet", env=env, check=False).returncode == 0
 
 
@@ -81,8 +88,8 @@ def _prepare(path, patches=ADVENTURE_PATCHES):
     applied = []
     try:
         for patch in pending:
-            _git(path, "apply", "--check", "--unidiff-zero", patch)
-            _git(path, "apply", "--unidiff-zero", patch)
+            _apply_patch(path, patch, "--check")
+            _apply_patch(path, patch)
             applied.append(patch)
         if not _profile_matches(path, patches):
             raise RuntimeError("Prepared profile does not match expected tree")
@@ -90,8 +97,8 @@ def _prepare(path, patches=ADVENTURE_PATCHES):
         # Reverse only patches applied by this invocation; never reset
         # or discard arbitrary user files. Abort if reversal is unsafe.
         for patch in reversed(applied):
-            _git(path, "apply", "--check", "--reverse", "--unidiff-zero", patch)
-            _git(path, "apply", "--reverse", "--unidiff-zero", patch)
+            _apply_patch(path, patch, "--check", "--reverse")
+            _apply_patch(path, patch, "--reverse")
         raise
     return True
 
