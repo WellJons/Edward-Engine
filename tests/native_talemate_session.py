@@ -103,7 +103,7 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     assert approved_readout(pair,receipt)["player_action"]==p["action"]["text"]
     if os.getenv("EDWARD_TEST_WEB_PUBLICATION")=="1":
         from local_web.native_smoke import verify_two_turn_publication
-        verify_two_turn_publication(first_candidate,first_approval,first_pair,candidate,approval,pair,receipt)
+        await verify_two_turn_publication(first_candidate,first_approval,first_pair,candidate,approval,pair,receipt,scene_factory=persistence_scene_factory)
     if os.getenv("EDWARD_WEB_CONCORDIA_PYTHON"):
         from local_web.native_smoke import verify_worker_pipeline
         await verify_worker_pipeline(persistence_scene_factory,os.environ["EDWARD_WEB_CONCORDIA_PYTHON"])

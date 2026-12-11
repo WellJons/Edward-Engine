@@ -9,7 +9,7 @@ from core.turns import digest
 from integrations.adventure_talemate_scene import review_draft
 from integrations.adventure_talemate_checkpoint import validate_session
 
-def verify_two_turn_publication(first_candidate,first_approval,first_pair,candidate,approval,pair,receipt):
+async def verify_two_turn_publication(first_candidate,first_approval,first_pair,candidate,approval,pair,receipt,*,scene_factory):
     first=first_pair["packet"]["turns"][0]
     p=first["packet"]
     draft={"scope":"synthetic","run_id":p["run_id"],"revision":p["revision"],
@@ -137,7 +137,7 @@ def verify_two_turn_publication(first_candidate,first_approval,first_pair,candid
 
 
     verify_quality_publication(first_bundle,second_bundle)
-    verify_quality_queue(first_bundle)
+    await verify_quality_queue(first_bundle,scene_factory=scene_factory)
     verify_world_delta(second_bundle,first_pair)
 
 
@@ -318,7 +318,7 @@ def verify_quality_publication(first_bundle,second_bundle):
 
 
 
-def verify_quality_queue(original):
+async def verify_quality_queue(original,*,scene_factory):
     """Real native source + fixture critic + actual filesystem repair bridge."""
     import time
     from local_web.jobs import Jobs
@@ -551,10 +551,8 @@ def verify_quality_queue(original):
         else:raise AssertionError("Changed critic plan published")
         # Actual paired archive publication via explicit second-critic delegation.
         # Both verdicts and model fingerprints are fixtures, not real inference.
-        import asyncio
-        from local_web.delegated_review import tick as final_tick,label
+        from local_web.delegated_review import tick as final_tick
         from integrations.adventure_scene_quality import propose_model_assessment
-        from talemate.tale_mate import Scene
         final_profile=profile|{"model":"fixture-final:latest","embedding_model":"fixture-final:latest",
             "model_digest":"b"*64,"embedding_digest":"b"*64}
         assessments=[]
@@ -566,20 +564,17 @@ def verify_quality_queue(original):
             return propose_model_assessment(material["context"],material["brief"],material["draft"],
                 model=Critic(),scope="synthetic",**material["plan"])
         def never_assess(*_):raise AssertionError("Repeated independent inference")
-        # This synchronous fixture may be called by an async upstream test.
-        from concurrent.futures import ThreadPoolExecutor
-        def run_final(st,selected,assessor):
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                return pool.submit(lambda:asyncio.run(final_tick(st,selected,assess=assessor,scene_factory=Scene))).result()
-        assert run_final(store,profile,never_assess)=="distinct_model_required"
-        assert run_final(store,final_profile,final_assess)=="passed"
+        async def run_final(st,selected,assessor):
+            return await final_tick(st,selected,assess=assessor,scene_factory=scene_factory)
+        assert await run_final(store,profile,never_assess)=="distinct_model_required"
+        assert await run_final(store,final_profile,final_assess)=="passed"
         assert len(assessments)==1 and store.native_base() is None
         assert store.native_status()["delegated_review_job"]=={"stage":"passed"}
         # A new DB connection resumes exact publication without another
         # model call. Native archive construction is the real Talemate path.
         store=Store(path)
-        assert run_final(store,final_profile,never_assess)=="published"
-        assert run_final(store,final_profile,never_assess)=="idle"
+        assert await run_final(store,final_profile,never_assess)=="published"
+        assert await run_final(store,final_profile,never_assess)=="idle"
         assert store.native_status()["quality_job"] is None
         assert store.native_status()["delegated_review_job"] is None
         assert QualityQueue(store).current() is None
