@@ -1,0 +1,2 @@
+# Exact unified diff payloads must not be converted to CRLF on Windows.
+patches/*.patch text eol=lf
