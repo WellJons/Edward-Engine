@@ -1,0 +1,61 @@
+# Хроники Эдварда — единый журнал разработки
+
+**Обновлено: 11.12.2026.** Это первая точка входа для разработчика и ассистента в каждом новом чате. Журнал описывает код во ВСЕХ действующих ветках, а не только main. Не содержит секретов, приватных карточек и игровых событий.
+
+## Правила продолжения
+
+1. Сначала прочитать этот файл, затем STATUS.md, актуальный README нужной ветки и реальные последние коммиты. Сравнить ветки до разработки. Записи в старом README могут быть устаревшими.
+2. Перед созданием функции проверить реализацию во всех активных ветках и оригинальных Concordia/Talemate. Если код существует, переиспользовать, интегрировать или исправлять; не создавать ещё один runtime, reviewer, archive, UI или реестр возможностей.
+3. Пользователь разрешил вести разработку в main. Существующая feature/local-web — сохранённая линия реализации, не повод начинать сайт с нуля. Сводить её в main безопасно с тестами; не удалять и не сбрасывать ни одну ветку.
+4. После каждого значимого пакета изменений обновлять этот журнал: дата, ветка, SHA, файлы, результат тестов/ссылки, реальные ограничения и следующий конкретный шаг. Не выдавать созданный код, fixture CI, реальную модель и каноническую игру за один уровень готовности.
+5. Не публиковать частный канон в GitHub; не изменять историю/Notion/БД при технической репетиции. Для сцен сначала читать AI-runbook и Протокол ведения истории в Notion.
+
+## Снимок веток (до создания журнала)
+
+| Ветка | Head / статус | Назначение |
+|---|---|---|
+| main | c24c793bdfdcd8850d0a13768f06cecf22bb612a | Native continuous, durable paired checkpoint, Astra, remote prelude, локальная рецензия и установка |
+| feature/local-web | 1abbd3b7f57ba96b3a553b04f7c525875f0564c9 | Разработанный веб 0.21, более широкий web runtime, archive, planner, critic, canon transfer, native mixed scenes |
+| feature/native-regional-crisis-lifecycle | 0 уникальных коммитов относительно main, 222 позади | Историческая ветка, изменения уже в main |
+| integration/concordia-talemate | 0 уникальных коммитов относительно main, 235 позади | Историческая ветка, изменения уже в main |
+
+GitHub compare main...feature/local-web: **diverged**, 396 уникальных коммитов web, 235 уникальных коммитов main. Общий предок ad5ec36f2c05e555412d3642cc0a2463e8b7fa85. Не трактовать «нет в main» как «не реализовано». [Сравнение веток](https://github.com/WellJons/Edward-Engine/compare/main...feature/local-web).
+
+## Реестр реализации (что уже есть)
+
+Статусы: **код** — найден в ветке; **fixture CI** — проверено с оригинальными движками/тестовыми моделями в заявленном сценарии; **не квалифицировано** — нет подтверждения на реальной модели/ПК/каноне. Никакая строка автоматически не означает production-ready.
+
+| Контур | Уже реализовано / где смотреть | Проверки и остаток |
+|---|---|---|
+| Локальный сайт и чат | web: local_web/server.py, launch.py, static/index.html, app.js, style.css, world.js, ambient.js; пароль, LAN-режим, чат, атлас, энциклопедия, хронология, карточка Эда, оформление | Engine/browser CI на web head success; не развёрнут на ПК |
+| Хранение/длинная история | web: store.py, archive_storage.py, archive_audit.py, reviewed_summary_catalog.py, integrations/adventure_history_selection.py; SQLite, экспорт, резервные копии, сегменты, exact-source retrieval, Talemate history/Chroma/layered selection | 0.18/0.19/0.20 fixture CI согласно local_web/README.md; лимиты отдельных компонентов сохраняются; не обещать бесконечный контекст |
+| Автономные сцены без фальшивого действия Эда | web: local_web/native_continuation.py, native_worker.py, jobs.py, mixed archive, команда continue_world («Продолжай»); main: scripts/native_world_prelude.py, native_continuous.py, private remote initiative | web bbfeac0e Engine/browser/native success по журналу web; main native remote handoff success. Оба пути ограничены, нужны объединение и многократное автоматическое продолжение |
+| Постоянный native цикл | main: scripts/native_continuous.py, core/native_session_store.py, native_archive_worker.py; web: native_worker.py, native_publication.py, store.py, native_smoke.py | main два хода/restore/idempotence/fixture bridge CI; web собственная SQLite publication. Не запускать два авторитетных хранилища одного мира |
+| Astra | web: local_web/astra.py, astra_narrator.py, source_direction.py; main: providers/astra/native_scene.py, native_storycraft.py, style_feedback.py, client.py | fixture транспорт, public-only input, feedback; настоящий общий bridge не доказал изоляцию; не отправлять секреты |
+| Режиссура и критик | web: native_planner.py, planner_queue.py, native_quality.py, quality_queue.py, quality_worker.py, world_review.py, world_review_queue.py, director_evidence.py, review_console.py, source_direction.py; main: scripts/native_local_review.py | web уже имеет раздельный world/quality critic и bounded repair; main local review test success. Сопоставить контракты, НЕ писать третий критик. Trusted approval всё ещё необходим в web; реальная модель не квалифицирована |
+| NPC, эмоциональная память, развитие | обе ветки: integrations/adventure_*.py и native Concordia RosterManager/agenda; web: native_preparation.py, adventure_talemate_creator.py, adventure_personal_followup.py, adventure_preparation.py | web 0.21 native creator/arc/followup и private preparation; часть тестов success, финальное native расширение проверить по CI. Нет автоматического canonical spawn |
+| Сюжетные арки | web: local_web/native_arc_catalog.py, native_planner.py, integrations/adventure_talemate_arcs.py; Plan/Beat, условные опоры, reconciliation | 4010a5b2 Engine/browser/native success согласно web README; не фиксированный сценарий |
+| География/политика/армии/экономика/сведения | integrations/adventure_*.py, original Concordia, Deep Time, patches; web preinstall audit фиксирует используемые native APIs | Компонентные fixture тесты, но не полноценный канонический мир; проверять текущую маршрутизацию, не переписывать механики |
+| Миграция канона | существующие capture_migration_source.py, prepare_migration_bundle.py, prepare_migration_plan.py, rehearse_migration_assembly.py, adventure_migration_session; web scripts/canon_transfer.py | подготовка/частичный экспорт и репетиции уже есть; не делать новую систему миграции. Не подтверждён перенос живой контрольной точки |
+| Установка | main scripts/external_engines.py setup-local / preflight-local; web local_web/launch.py, scripts/saga_lab.py, saga_qualification.py, saga_world_qualification.py | main Engine tests + Native Talemate smoke для 07a884b success; полная установка и real model на ПК не выполнены |
+| Каталог функций движков | integrations/engine_capabilities.py, scripts/engine_capabilities.py; web docs/preinstall-engine-audit.md (расширение до 34 зарегистрированных возможностей) | Не создавать второй реестр. Найденный API не значит вызов в живом runtime |
+
+## 11.12.2026 — восстановление истории разработки
+
+- Web 0.1–0.21 уже реализован в feature/local-web. [Подробный журнал версий](https://github.com/WellJons/Edward-Engine/blob/feature/local-web/local_web/README.md), [предустановочный аудит](https://github.com/WellJons/Edward-Engine/blob/feature/local-web/docs/preinstall-engine-audit.md). Последний head 1abbd3b: [Engine tests success](https://github.com/WellJons/Edward-Engine/actions/runs/48755146181), [Local web browser success](https://github.com/WellJons/Edward-Engine/actions/runs/48755146596). На этом SHA native workflow не возвращён; итог расширенного native preparation не считать подтверждённым без проверки отдельных SHA.
+- Main: 156477f — remote prelude qualification. [Native Adventure](https://github.com/WellJons/Edward-Engine/actions/runs/48809334079), [continuous loop](https://github.com/WellJons/Edward-Engine/actions/runs/48808218226), [Engine tests](https://github.com/WellJons/Edward-Engine/actions/runs/48809334026) success согласно STATUS.md.
+- Main: f7e17f9 — local narrative reviewer, 40909ba/5ff8891 — тесты, aa5ee57 — документация. [Engine tests 5ff8891 success](https://github.com/WellJons/Edward-Engine/actions/runs/48812498991). Перекрывается с web quality worker; дальнейшее развитие только после сопоставления.
+- Main: c5fcff6/56f20df/07a884b — единый installer и preflight. [Engine tests](https://github.com/WellJons/Edward-Engine/actions/runs/48812569903) и [Native Talemate smoke](https://github.com/WellJons/Edward-Engine/actions/runs/48812569754) success на 07a884b; не доказывают запуск setup-local на пользовательском ПК.
+- Ошибка предыдущих ответов: аудит только main ошибочно назвал web несуществующим. Исправление: данный журнал охватывает обе линии. Не сделано слияние, не запускалась реальная модель, не изменён канон.
+
+## Следующая работа — порядок, не новый список фич
+
+P0. **Свести две линии реализации.** Зафиксировать обе головы; сравнить двухсторонние изменения относительно общего предка, в первую очередь native_turn, adventure_turn_review, adventure_talemate_checkpoint/scene, архив и model profile. Проверить различия форматов world-only и human-only, старые и новые hash-контракты. Выбрать один authoritative session/publication path, переиспользовать уже готовый web UI, очередь, архив, planner/critic и установщик main. Не просто копировать папку local_web или делать слепой merge: совместно изменены центральные контракты. Интеграцию и проверки проводить без потери истории веток. После успешного объединения основной путь в main, без второго runtime.
+ 
+P1. Повторить web browser, Engine tests, original native Adventure/Talemate, сквозной mixed world/human save/restore и Astra+critic gates на объединённом коде. Проверить предыдущие приватные модели на изоляцию, реальные ошибки, скорость. Установить на реальном ПК и запустить существующий сайт, не делать его заново.
+
+P2. Существующий приватный migration pipeline: сверить точку истории, карты, персонажей, отношения, знания, неизменность старого канона; провести репетицию на копии. Только потом активировать каноническую локальную историю.
+
+## Обновление журнала
+
+Каждый следующий значимый пакет добавлять сюда краткой записью: дата, задача, ветка/SHA, файлы, проверено (точный CI/ПК), не проверено, следующий шаг. Актуализировать реестр при интеграции веток. Не заменять историю разработки общим обещанием или процентом готовности.
