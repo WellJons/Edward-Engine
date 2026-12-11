@@ -29,6 +29,10 @@ jobs:
   optional-talemate:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        feature: [character-progression, editor-checks, layered-history, audience-summaries, audience-index, native-rag, bounded-history, delivered-disclosure, scene-direction, state-reinforcement]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,19 +45,13 @@ jobs:
       - name: Install original pinned Talemate
         working-directory: vendor/talemate
         run: uv sync --locked --extra dev --python 3.12
-      - name: Qualify unused native character progression and editorial checks
+      - name: Qualify original capability independently
+        env:
+          FEATURE: ${{ matrix.feature }}
         run: |
-          python -m scripts.engine_capabilities qualify character-progression > "$RUNNER_TEMP/progression-capability.json"
-          python -m scripts.engine_capabilities qualify editor-checks > "$RUNNER_TEMP/editor-capability.json"
-          cat "$RUNNER_TEMP/progression-capability.json" "$RUNNER_TEMP/editor-capability.json"
-          python -c "import json,os,pathlib; p=pathlib.Path(os.environ['RUNNER_TEMP']); assert all(json.loads((p/(x+'-capability.json')).read_text())['packet']['status']=='upstream_tests_passed' for x in ('progression','editor'))"
-      - name: Qualify native memory, audience, direction and state candidates
-        run: |
-          for feature in layered-history audience-summaries audience-index native-rag bounded-history delivered-disclosure scene-direction state-reinforcement; do
-            python -m scripts.engine_capabilities qualify "$feature" --timeout 300 > "$RUNNER_TEMP/$feature.json"
-            cat "$RUNNER_TEMP/$feature.json"
-          done
-          python -c "import json,os,pathlib; p=pathlib.Path(os.environ['RUNNER_TEMP']); assert all(json.loads((p/(x+'.json')).read_text())['packet']['status']=='upstream_tests_passed' for x in ('layered-history','audience-summaries','audience-index','native-rag','bounded-history','delivered-disclosure','scene-direction','state-reinforcement'))"
+          python -m scripts.engine_capabilities qualify "$FEATURE" --timeout 300 > "$RUNNER_TEMP/capability.json"
+          cat "$RUNNER_TEMP/capability.json"
+          python -c "import json,os,pathlib; p=pathlib.Path(os.environ['RUNNER_TEMP']); assert json.loads((p/'capability.json').read_text())['packet']['status']=='upstream_tests_passed'"
   optional-concordia:
     runs-on: ubuntu-latest
     timeout-minutes: 20
