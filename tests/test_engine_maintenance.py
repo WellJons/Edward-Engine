@@ -142,4 +142,28 @@ class EngineMaintenanceTests(unittest.TestCase):
             with self.assertRaises(ValueError):m.qualify(package,image="python:latest")
         self.assertEqual((self.root/self.path).read_text(encoding="utf-8"),"def old():\n    return 1\n")
 
+    def test_candidate_git_commit_is_exact_and_never_switches_branch(self):
+        package=self.package()
+        base=self.git("rev-parse","HEAD").strip()
+        p={"scope":"synthetic","status":"sandbox_unit_exit_zero","base_commit":base,
+            "draft_hash":package["draft"]["hash"],"image":"sha256:"+"a"*64,
+            "process":{"exit_code":0,"timed_out":False,"cleanup_failed":False},
+            "unit_process_exit_zero":True,"integration_verified":False,"native_qualified":False,"live_enabled":False}
+        report={"packet":p,"hash":digest(p)}
+        before=self.git("show-ref")
+        result=m.seal_candidate(package,report)["packet"]
+        commit=result["candidate_commit"]
+        self.assertEqual(self.git("rev-parse","HEAD").strip(),base)
+        self.assertEqual(self.git("show-ref"),before)
+        self.assertEqual(self.git("status","--porcelain"),"")
+        self.assertEqual(self.git("rev-list","--parents","-n","1",commit).split(),[commit,base])
+        for item in package["draft"]["packet"]["changes"]:
+            self.assertEqual(self.git("show",commit+":"+item["path"]),item["content"])
+        self.assertFalse(result["live_enabled"]);self.assertFalse(result["native_qualified"])
+        self.assertFalse(result["branch_updated"]);self.assertFalse(result["remote_pushed"])
+        bad=copy.deepcopy(report);bad["packet"]["draft_hash"]="wrong";bad["hash"]=digest(bad["packet"])
+        with self.assertRaises(ValueError):m.seal_candidate(package,bad)
+        bad=copy.deepcopy(report);bad["packet"]["process"]["timed_out"]=True;bad["hash"]=digest(bad["packet"])
+        with self.assertRaises(ValueError):m.seal_candidate(package,bad)
+
 if __name__=="__main__":unittest.main()
