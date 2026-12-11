@@ -39,6 +39,7 @@ class Store:
             );
             CREATE TABLE IF NOT EXISTS native_publications(revision INTEGER PRIMARY KEY,request_id TEXT NOT NULL UNIQUE REFERENCES turns(request_id),pair_digest TEXT NOT NULL UNIQUE,bundle_digest TEXT NOT NULL UNIQUE,world_digest TEXT NOT NULL,private_json TEXT NOT NULL,created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_requests(request_id TEXT PRIMARY KEY REFERENCES turns(request_id),base_pair TEXT,base_world TEXT);
+            CREATE TABLE IF NOT EXISTS native_jobs(request_id TEXT PRIMARY KEY REFERENCES native_requests(request_id),stage TEXT NOT NULL,policy TEXT NOT NULL,candidate TEXT,approval TEXT,draft TEXT,error_code TEXT,updated_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS world_reference(revision INTEGER PRIMARY KEY,digest TEXT NOT NULL UNIQUE,body TEXT NOT NULL,created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS bookmarks(turn_id INTEGER PRIMARY KEY REFERENCES turns(id),created_at TEXT NOT NULL);
@@ -93,6 +94,8 @@ class Store:
                 head=c.execute("SELECT revision FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
                 result["director"]={"mode":"native_rehearsal" if self._native_enabled(c) else "draft_queue",
                     "revision":head["revision"] if head else 0,"canonical":False,"automatic_director":False}
+                from local_web.jobs import public_job
+                result["director"]["job"]=public_job(c)
                 world=c.execute("SELECT digest,body FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
                 result["world_digest"]=world["digest"] if world else None
                 if result["world_digest"]!=known_world or not world:
@@ -297,9 +300,11 @@ class Store:
         with self.db() as c:
             enabled=self._native_enabled(c)
             row=c.execute("SELECT revision FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+            from local_web.jobs import public_job
+            job=public_job(c)
         return {"mode":"native_rehearsal" if enabled else "draft_queue",
                 "revision":row["revision"] if row else 0,"canonical":False,
-                "automatic_director":False}
+                "automatic_director":False,"job":job}
 
     def native_base(self):
         """Private local CLI only, never returned by HTTP."""
@@ -321,6 +326,7 @@ class Store:
                 return {"revision":prior["revision"],"canonical":False}
             request=c.execute("SELECT t.user_text,t.status,n.base_pair,n.base_world FROM turns t JOIN native_requests n ON n.request_id=t.request_id WHERE t.request_id=? AND t.channel='chronicles'",(request_id,)).fetchone()
             if not request or request["status"]!="queued":raise Conflict("No exact pending native request")
+            self._check_job_bundle(c,request_id,bundle)
             base=c.execute("SELECT private_json FROM native_publications WHERE pair_digest=?",(request["base_pair"],)).fetchone()
             if bool(base)!=bool(request["base_pair"]):raise Conflict("Missing native base")
             base=json.loads(base["private_json"])["pair"] if base else None
@@ -331,6 +337,7 @@ class Store:
             if prior:
                 if prior["bundle_digest"]!=ready["bundle_digest"]:raise Conflict("Different publication for completed request")
                 return {"revision":prior["revision"],"canonical":False}
+            self._check_job_bundle(c,request_id,bundle)
             head=c.execute("SELECT revision,pair_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
             world=c.execute("SELECT revision,digest FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
             if ((head["pair_digest"] if head else None)!=request["base_pair"]
@@ -347,3 +354,12 @@ class Store:
             c.execute("INSERT INTO world_reference VALUES(?,?,?,?)",(ref["revision"],ready["world"]["digest"],json.dumps(ref,ensure_ascii=False),stamp))
             c.execute("INSERT INTO native_publications VALUES(?,?,?,?,?,?,?)",(ready["revision"],request_id,ready["pair_digest"],ready["bundle_digest"],ready["world"]["digest"],ready["private_json"],stamp))
         return {"revision":ready["revision"],"canonical":False}
+
+    @staticmethod
+    def _check_job_bundle(c,request_id,bundle):
+        job=c.execute("SELECT stage,candidate,approval,draft FROM native_jobs WHERE request_id=?",(request_id,)).fetchone()
+        if job is None:return
+        if job["stage"]!="narrative_review":raise Conflict("Orchestrated native request has not reached narrative review")
+        if (bundle.get("candidate")!=json.loads(job["candidate"]) or bundle.get("approval")!=json.loads(job["approval"])
+            or bundle.get("narrative",{}).get("packet",{}).get("draft")!=json.loads(job["draft"])):
+            raise Conflict("Publication differs from exact orchestrated review artifacts")
