@@ -65,7 +65,9 @@ class FrontierResidentTests(unittest.TestCase):
             self.assertEqual("Recover the stolen gears without abandoning her apprentice.",npc.goal)
             self.assertEqual("ferry_artisans_quarter",npc.location_id)
             self.assertTrue(restored[0].ledger.get_location("ferry_artisans_quarter").expanded)
-            self.assertEqual([],discover(result["world"],scope="synthetic",factory=make)["packet"]["targets"][:0])
+            following=discover(result["world"],scope="synthetic",factory=make)
+            self.assertNotIn("ferry_artisans_quarter",
+                             [x["location_id"] for x in following["packet"]["targets"]])
         finally:
             if restored is not None:
                 close(restored)
