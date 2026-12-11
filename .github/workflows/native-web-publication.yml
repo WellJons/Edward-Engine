@@ -11,6 +11,11 @@ on:
       - local_web/source_direction.py
       - local_web/review_console.py
       - scripts/native_session.py
+      - scripts/native_turn.py
+      - integrations/adventure_talemate_checkpoint.py
+      - integrations/adventure_turn_review.py
+      - integrations/adventure_narrative_context.py
+      - local_web/archive_audit.py
       - tests/test_review_console.py
       - 'local_web/world_review*.py'
       - tests/test_world_review.py
