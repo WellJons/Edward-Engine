@@ -901,3 +901,97 @@ native smoke и review_console regressions запущены; последний
 реальные измерения и содержательная проверка результатов, затем
 автономное решение и перенос канона. На ПК пользователя ничего
 не запускалось.
+
+
+## 0.14 — долговременная память, резервирование и подготовка канона
+
+Все итоговые CI 0.13 (a98dd611) — success.
+
+### Долгая история
+
+Директор теперь читает предыдущие private publications последовательно
+из одного SQLite read snapshot, сверяя head и bundle digests.
+Не загружает весь набор накопительных сохранений одновременно.
+Для локальной модели используется явная ограниченная проекция:
+все подтверждённые личные источники текущих свидетелей, прошлые
+reviewed motif anchors, до 24 последних дополнительных источников.
+Отсутствующее в проекции не считается несуществующим. Полный архив
+сохраняется, omitted_count и digest исключений привязываются к
+proposal, нельзя выбирать мотив из непоказанного источника.
+Если обязательные личные свидетельства превышают бюджет, ход
+останавливается для содержательного разбора, не теряет память.
+
+Важно: диагностический native pair schema 2 ещё ограничен 256 ходами,
+retained native journal — 2000 событий, private publication — 64 MiB.
+Пока нет безопасного перехода между сегментами native archive.
+Нельзя снять MAX_SESSION_TURNS или просто обнулить native scene:
+нужна согласованная сегментация, глобальные event IDs и доступ к
+прежним доказательствам. Сайт уже имеет пагинацию, но бесконечная
+native timeline ещё НЕ реализована.
+
+### Проверка локального архива и резервная копия
+
+```powershell
+python -m local_web.archive_audit --data "$HOME/.edward-directed" audit
+```
+
+```powershell
+python -m local_web.archive_audit --data "$HOME/.edward-directed" backup --out "$HOME/edward-backups/chronicles-verified.sqlite3"
+```
+
+Read-only consistent SQLite snapshot, integrity/foreign-key checks,
+точная последовательность публикаций, совпадение base, native pair,
+reviewed prose, quality receipts, chat и публичного atlas. Указывается
+оставшаяся ёмкость, размеры bundle и pending boundary. Backup использует
+SQLite online backup с WAL, затем проверяет самостоятельный файл и
+вычисляет SHA256. Не переписывает source, существующий target или
+историю. Integrity verified не является проверкой семантики или
+доказанным восстановлением реального канона.
+
+### Подготовка источника из прежнего PostgreSQL
+
+scripts.canon_transfer использует действующую psycopg инфраструктуру
+и integrations.checkpoint.load_checkpoint, только read-only
+repeatable-read snapshot. Сначала проверяется остановленный runtime
+и канонический указатель. TLS verify-full обязателен: настроить
+EDWARD_SSLROOTCERT на доверенный CA. Пароль вводится локально, не
+записывается. Только заранее согласованная выборка 54 таблиц:
+канонические источники с полными телами, relation index, NPC, личная
+память, знания, отношения, состояние, способности, сцены и runtime.
+Остальные таблицы перечисляются как unmapped, административные
+credentials/jobs не экспортируются. Это не полный дамп PostgreSQL.
+
+```powershell
+python -m scripts.canon_transfer inspect --world rehearsal_live294
+```
+
+```powershell
+python -m scripts.canon_transfer export --world rehearsal_live294 --out "$HOME/edward-migration/source-1"
+```
+
+```powershell
+python -m scripts.canon_transfer verify --data "$HOME/edward-migration/source-1"
+```
+
+Каждая таблица сохраняется отдельно в private JSONL с count/bytes/SHA256,
+с исходной точностью чисел PostgreSQL. Manifest создаётся только после
+сбора файлов. Offline verify проверяет принадлежность world/batch,
+точный остановленный runtime, current source hash, endpoint, revision
+и контрольные суммы. Scope director_private_migration_source;
+semantic_mapping_complete=false, native_activation_allowed=false.
+Не загружать каталог в Git, Astra или браузер. Не использовать эту
+выборку вместо полной резервной копии прежней базы. Никаких SQL
+INSERT/UPDATE или активации живой сцены.
+
+Read-only сверка фактической схемы и контрольной точки проведена через
+подключённый PostgreSQL/Notion. Все 54 выбранные таблицы и их ключевые
+колонки существуют. Полный экспорт не выполнялся. Конкретные данные
+сверки находятся в служебном Notion, не в публичном коде.
+
+CI: 119fbfaf и 6affc472 — Engine/browser/native success (streaming
+history, bounded projection, archive backup/restore inspection).
+Новые unit tests source export, precision, stopped boundary,
+projection coverage и backup interruption/overwrite запускаются.
+Следующее: безопасное разделение длинной native timeline на сегменты,
+квалификация реальных моделей, карта переноса оставшихся подсистем,
+полный проверенный импорт и установка. Канон не изменён.
