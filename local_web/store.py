@@ -434,10 +434,12 @@ class Store:
         require_publishable(c,request_id,bundle)
         job=c.execute("SELECT stage,candidate,approval,draft FROM native_jobs WHERE request_id=?",(request_id,)).fetchone()
         required=c.execute("SELECT 1 FROM settings WHERE key='world_review_required' AND value='1'").fetchone()
+        from local_web.source_direction import required as direction_required,ready as direction_ready
         if job is None:
-            if required:raise Conflict("Reviewed native world job required")
+            if required or direction_required(c):raise Conflict("Reviewed native world job required")
             return
         if job["stage"]!="narrative_review":raise Conflict("Orchestrated native request has not reached narrative review")
+        if direction_required(c):direction_ready(c,request_id,json.loads(job["approval"]))
         if required:
             from local_web.world_review_queue import require_approval
             require_approval(c,request_id,json.loads(job["candidate"]),json.loads(job["approval"]))
