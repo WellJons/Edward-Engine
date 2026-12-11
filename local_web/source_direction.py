@@ -157,7 +157,7 @@ def tick(store,profile,*,model_factory,history_selector=None):
 
 def history_config(python,embedding=None):
     from pathlib import Path
-    path=Path(python).resolve()
+    path=Path(python).absolute()
     if not path.is_file():raise ValueError("Native Talemate interpreter required")
     if embedding is not None and (not isinstance(embedding,str) or not embedding.strip() or len(embedding)>200):
         raise ValueError("Invalid local history embedding")
