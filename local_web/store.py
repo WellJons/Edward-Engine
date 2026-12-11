@@ -108,6 +108,8 @@ class Store:
             if c.execute("SELECT 1 FROM turns WHERE channel=? AND status IN ('queued','running')",(ch,)).fetchone():
                 raise Conflict("Предыдущий ход ещё не завершён")
             if command is not None:self._require_world_boundary(c)
+            elif ch=="chronicles" and self._native_enabled(c) and text.casefold()=="продолжай":
+                raise Conflict("Команда «Продолжай» не является действием Эда; используйте автономный режим")
             stamp=now()
             cur=c.execute("INSERT INTO turns(channel,request_id,user_text,status,created_at,updated_at) VALUES(?,?,?,'queued',?,?)",
                 (ch,request_id,text,stamp,stamp))
