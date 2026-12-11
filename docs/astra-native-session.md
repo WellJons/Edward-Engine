@@ -67,3 +67,19 @@
 - `Native continuous player loop`: после двух нативных сохранённых ходов проверяет транспорт Astra и неизменность реального мира.
 
 **Что ещё не сделано:** реальная подключённая Astra на пользовательском компьютере, по-настоящему независимый семантический рецензент (без ручного утверждения), безопасное автономное выполнение offscreen через общий хост, миграция канона, веб-интерфейс в локальной сети. Не путать успешный тест передачи с полноценной игрой.
+
+## Подключение Astra: проверка статуса
+
+Перед отправкой запроса, проверить работающий локальный `EdwardChronicles` Astra-плагин. Наличие очереди файлов само по себе **не означает**, что Astra подключена: `astra-health` читает свежий `ready.json` от реального плагина и возвращает `connected`, `stale`, `error` или `offline`.
+
+```powershell
+& .\.venv-concordia\Scripts\python.exe -m scripts.native_continuous astra-health --bridge C:\EdwardDirector\bridge
+```
+
+Состояние конкретного сохранённого хода:
+
+```powershell
+& .\.venv-concordia\Scripts\python.exe -m scripts.native_continuous --root .\external-runtime\native-continuous astra-status --request demo-001 --bridge C:\EdwardDirector\bridge
+```
+
+**Проверка GitHub:** [успешный нативный двухходовый цикл с существующим протоколом Astra](https://github.com/WellJons/Edward-Engine/actions/runs/48797875945). Ответ в этой проверке формируется **тестовым эмулятором**, а не реальной Astra. Отправка запроса и его результат до независимого утверждения никогда не являются опубликованным ходом истории.
