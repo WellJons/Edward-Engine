@@ -13,7 +13,7 @@ from integrations.adventure_talemate_checkpoint import native_journal,match_jour
 from scripts.native_session_rehearsal import factory
 
 
-def verify(store):
+def verify(store,*,notice_out=None):
     from examples.adventure.runner import RichLocalMockModel
     class Model(RichLocalMockModel):
         def sample_text(self,prompt,**kwargs):
@@ -60,6 +60,34 @@ def verify(store):
         assert record["approval"]["packet"]["boundary"] in ("continue_world","player_decision")
         w,log=new,added
     assert len(chain)==2 and store.page("chronicles",include_world=True)==public
+    # Another detached branch tests real delayed delivery. It is not the
+    # already stopped narrative branch and never enters the public archive.
+    from local_web import native_notice
+    pending_report=native_notice.export(store,actor="Tarin",factory=build)
+    assert pending_report["packet"]["reports"]==[]
+    try:native_notice.export(store,actor="Mera",factory=build)
+    except ValueError:pass
+    else:raise AssertionError("Unmapped actor obtained a report")
+    delivery=continuation.start(store,boundary="continue_world",reviewer="fixture delivery branch")
+    delivered=None
+    for _ in range(continuation.MAX_STEPS):
+        offer=continuation.options(store,delivery,factory=build)
+        choice=next(x["id"] for x in offer["packet"]["agenda"]["packet"]["options"] if x["kind"]=="local_initiative")
+        proposal=continuation.propose(store,delivery,offer,choice=choice,factory=build)
+        p=proposal["packet"]["candidate"]["packet"]
+        delivery=continuation.review(store,delivery,proposal,attest=True,world_hash=p["world"]["sha256"],
+            selected={x["entry"]["id"]:x["hash"] for x in p["entries"]},
+            boundary="continue_world",evidence="Fixture-only reviewed native delivery branch.")
+        delivered=native_notice.export(store,actor="Tarin",session=delivery,factory=build)
+        if delivered["packet"]["reports"]:break
+    assert delivered and len(delivered["packet"]["reports"])==1
+    assert "REMOTE_PRIVATE_SESSION_478" in delivered["packet"]["reports"][0]["packet"]["report"]["claim"]
+    assert native_notice.export(store,actor="Tarin",session=delivery,factory=build)==delivered
+    assert native_notice.export(store,actor="Tarin",factory=build)==pending_report
+    assert store.native_base()==old and store.page("chronicles",include_world=True)==public
+    if notice_out is not None:
+        from local_web.review_console import write_private
+        write_private(notice_out,delivered)
     pending=str(uuid.uuid4())
     store.send("chronicles",pending,"A separate explicit human decision.")
     try:continuation.start(store,boundary="continue_world",reviewer="fixture")
@@ -71,6 +99,7 @@ def verify(store):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db",required=True,type=Path)
+    parser.add_argument("--notice-out",type=Path)
     args=parser.parse_args()
     if not args.db.is_file():parser.error("Existing synthetic fixture required")
     # The CI source itself is kept unchanged; pending action test is run
@@ -79,7 +108,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         path=Path(d)/"chat.sqlite3";verified_backup(args.db,path)
         with contextlib.redirect_stdout(io.StringIO()):
-            result=verify(Store(path))
+            result=verify(Store(path),notice_out=args.notice_out)
     print(json.dumps(result,ensure_ascii=False))
 
 if __name__=="__main__":main()
