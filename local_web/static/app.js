@@ -28,6 +28,7 @@ function showLogin(){
   if($("search-dialog").open)$("search-dialog").close();
   if($("bookmarks-dialog").open)$("bookmarks-dialog").close();
   noteDrafts.chronicles=noteDrafts.sandbox=null;overview=null;
+  if(typeof resetWorld==="function")resetWorld();
   $("note-text").value="";
   $("app").hidden=true; $("login").hidden=false;
 }
@@ -130,6 +131,7 @@ async function select(ch){
   if(ch===channel&&!loading)return;
   drafts[channel]=$("text").value;
   channel=ch;overview=null;overviewAt=0;
+  if(typeof scenePanel==="function")scenePanel();
   $("note-text").value=noteDrafts[ch]?.body||"";epoch++;rows=new Map();hasMore=false;active=null;loading=true;
   $("text").value=drafts[ch];$("feedback").textContent="";
   render();
