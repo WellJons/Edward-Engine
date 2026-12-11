@@ -23,6 +23,11 @@ class NativePrivateStoreTests(unittest.TestCase):
         authoritative={"schema":1,"scope":"synthetic","minute":11,
                        "resource_stock":{"grain":7},
                        "native_world":{"npcs":["Oren"]},
+                       "native_adventure":{"checkpoint_counter":1,
+                           "entities":{"Oren":{"components":{"memory":["known"]},
+                                               "component_info":{"cache":"old"}}},
+                           "game_masters":{"GM":{"components":{"ledger":{"tick":11}},
+                                                 "component_info":{"cache":"old"}}}},
                        "notices":{"bus":{"history":[{"time":11,"topic":"fixture"}]}},
                        "macro":{"schema":1,
                            "native_checkpoint_json":json.dumps(macro_native)}}
@@ -33,6 +38,15 @@ class NativePrivateStoreTests(unittest.TestCase):
                                 diagnostic_model_profile={"mode":"fixture"})
         sealed["sha256"]=_digest(sealed["packet"])
         self.assertTrue(_same_native_checkpoint(original,sealed))
+        native_ui_roundtrip=copy.deepcopy(original)
+        native_ui_roundtrip["packet"]["native_adventure"]["checkpoint_counter"]=12
+        native_ui_roundtrip["packet"]["native_adventure"]["entities"]["Oren"]["component_info"]["cache"]="updated"
+        native_ui_roundtrip["sha256"]=_digest(native_ui_roundtrip["packet"])
+        self.assertTrue(_same_native_checkpoint(native_ui_roundtrip,sealed))
+        native_memory_corrupt=copy.deepcopy(original)
+        native_memory_corrupt["packet"]["native_adventure"]["entities"]["Oren"]["components"]["memory"]=["unknown"]
+        native_memory_corrupt["sha256"]=_digest(native_memory_corrupt["packet"])
+        self.assertFalse(_same_native_checkpoint(native_memory_corrupt,sealed))
         native_topicbus_roundtrip=copy.deepcopy(original)
         native_topicbus_roundtrip["packet"]["notices"]["bus"]["history"][0]["time"]=11.0
         native_topicbus_roundtrip["sha256"]=_digest(native_topicbus_roundtrip["packet"])
