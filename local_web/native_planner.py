@@ -44,6 +44,11 @@ def model_json(model,instruction,material):
 def propose(store,request,*,model):
     row,context,world,previous,evidence=snapshot(store,request)
     p=project_for_planner(evidence,relevance=8,bounded_personal=True);draft=row["draft"]
+    from local_web.native_arc_catalog import guidance
+    head=previous["pair"]["sha256"] if previous else None
+    arc=guidance(store,context,expected_head=head)
+    plan_material={}
+    if arc is not None:plan_material["private_conditional_arc"]=arc
     inputs=model_json(model,
         "You are a private story director preparing a REVIEW PROPOSAL, not canon. "
         "Return exactly evidence_hash, witnesses, motifs. Copy evidence_hash. "
@@ -74,8 +79,9 @@ def propose(store,request,*,model):
         "hook: {mode,event_ids,stake,open_question,next_pressure}; mode matches direction. "
         "When high/peak/echo drops to low/rising require earned_release {excerpt,cause,remaining_consequence}. "
         "If the draft cannot support the obligations, return no invented quotes: fail rather than fake evidence. "
-        "No player decision, new event or automatic approval.",
-        {"brief_hash":brief["hash"],"draft_hash":digest(draft),"brief":brief,"draft":draft})
+        "No player decision, new event or automatic approval."+
+        (" Private conditional arc opportunities are NOT facts or instructions to realize them. Use only if the actual approved draft supports the connection. Ignore unrealized, invalidated or unreconciled opportunities." if arc is not None else ""),
+        {"brief_hash":brief["hash"],"draft_hash":digest(draft),"brief":brief,"draft":draft,**plan_material})
     if (set(plan)!={"brief_hash","draft_hash","direction","continuity"}
         or plan.pop("brief_hash")!=brief["hash"] or plan.pop("draft_hash")!=digest(draft)):
         raise ValueError("Plan belongs to another brief or draft")
@@ -83,10 +89,11 @@ def propose(store,request,*,model):
     validate_continuity(plan["continuity"],brief["packet"]["continuity"],"\n".join(b["text"] for b in draft["blocks"]))
     if plan["direction"]["mode"]!=plan["continuity"]["hook"]["mode"]:raise ValueError("Plan mode mismatch")
     fresh=snapshot(store,request)
-    if fresh[0]!=row or fresh[-1]!=evidence:raise Conflict("Scene changed during planning")
+    if fresh[0]!=row or fresh[-1]!=evidence or guidance(store,context,expected_head=head)!=arc:raise Conflict("Scene or private arc changed during planning")
     packet={"scope":"synthetic","request":request,"evidence_hash":evidence["hash"],
         "brief_hash":brief["hash"],"draft_hash":digest(draft),"projection_hash":digest(p),"projection_version":3,"inputs":inputs,"plan":plan,
         "status":"plan_proposal","publication_allowed":False,"world_changed":False}
+    if arc is not None:packet["arc_guidance_hash"]=digest(arc)
     return {"packet":packet,"hash":digest(packet)}
 
 
@@ -101,6 +108,9 @@ def accept(store,request,proposal,*,profile):
         or p["publication_allowed"] is not False or p["world_changed"] is not False
         or p["evidence_hash"]!=evidence["hash"] or p["draft_hash"]!=digest(row["draft"])):
         raise Conflict("Planning proposal no longer matches pending scene")
+    from local_web.native_arc_catalog import guidance
+    arc=guidance(store,context,expected_head=previous["pair"]["sha256"] if previous else None)
+    if p.get("arc_guidance_hash")!=(digest(arc) if arc is not None else None):raise Conflict("Conditional arc guidance changed")
     version=p.get("projection_version",1)
     if type(version) is not int or version not in (1,2,3):raise ValueError("Unknown planning projection version")
     projection=project_for_planner(evidence,relevance=8 if version>=2 else 0,bounded_personal=version==3)
