@@ -120,19 +120,19 @@ async def propose(world, brief, *, scene, scope):
         "NONCANONICAL reviewed origin for a possible NEW individual. "
         "Only this event is evidence, not another character's hidden dossier: "
         +p["source"]["text"][:2500] + "\n"
-        "The established location ID is "+p["location_id"]+". "
+        +"The established location ID is "+p["location_id"]+". "
         +("The resolved native scene specifically requests a newcomer named "
           +p["preferred_name"]+"; retain this exact name. "
           if p["preferred_name"] else "")
-        "Existing names that must NOT be reused: "+", ".join(p["existing_names"][:100])+". "
-        "Generate an individual with a distinct concrete, feasible personal goal, "
-        "temperament, vulnerability, voice, and formative memories. "
-        "Attributes must include keys goal, memory_1, memory_2; "
-        "optional secret and wound describe the character's own inner life, "
-        "NOT established facts about other people or the player. "
-        "Never generate supernatural power, authority, wealth, verified lineage, "
-        "new political territory, changes to world history, or actions for the player. "
-        "This is a private suggestion, not an actual arrival or a canon event.")
+        +"Existing names that must NOT be reused: "+", ".join(p["existing_names"][:100])+". "
+        +"Generate an individual with a distinct concrete, feasible personal goal, "
+         "temperament, vulnerability, voice, and formative memories. "
+         "Attributes must include keys goal, memory_1, memory_2; "
+         "optional secret and wound describe the character's own inner life, "
+         "NOT established facts about other people or the player. "
+         "Never generate supernatural power, authority, wealth, verified lineage, "
+         "new political territory, changes to world history, or actions for the player. "
+         "This is a private suggestion, not an actual arrival or a canon event.")
     request = CharacterGenerationRequest(
         aspects=["name", "description", "attributes", "dialogue_instructions",
                  "example_dialogue"], name=p["preferred_name"], content=content, content_role="text",
