@@ -200,7 +200,22 @@ def verify_quality_publication(first_bundle,second_bundle):
                 "beats":[{"id":e["id"],"emphasis":"neutral"} for e in context["packet"]["turn"]["packet"]["consequences"]]}
             class SourcePlanner:
                 def sample_text(self,prompt,**kwargs):return json.dumps(source_plan)
-            def selector(ctx):return select_history(ctx,config,summaries=catalog.for_context(store,ctx))
+            # Make subprocess errors diagnosable for synthetic CI data only.
+            import subprocess
+            from unittest.mock import patch as fixture_patch
+            original_run=subprocess.run
+            def fixture_run(*args,**kwargs):
+                kwargs["stderr"]=subprocess.PIPE
+                try:return original_run(*args,**kwargs)
+                except subprocess.CalledProcessError as exc:
+                    raise AssertionError("Synthetic Talemate worker error: "+exc.stderr.decode("utf-8",errors="replace")[-5000:]) from exc
+            with fixture_patch("subprocess.run",side_effect=fixture_run):
+                selection=select_history(context,config,summaries=catalog.for_context(store,context))
+            from local_web.source_direction import propose as source_propose
+            assert source_propose(context,model=SourcePlanner(),history=selection)["history"]==selection
+            def selector(ctx):
+                assert ctx==context
+                return selection
             assert source_tick(store,{"fixture":"summary"},model_factory=SourcePlanner,history_selector=selector)=="ready"
             assert saved(store,request,context)["history"]["packet"]["method"]=="talemate-layered-v1"
             jobs.move(request,"approved","drafting")
