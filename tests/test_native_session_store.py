@@ -71,6 +71,30 @@ class NativePrivateStoreTests(unittest.TestCase):
         changed["sha256"]=_digest(changed["packet"])
         self.assertFalse(_same_native_checkpoint(changed,sealed))
 
+    def test_native_memory_source_text_is_immutable_but_duplicate_index_is_rebuilt(self):
+        import copy
+        from scripts.native_continuous import _native_restorable_data
+        bank={"stored_hashes":[hash(("secret memory",))],
+              "memory_bank":json.dumps({
+                  "text":{"0":"secret memory"},"embedding":{"0":[0.4,0.6]}})}
+        native={"entities":{"Oren":{
+            "components":{"context_components":{"__memory__":{"memory_bank":bank}}}}},
+            "game_masters":{"GM":{"components":{}}}}
+        original=copy.deepcopy(native)
+        old_process=copy.deepcopy(native)
+        old_process["entities"]["Oren"]["components"]["context_components"]["__memory__"]["memory_bank"]["stored_hashes"]=[123456]
+        self.assertEqual(_native_restorable_data(old_process),
+                         _native_restorable_data(native,check_rebuilt_hashes=True))
+        self.assertEqual(native,original)
+        changed=copy.deepcopy(native)
+        changed_bank=changed["entities"]["Oren"]["components"]["context_components"]["__memory__"]["memory_bank"]
+        changed_bank["memory_bank"]=json.dumps({
+            "text":{"0":"forged memory"},"embedding":{"0":[0.4,0.6]}})
+        self.assertNotEqual(_native_restorable_data(original),
+                            _native_restorable_data(changed))
+        with self.assertRaises(ValueError):
+            _native_restorable_data(changed,check_rebuilt_hashes=True)
+
     def test_locked_writer_and_pending_recovery(self):
         with s.locked(self.root) as root:
             self.assertIsNone(s.current(root))
