@@ -18,9 +18,14 @@ def _seal(p):
 
 
 def due_candidates(world, *, max_jump=60, limit=3):
-    """Pure *read-only* inspection of the original clock and authored timers."""
+    """Pure read-only deadline lookup (up to one world day).
+
+    Only the explicitly reviewed timer stage may move the clock, at most
+    60 minutes at once. Longer horizon is for preventing a journey from
+    skipping an earlier consequence, not for unreviewed fast-forward.
+    """
     from integrations.adventure_offscreen import _timed_location
-    if (type(max_jump) is not int or not 1<=max_jump<=60
+    if (type(max_jump) is not int or not 1<=max_jump<=1440
         or type(limit) is not int or not 1<=limit<=8):
         raise ValueError("Bounded native world clock opportunity required")
     with world.lock:
