@@ -36,6 +36,7 @@ class Store:
     def db(self):
         c=sqlite3.connect(self.path,timeout=10)
         c.row_factory=sqlite3.Row
+        c.create_function("fold",1,lambda text:(text or "").casefold(),deterministic=True)
         try:
             yield c
             c.commit()
@@ -129,3 +130,18 @@ class Store:
         channel(ch)
         with self.db() as c:
             return [dict(r) for r in c.execute("SELECT * FROM turns WHERE channel=? ORDER BY id",(ch,))]
+
+    def search(self,ch,query,before=None,limit=30):
+        """Whole local archive, including Russian case-insensitive search."""
+        channel(ch)
+        if not isinstance(query,str) or not query.strip() or len(query)>200:
+            raise ValueError("Invalid search text")
+        if type(limit) is not int or not 1<=limit<=100 or (before is not None and (type(before) is not int or before<1)):
+            raise ValueError("Invalid search page")
+        needle=query.strip().casefold()
+        sql="SELECT * FROM turns WHERE channel=? AND (instr(fold(user_text),?)>0 OR instr(fold(reply),?)>0)"
+        args=[ch,needle,needle]
+        if before is not None: sql+=" AND id<?"; args.append(before)
+        with self.db() as c:
+            rows=c.execute(sql+" ORDER BY id DESC LIMIT ?",[*args,limit+1]).fetchall()
+        return {"turns":[dict(r) for r in rows[:limit]],"has_more":len(rows)>limit}
