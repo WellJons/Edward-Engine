@@ -189,6 +189,7 @@ def verify_quality_queue(original):
     from local_web.jobs import Jobs
     from local_web.world_review import evidence as world_evidence,validate_report,RULES
     from local_web.world_review_queue import WorldQueue,tick as world_tick
+    from local_web.review_console import snapshot as review_snapshot,verify_export
     from local_web.native_quality import build_brief
     from local_web.quality_queue import QualityQueue
     from local_web.quality_worker import tick
@@ -233,7 +234,14 @@ def verify_quality_queue(original):
         assert world_tick(store,world_profile,model_factory=no_world_model)=="passed"
         assert jobs.current()["stage"]=="world_review"
         assert not list(bridge.glob("inbox/*.json"))
-        assert WorldQueue(store).accept(req,evidence_text=bundle["approval"]["packet"]["evidence"])==bundle["approval"]
+        package=review_snapshot(store,req)
+        assert package["packet"]["gate"]=="world" and package["packet"]["candidate"]==bundle["candidate"]
+        assert verify_export(store,package)==package["packet"]
+        assert WorldQueue(store).accept(req,evidence_text=bundle["approval"]["packet"]["evidence"],
+            expected_candidate=package["packet"]["candidate"]["sha256"],expected_report=package["packet"]["report"]["hash"])==bundle["approval"]
+        try:verify_export(store,package)
+        except Conflict:pass
+        else:raise AssertionError("Previous world review package remains acceptable")
         ctx=export_context(bundle["candidate"],bundle["approval"],base=None)
         config={"narrator":"astra","bridge":str(bridge)}
         try:jobs.move(req,"approved","drafting")
@@ -316,7 +324,13 @@ def verify_quality_queue(original):
         else:raise AssertionError("Stale planner proposal accepted")
         queue=QualityQueue(store)
         assert queue.current() is None
+        package=review_snapshot(store,req)
+        assert package["packet"]["gate"]=="plan" and package["packet"]["proposal"]==proposal
+        assert verify_export(store,package)==package["packet"]
         assert accept(store,req,proposal,profile=profile)==1
+        try:verify_export(store,package)
+        except Conflict:pass
+        else:raise AssertionError("Already accepted planner export remains acceptable")
         assert queue.enqueue(req,inputs,plan,profile)==1
         assert tick(store,{"fixture":"different"},model_factory=Critic)=="configuration_mismatch"
         assert not calls
@@ -358,6 +372,14 @@ def verify_quality_queue(original):
         assert len(calls)==2 and store.native_base() is None
         public=json.dumps(store.native_status())
         assert "PRIVATE_CRITIC_REASON" not in public and "original_draft" not in public
+        package=review_snapshot(store,req)
+        assert package["packet"]["gate"]=="narrative" and package["packet"]["draft"]==fixed
+        assert verify_export(store,package)==package["packet"]
+        tampered=copy.deepcopy(package);tampered["packet"]["draft"]["blocks"][0]["text"]="Changed"
+        tampered["hash"]=digest(tampered["packet"])
+        try:verify_export(store,tampered)
+        except Conflict:pass
+        else:raise AssertionError("Re-sealed changed review export accepted")
         r=queue.current()["report"]["proposal"]["packet"]
         judgment=plan|{"assessment":r["assessment"],"witness_performance":r["witness_performance"],
                        "reviewer":"fixture trusted approval, not real model qualification"}
