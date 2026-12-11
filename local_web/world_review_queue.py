@@ -183,7 +183,7 @@ def main():
     s=p.add_subparsers(dest="command",required=True)
     w=s.add_parser("run");w.add_argument("--model",required=True);w.add_argument("--once",action="store_true")
     x=s.add_parser("export");x.add_argument("--request",required=True);x.add_argument("--out",type=Path,required=True)
-    a=s.add_parser("accept");a.add_argument("--request",required=True);a.add_argument("--evidence",required=True)
+    a=s.add_parser("accept");a.add_argument("--request",required=True);a.add_argument("--evidence",required=True);a.add_argument("--boundary",choices=("continue_world","player_decision"))
     retry=s.add_parser("retry");retry.add_argument("--request",required=True);retry.add_argument("--candidate-hash",required=True);retry.add_argument("--reason",required=True)
     history=s.add_parser("history");history.add_argument("--request",required=True);history.add_argument("--out",type=Path,required=True)
     args=p.parse_args()
@@ -195,7 +195,7 @@ def main():
     if not store.world_review_required():p.error("World review mode required")
     queue=WorldQueue(store)
     if args.command=="accept":
-        queue.accept(args.request,evidence_text=args.evidence)
+        queue.accept(args.request,evidence_text=args.evidence,**({"boundary":args.boundary} if args.boundary is not None else {}))
         print("Trusted world approval stored. Narrator can proceed.");return
     if args.command=="retry":
         attempt=queue.retry(args.request,candidate_hash=args.candidate_hash,reason=args.reason)
