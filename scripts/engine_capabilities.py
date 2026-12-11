@@ -42,6 +42,9 @@ def main():
     m.add_argument("--allow-credit-use",action="store_true",required=True)
     t=sub.add_parser("stage-draft",help="Stage untrusted Python source in a new detached worktree without running it")
     t.add_argument("--file",required=True,type=Path);t.add_argument("--workspace",required=True,type=Path)
+    t=sub.add_parser("qualify-draft",help="Run fixed unit tests in an explicitly installed offline Docker sandbox")
+    t.add_argument("--file",required=True,type=Path);t.add_argument("--image",required=True)
+    t.add_argument("--out",required=True,type=Path);t.add_argument("--timeout",type=int,default=300)
     stage=sub.add_parser("stage-initiative",help="Run one existing adapter on a private fixture fork")
     for field in ("selection","base","world-hash","out"):
         stage.add_argument("--"+field,required=True)
@@ -65,17 +68,23 @@ def main():
     elif args.command=="request": result=request(args.need,scope="synthetic")
     elif args.command=="qualify":
         result=qualify(args.capability,scope="synthetic",python=args.python,timeout=args.timeout)
-    elif args.command in ("astra-draft","stage-draft"):
+    elif args.command in ("astra-draft","stage-draft","qualify-draft"):
         from integrations import engine_maintenance as maintenance
         from scripts.external_engines import ROOT
         source=args.discovery if args.command=="astra-draft" else args.file
-        extra=(args.out,args.bridge) if args.command=="astra-draft" else (args.workspace,)
+        extra=(args.out,args.bridge) if args.command=="astra-draft" else ((args.workspace,) if args.command=="stage-draft" else (args.out,))
         if any(path.resolve().is_relative_to(ROOT) for path in (source,*extra)):
             parser.error("Use private technical paths outside the running checkout")
         if source.stat().st_size>2*1024*1024:parser.error("Technical package exceeds size limit")
         packet=json.loads(source.read_text(encoding="utf-8-sig"))
         if args.command=="stage-draft":
             result=maintenance.stage(packet,args.workspace)
+        elif args.command=="qualify-draft":
+            if args.out.exists():parser.error("Use a new qualification report path")
+            from local_web.review_console import write_private
+            report=maintenance.qualify(packet,image=args.image,timeout=args.timeout)
+            write_private(args.out,report)
+            result={k:report["packet"][k] for k in ("status","draft_hash","unit_process_exit_zero","integration_verified","native_qualified","live_enabled")}
         else:
             if not 0<=args.timeout<=180:parser.error("timeout must be 0..180")
             if args.out.exists():parser.error("Use a new draft output path")
