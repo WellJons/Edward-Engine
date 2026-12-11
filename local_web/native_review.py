@@ -102,6 +102,9 @@ async def advance(store,*,scene_factory):
     row=Jobs(store).current()
     if not row:return "idle"
     if row["stage"]!="narrative_review":return row["stage"] or "queued"
+    previous=store.native_previous()
+    if store.quality_required() or (previous and "quality" in previous):
+        return "quality_review_required"
     try:
         await publish_exact(store,row["request_id"],scene_factory=scene_factory)
     except SemanticReviewRequired:return "semantic_review_required"
