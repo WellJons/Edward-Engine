@@ -1,4 +1,5 @@
 """Astra bridge is the AI surface for saved native Ed turns, not a world writer."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -90,12 +91,14 @@ class NativeAstraDurabilityTests(unittest.TestCase):
         with patch.object(runner,"_astra_pair",return_value=earlier):
             runner.astra_submit(self.root,"first","unused",client=self.client)
         self.assertEqual(2,len(self.client.sent))
-        prompt=[item[0] for item in self.client.sent.values()
-                if "style_feedback" in item[0]]
-        self.assertEqual(1,len(prompt))
-        self.assertIn("Не пересказывай случившееся",prompt[0])
-        self.assertIn("Не создавай неожиданные угрозы",prompt[0])
-        self.assertNotIn("hidden_npc_dossier",prompt[0])
+        prompts=[json.loads(item[0].rsplit("\\n",1)[-1])
+                 for item in self.client.sent.values()]
+        adapted=[view for view in prompts if "style_feedback" in view]
+        self.assertEqual(1,len(adapted))
+        prompt=json.dumps(adapted[0],ensure_ascii=False)
+        self.assertIn("Не пересказывай случившееся",prompt)
+        self.assertIn("Не создавай неожиданные угрозы",prompt)
+        self.assertNotIn("hidden_npc_dossier",prompt)
         self.assertFalse((self.root/"HEAD.json").exists())
 
     def test_immutable_draft_and_original_native_game_state_separated(self):
