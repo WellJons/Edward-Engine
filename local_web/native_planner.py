@@ -14,11 +14,13 @@ def snapshot(store,request):
     row=Jobs(store).current()
     if not row or row["request_id"]!=request or row["stage"]!="narrative_review":
         raise Conflict("Exact pending narrative required")
-    history=store.native_history()
-    previous=history[-1] if history else None
+    previous=store.native_previous()
+    head=previous["pair"]["sha256"] if previous else None
     context=export_context(row["candidate"],row["approval"],base=previous["pair"] if previous else None)
     world=row["candidate"]["packet"]["world"]
-    evidence=inventory(context,world,history)
+    from contextlib import closing
+    with closing(store.iter_native_history(expected_head=head)) as history:
+        evidence=inventory(context,world,history)
     return row,context,world,previous,evidence
 
 
