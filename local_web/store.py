@@ -395,6 +395,14 @@ class Store:
             for row in c.execute("SELECT private_json,bundle_digest FROM native_publications ORDER BY revision"):
                 yield unpack(c,row["private_json"],row["bundle_digest"])
 
+    def iter_native_quality(self,*,prior,expected_head):
+        """Director-only source receipts; no historical world reconstruction."""
+        from local_web.archive_storage import iter_quality
+        with self.db() as c:
+            c.execute("BEGIN")
+            if not self._native_enabled(c):raise Conflict("Native rehearsal not enabled")
+            yield from iter_quality(c,prior,expected_head=expected_head)
+
     def native_base(self):
         """Private local CLI only, never returned by HTTP."""
         previous=self.native_previous()
@@ -402,7 +410,7 @@ class Store:
 
     def native_publish(self,request_id,bundle):
         from local_web.native_publication import prepare_publication,encode
-        from local_web.archive_storage import pack,unpack
+        from local_web.archive_storage import pack,unpack,index_quality
         from hashlib import sha256
         # Idempotent exact replay, including after server crash. The public
         # status never includes hashes or private payloads.
@@ -450,6 +458,7 @@ class Store:
             c.execute("INSERT INTO world_reference VALUES(?,?,?,?)",(ref["revision"],ready["world"]["digest"],json.dumps(ref,ensure_ascii=False),stamp))
             stored=pack(c,ready["private_json"],ready["bundle_digest"])
             c.execute("INSERT INTO native_publications VALUES(?,?,?,?,?,?,?)",(ready["revision"],request_id,ready["pair_digest"],ready["bundle_digest"],ready["world"]["digest"],stored,stamp))
+            index_quality(c,bundle,ready["revision"],ready["pair_digest"],ready["bundle_digest"])
         return {"revision":ready["revision"],"canonical":False}
 
     @staticmethod
