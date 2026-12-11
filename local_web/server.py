@@ -15,6 +15,8 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlsplit,parse_qs
 from local_web.store import Store,Conflict
 from local_web.provider import generate
+from local_web.astra import AstraSandbox
+from providers.astra.client import ProviderPending
 
 STATIC=Path(__file__).with_name("static")
 ASSETS={"/":("index.html","text/html; charset=utf-8"),"/app.js":("app.js","text/javascript; charset=utf-8"),
@@ -42,8 +44,8 @@ def process_lock(path):
             else: fcntl.flock(f.fileno(),fcntl.LOCK_UN)
 
 class App:
-    def __init__(self,store,password,model=None):
-        self.store=store; self.password=password; self.model=model
+    def __init__(self,store,password,model=None,astra=None):
+        self.store=store; self.password=password; self.model=model; self.astra=astra
         self.token=secrets.token_urlsafe(32)
         self.stop=threading.Event(); self.wake=threading.Event()
         self.login_lock=threading.Lock(); self.login_times=[]
@@ -54,8 +56,26 @@ class App:
             if len(self.login_times)>=10: return False
             if isinstance(password,str) and hmac.compare_digest(password.encode(),self.password.encode()): return True
             self.login_times.append(t); return False
+    def provider_status(self):
+        if self.astra is not None:
+            return {"kind":"astra","label":"Astra","connection":self.astra.status(),"shared_context":True,"configured":True}
+        return {"kind":"ollama" if self.model else "none","label":self.model or "Не подключён",
+            "connection":"configured" if self.model else "offline","shared_context":False,"configured":bool(self.model)}
     def work(self):
         while not self.stop.is_set():
+            if self.astra is not None:
+                row=self.store.running()
+                if row is None and self.astra.status()=="ready": row=self.store.claim()
+                if row:
+                    try:
+                        reply=self.astra.advance(row,self.store.context(row["id"]))
+                        self.store.finish(row["id"],row["attempt"],reply=reply)
+                    except ProviderPending:
+                        pass # keep exact external request ID, never auto-retry
+                    except Exception:
+                        self.store.finish(row["id"],row["attempt"],error="Astra не завершила запрос. Проверьте мост; повторная отправка отключена.")
+                self.wake.wait(1); self.wake.clear()
+                continue
             if self.model:
                 row=self.store.claim()
                 if row:
@@ -123,14 +143,17 @@ class Handler(BaseHTTPRequestHandler):
             ch=q.get("channel",["chronicles"])[0]
             if u.path=="/api/status":
                 return self.respond(200,{"engine":"not_connected","sandbox_model":self.app.model,"canonical":False,
-                    "history":"sqlite","model_context":"bounded"})
+                    "history":"sqlite","model_context":"bounded","provider":self.app.provider_status()})
             if u.path=="/api/history":
                 return self.respond(200,self.app.store.page(ch,before=int(q["before"][0]) if "before" in q else None))
+            if u.path=="/api/overview": return self.respond(200,self.app.store.overview(ch))
+            if u.path=="/api/bookmarks": return self.respond(200,self.app.store.bookmarks(ch,before=int(q["before"][0]) if "before" in q else None))
             if u.path=="/api/search":
                 return self.respond(200,self.app.store.search(ch,q.get("q",[""])[0],
                     before=int(q["before"][0]) if "before" in q else None))
             if u.path=="/api/export":
-                return self.respond(200,{"channel":ch,"canonical":False,"turns":self.app.store.export(ch)})
+                return self.respond(200,{"channel":ch,"canonical":False,"turns":self.app.store.export(ch),"overview":self.app.store.overview(ch),
+                    "bookmarks":self.app.store.bookmark_ids(ch)})
             return self.respond(404,{"error":"Не найдено"})
         except (ValueError,KeyError): return self.respond(400,{"error":"Некорректный запрос"})
     def do_POST(self):
@@ -147,10 +170,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,{"ok":True},cookie="edward_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/")
             if self.path=="/api/send":
                 ch=data.get("channel")
-                if ch=="sandbox" and not self.app.model: return self.respond(409,{"error":"Запустите сервер с --model для песочницы"})
+                if ch=="sandbox" and not (self.app.model or self.app.astra): return self.respond(409,{"error":"Подключите Astra или Ollama для песочницы"})
                 row=self.app.store.send(ch,data.get("request_id"),data.get("text")); self.app.wake.set()
                 return self.respond(202,row)
+            if self.path=="/api/bookmark": return self.respond(200,self.app.store.bookmark(data.get("channel"),data.get("id"),data.get("enabled")))
+            if self.path=="/api/note": return self.respond(200,self.app.store.save_note(data.get("channel"),data.get("body"),data.get("revision")))
             if self.path=="/api/change":
+                if data.get("action")=="retry" and self.app.astra:
+                    return self.respond(409,{"error":"Повтор Astra отключён: внешний запрос нельзя воспроизводить автоматически"})
                 if data.get("channel")=="sandbox" and data.get("action")=="retry" and not self.app.model:
                     return self.respond(409,{"error":"Песочница выключена"})
                 row=self.app.store.change(data.get("channel"),data.get("id"),data.get("action")); self.app.wake.set()
@@ -164,7 +191,9 @@ def main():
     parser.add_argument("--lan",action="store_true",help="Trusted private IPv4 LAN, HTTP only")
     parser.add_argument("--port",type=int,default=8765)
     parser.add_argument("--data",type=Path,default=Path.home()/".edward-local")
-    parser.add_argument("--model",help="Exact installed Ollama model; sandbox only")
+    providers=parser.add_mutually_exclusive_group()
+    providers.add_argument("--model",help="Exact installed Ollama model; sandbox only")
+    providers.add_argument("--astra-bridge",type=Path,help="Existing shared Astra bridge directory; synthetic sandbox only")
     a=parser.parse_args()
     if not 1024<=a.port<=65535: parser.error("Choose port 1024–65535")
     if a.data.resolve().is_relative_to(Path(__file__).resolve().parents[1]): parser.error("Keep private data outside repository")
@@ -172,14 +201,20 @@ def main():
     if len(password)<12: parser.error("Password must contain at least 12 characters")
     if a.model and (not a.model.strip() or len(a.model)>200): parser.error("Invalid model name")
     with process_lock(a.data/"server.lock"):
-        store=Store(a.data/"chat.sqlite3"); store.recover()
-        app=App(store,password,a.model)
+        store=Store(a.data/"chat.sqlite3")
+        astra=AstraSandbox(a.astra_bridge) if a.astra_bridge else None
+        if astra:
+            store.bind_provider("astra:"+str(astra.root))
+            print("Astra: общий контекст; возможен расход кредитов. Используйте отдельный чат без разрешений на инструменты.")
+        elif a.model: store.bind_provider("ollama:"+a.model)
+        store.recover(preserve_running=bool(astra) or not a.model)
+        app=App(store,password,a.model,astra)
         server=ThreadingHTTPServer(("0.0.0.0" if a.lan else "127.0.0.1",a.port),Handler)
         server.app=app; server.lan=a.lan
         worker=threading.Thread(target=app.work,daemon=True); worker.start()
         print(f"Хроники Эдварда: http://127.0.0.1:{a.port}")
         if a.lan: print(f"LAN: http://<IPv4 компьютера>:{a.port} — только доверенная сеть, без HTTPS.")
-        print("Основной чат: очередь режиссёра, канон не подключён. Песочница: "+(a.model or "выключена"))
+        print("Основной чат: очередь режиссёра, канон не подключён. Песочница: "+("Astra" if astra else a.model or "выключена"))
         try: server.serve_forever()
         except KeyboardInterrupt: pass
         finally:
