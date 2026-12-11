@@ -100,7 +100,8 @@ def accept(store,request,proposal,*,profile):
     inputs=validate_inputs(p["inputs"],evidence)
     if build_brief(context,world,inputs,previous=previous)["hash"]!=p["brief_hash"]:
         raise ValueError("Changed planning brief")
-    return QualityQueue(store).enqueue(request,inputs,p["plan"],profile)
+    return QualityQueue(store).enqueue(request,inputs,p["plan"],profile,
+        expected_draft=p["draft_hash"],expected_brief=p["brief_hash"])
 
 
 def main():
