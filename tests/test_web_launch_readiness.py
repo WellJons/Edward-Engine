@@ -131,3 +131,55 @@ class AutoPlanTests(unittest.TestCase):
                 auto_plan_profile=self.critic),"changed")
         self.assertIsNone(QualityQueue(self.store).current())
         self.assertIsNone(self.store.native_base())
+
+
+class LocalModelWorldProposalTests(unittest.TestCase):
+    def setUp(self):
+        self.profile={"mode":"local_ollama","endpoint":"http://127.0.0.1:11434",
+            "model":"world:latest","model_digest":"a"*64,"embedding_model":"embed:latest",
+            "embedding_digest":"b"*64}
+        self.world={"packet":{"diagnostic_model_mode":"local_ollama",
+            "diagnostic_model_profile":self.profile},"sha256":"old"}
+        self.old={"world":self.world,"turns":[{"packet":{"action":{},"boundary":"continue_world"}}]}
+        self.base={"fixture":"paired"}
+    def test_exact_profile_and_native_factory_forwarded(self):
+        from scripts.native_turn import propose_world
+        candidate={"packet":{"world":{"sha256":"new"}}}
+        with patch("scripts.native_turn.validate_session",return_value=self.old), \
+             patch("integrations.concordia_local.installed_profile",return_value=self.profile) as installed, \
+             patch("integrations.concordia_local.factories",return_value=(lambda _: "model",lambda _: "embedder")), \
+             patch("scripts.native_turn.factory",return_value="native") as factory, \
+             patch("integrations.adventure_agenda.stage_next",return_value={"packet":{
+                 "kind":"local_initiative","result":{"candidate":candidate}}}) as stage, \
+             patch("integrations.adventure_turn_review.stage_world_turn",return_value="review pending") as review:
+            self.assertEqual(propose_world(base=self.base,model_name="world",embedding_model="embed"),"review pending")
+            self.assertEqual(installed.call_count,2)
+            self.assertEqual(stage.call_args.kwargs["local_profile"],self.profile)
+            self.assertEqual(stage.call_args.kwargs["factory"](),"native")
+            factory.assert_called_once_with([],model="model",embedder="embedder")
+            review.assert_called_once_with(candidate["packet"]["world"],base=self.base,scope="synthetic",preparation=None)
+
+    def test_reject_mismatch_player_decision_and_changed_model(self):
+        from scripts.native_turn import propose_world
+        with patch("scripts.native_turn.validate_session",return_value=self.old), \
+             patch("integrations.concordia_local.installed_profile",return_value=self.profile|{"model_digest":"c"*64}), \
+             patch("integrations.adventure_agenda.stage_next") as stage:
+            with self.assertRaisesRegex(ValueError,"artifacts differ"):
+                propose_world(base=self.base,model_name="world",embedding_model="embed")
+            stage.assert_not_called()
+        self.old["turns"][-1]["packet"]["boundary"]="player_decision"
+        with patch("scripts.native_turn.validate_session",return_value=self.old), \
+             patch("integrations.concordia_local.installed_profile",return_value=self.profile), \
+             patch("integrations.adventure_agenda.stage_next") as stage:
+            with self.assertRaisesRegex(ValueError,"player decision"):
+                propose_world(base=self.base,model_name="world",embedding_model="embed")
+            stage.assert_not_called()
+        self.old["turns"][-1]["packet"]["boundary"]="continue_world"
+        with patch("scripts.native_turn.validate_session",return_value=self.old), \
+             patch("integrations.concordia_local.installed_profile",side_effect=[self.profile,self.profile|{"model_digest":"c"*64}]), \
+             patch("integrations.concordia_local.factories",return_value=(None,None)), \
+             patch("integrations.adventure_agenda.stage_next",return_value={"packet":{}}), \
+             patch("integrations.adventure_turn_review.stage_world_turn") as review:
+            with self.assertRaisesRegex(ValueError,"changed during"):
+                propose_world(base=self.base,model_name="world",embedding_model="embed")
+            review.assert_not_called()
