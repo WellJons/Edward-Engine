@@ -69,6 +69,11 @@ def material(context,receipt):
     if "summaries" in p:
         catalog={r["hash"]:r["packet"] for r in p["summary_catalog"]}
         result["summaries"]=[{k:catalog[h][k] for k in ("first","last","text","level")} for h in p["summaries"]]
+        represented={r["id"] for key in ("recent","recalled") for r in p[key]}
+        for t in checked_context(context)["prior"]:
+            if any(s["first"]<=t["packet"]["revision"]<=s["last"] for s in result["summaries"]):
+                represented.update(e["id"] for e in [t["packet"]["action"],*t["packet"]["consequences"]])
+        result["represented_sources"]=len(represented)
     return result
 
 async def select(context,*,scene,workspace,embedding_function=None,budget=MAX_TOKENS,summaries=None):
@@ -86,6 +91,15 @@ async def select(context,*,scene,workspace,embedding_function=None,budget=MAX_TO
     scene._agent_settings_opted_out=True
     populate_history(scene,p["prior"])
     by_message={m.id:m for m in scene.history}
+    recall_budget=min(768,budget//3) if embedding_function is not None else 0
+    recall_items=[]
+    if recall_budget and prior:
+        # Keep the existing native disposable index exact-source-only.
+        # Reviewed summaries are selected by native history, not indexed
+        # as if they were another original event.
+        from integrations.adventure_narrative_recall import recall
+        recall_items=await recall(scene,p["turn"],workspace=workspace,
+            embedding_function=embedding_function,max_tokens=recall_budget)
     mounted={}
     if summaries is not None:
         from integrations.adventure_reviewed_summaries import mount
@@ -95,8 +109,8 @@ async def select(context,*,scene,workspace,embedding_function=None,budget=MAX_TO
     # no generated summaries or unrelated author/director context.
     policy=HistorySelectionPolicy(best_fit=True,min_dialogue=0,max_dialogue=250,
         dialogue_ratio=100,summary_detail_ratio=0,enforce_boundary=False,
-        layered_history_available=bool(mounted),assured_dialogue_num=0)
-    recall_budget=min(768,budget//3) if embedding_function is not None else 0
+        layered_history_available=bool(mounted),assured_dialogue_num=0,
+        summary_boundary=max((r["end"] for r in scene.archived_history),default=0))
     result=select_character_history(scene,viewer,budget=budget-recall_budget,policy=policy)
     if result.overflow_tokens or result.total_tokens>budget-recall_budget:
         raise ValueError("Native selector exceeded exact history budget")
@@ -120,11 +134,9 @@ async def select(context,*,scene,workspace,embedding_function=None,budget=MAX_TO
         r=reference(e.message_id)
         if r is not None:recent.append(r)
     recalled=[]
-    if recall_budget and prior:
-        from integrations.adventure_narrative_recall import recall
+    if recall_items:
         used={r["id"] for r in recent}
-        for item in await recall(scene,p["turn"],workspace=workspace,
-                                 embedding_function=embedding_function,max_tokens=recall_budget):
+        for item in recall_items:
             r=reference(item["message_id"])
             if r is None or r["id"]!=item["entry_id"] or r["hash"]!=item["source_hash"]:
                 raise ValueError("Native recall source identity differs")
