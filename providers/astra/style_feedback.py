@@ -69,7 +69,7 @@ def feedback(*,request,pair_sha256,rating,chosen):
 
 
 def aggregate(root):
-    """Bounded, deterministic feedback from independently approved scenes."""
+    """Bounded ratings of source-bound drafts; positive ratings need approval."""
     from core import native_session_store as store
     root=store._safe_root(root)
     directory=root/"astra"
