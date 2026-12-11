@@ -67,3 +67,17 @@ class ArchiveStorageTests(unittest.TestCase):
             with self.c:pack(self.c,raw2,hash_text(raw2))
         self.assertEqual(unpack(self.c,packed,h),bundle(1))
         self.assertEqual(audit_index(self.c)["indexed_turns"],1)
+
+
+    def test_long_archive_indexes_once_and_preserves_old_exact_sources(self):
+        for end in (1,256,513):
+            b=bundle(end)
+            # Simulate the bounded active scene, not a second world engine.
+            b["pair"]["packet"]["native_scene"]["history"]=b["pair"]["packet"]["native_scene"]["history"][(end-1)//256*256:]
+            raw=encode(b);h=hash_text(raw)
+            stored=pack(self.c,raw,h)
+            self.assertEqual(unpack(self.c,stored,h),b)
+            self.assertEqual(self.c.execute("SELECT COUNT(*) FROM native_archive_turns").fetchone()[0],end)
+        self.assertEqual(source(self.c,2)["entry"],turn(1)["packet"]["consequences"][0])
+        self.assertEqual(source(self.c,1026)["entry"],turn(513)["packet"]["consequences"][0])
+        self.assertEqual(audit_index(self.c)["indexed_events"],1026)
