@@ -6,6 +6,9 @@ on:
     paths:
       - 'local_web/native_*.py'
       - 'local_web/quality_*.py'
+      - local_web/director_evidence.py
+      - local_web/planner_queue.py
+      - tests/test_director_evidence.py
       - local_web/astra_narrator.py
       - local_web/launch.py
       - 'integrations/adventure_scene_quality.py'
