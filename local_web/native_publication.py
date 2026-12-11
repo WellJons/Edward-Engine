@@ -13,7 +13,7 @@ def encode(value):
 
 def prepare_publication(bundle,*,base,action,previous=None):
     from integrations.adventure_turn_review import validate_approval
-    from integrations.adventure_talemate_checkpoint import validate_session
+    from integrations.adventure_talemate_checkpoint import validate_session,validate_segment_extension
     from integrations.adventure_talemate_scene import approved_readout
     required={"candidate","approval","pair","narrative","reference"}
     if not isinstance(bundle,dict) or not required<=set(bundle) or set(bundle)-required-{"quality"}:
@@ -24,7 +24,7 @@ def prepare_publication(bundle,*,base,action,previous=None):
         raise ValueError("Private rehearsal bundle exceeds supported size")
     candidate,approval,pair=(bundle[k] for k in ("candidate","approval","pair"))
     checked=validate_approval(candidate,approval,base)
-    data=validate_session(pair)
+    data=validate_segment_extension(pair,base)
     old=validate_session(base)["turns"] if base is not None else []
     if (data["world"]!=candidate["packet"]["world"]
         or data["turns"]!=[*old,checked["turn"]]
