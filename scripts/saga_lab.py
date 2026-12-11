@@ -18,7 +18,10 @@ from scripts.saga_world_qualification import CASES as WORLD_CASES,run as run_wor
 
 CODE_PATHS=(
     "scripts/saga_lab.py","scripts/saga_qualification.py","scripts/saga_world_qualification.py",
-    "scripts/native_turn.py","scripts/native_session_rehearsal.py",
+    "scripts/native_turn.py","scripts/native_session_rehearsal.py","scripts/native_session.py",
+    "integrations/adventure_checkpoint.py","integrations/adventure_talemate_checkpoint.py",
+    "integrations/adventure_narrative_context.py","integrations/adventure_talemate_scene.py",
+    "core/turns.py","core/direction.py","core/continuity.py","providers/astra/client.py",
     "integrations/adventure_scene_quality.py","integrations/adventure_emotions.py",
     "integrations/adventure_turn_review.py","integrations/concordia_local.py",
     "local_web/world_review.py","local_web/source_direction.py","local_web/astra_narrator.py",
