@@ -47,6 +47,33 @@ class LaunchReadinessTests(unittest.TestCase):
             self.assertIn("--auto-plan-critic",planner_command(a))
             self.assertEqual(planner_command(a)[planner_command(a).index("--auto-plan-critic")+1],"critic")
 
+    def test_second_critic_preflight_rejects_alias_of_another_model(self):
+        from local_web.launch import delegated_command
+        with tempfile.TemporaryDirectory() as folder:
+            a=self.config(folder);a.final_review_model="final"
+            profiles=[{"model_digest":x*64} for x in ("a","b","c","d","c")]
+            with patch("local_web.launch.preflight_local"), \
+                 patch("local_web.launch.subprocess.run") as run, \
+                 patch("providers.astra.client.AstraClient.bridge_health",return_value={"status":"connected"}):
+                run.return_value.stdout=json.dumps(profiles)
+                with self.assertRaisesRegex(ValueError,"distinct installed model"):
+                    preflight(a)
+                profiles[-1]={"model_digest":"e"*64}
+                run.return_value.stdout=json.dumps(profiles)
+                preflight(a)
+            cmd=delegated_command(a)
+            self.assertEqual(cmd[0],str(a.history_python))
+            self.assertIn("--allow-synthetic-publication",cmd)
+            self.assertIn("final",cmd)
+
+    def test_invalid_delegated_final_configuration_stops_before_preflight(self):
+        with tempfile.TemporaryDirectory() as folder:
+            py=Path(folder)/"python";py.touch()
+            with patch("sys.argv",["launch","--fixture","--quality","--final-review-model","final","--concordia-python",str(py)]), \
+                 patch("local_web.launch.preflight") as check:
+                with self.assertRaises(SystemExit):main()
+                check.assert_not_called()
+
     def test_check_does_not_open_store_or_prompt_password(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
