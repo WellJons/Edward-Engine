@@ -79,25 +79,45 @@ def _reviewed_log_turn(log,*,viewer,minute,revision,run_id,action_id,reviewed_ha
     return envelope
 
 
+def source_entries(packet):
+    """Exact source events, with no synthetic player entry for world turns."""
+    return ([packet["action"]] if packet["action"] is not None else [])+packet["consequences"]
+
+
+def action_text(packet):
+    return packet["action"]["text"] if packet["action"] is not None else None
+
+
+def first_source_id(packet):
+    return source_entries(packet)[0]["id"]
+
+
 def checked_turn(envelope):
     if (not isinstance(envelope,dict) or set(envelope)!={"packet","hash"}
         or digest(envelope["packet"])!=envelope["hash"]):
         raise ValueError("Turn handoff changed")
     p=envelope["packet"]
-    if (set(p)!={"scope","run_id","viewer","minute","revision","action","consequences"}
+    autonomous=p.get("action") is None
+    keys={"scope","run_id","viewer","minute","revision","action","consequences"}
+    if (set(p)!=(keys|{"boundary"} if autonomous else keys)
         or p["scope"]!="synthetic" or not isinstance(p["run_id"],str) or not _ID.fullmatch(p["run_id"])
         or type(p["revision"]) is not int or p["revision"]<1
         or type(p["minute"]) is not int or p["minute"]<0):
         raise ValueError("Invalid scene handoff")
-    a=_entry(p["action"])
-    if a!=p["action"] or a["kind"]!="player_action" or a["actor"]!=p["viewer"]:
-        raise ValueError("Player action identity mismatch")
+    if autonomous:
+        if p["boundary"] not in ("continue_world","player_decision"):
+            raise ValueError("Unsupported autonomous control boundary")
+    else:
+        a=_entry(p["action"])
+        if a!=p["action"] or a["kind"]!="player_action" or a["actor"]!=p["viewer"]:
+            raise ValueError("Player action identity mismatch")
     if not isinstance(p["consequences"],list) or not 1<=len(p["consequences"])<=32:
         raise ValueError("Invalid consequences")
-    last=a["id"]
+    last=0 if autonomous else a["id"]
     for raw in p["consequences"]:
         e=_entry(raw)
-        if e!=raw or e["kind"] not in _KINDS or e["id"]<=last:
+        if (e!=raw or e["kind"] not in _KINDS or e["id"]<=last
+            or (autonomous and (e["kind"]=="arrival" or e["actor"]==p["viewer"]))):
             raise ValueError("Invalid reviewed consequence order")
         last=e["id"]
     return p
@@ -136,7 +156,7 @@ async def draft_turn(envelope, *, narrator, isolated_scene, scope, on_source=Non
     if isolated_scene.history:
         raise RuntimeError("Narrator unexpectedly changed history")
     return {"scope":scope,"run_id":p["run_id"],"revision":p["revision"],
-            "context_hash":envelope["hash"],"player_action":p["action"]["text"],
+            "context_hash":envelope["hash"],"player_action":action_text(p),
             "blocks":blocks,"status":"needs_review","world_changed":False,
             "history_committed":False}
 
@@ -158,7 +178,7 @@ def review_draft(envelope,draft,*,reviewed_hash,evidence,scope):
         or digest(draft)!=reviewed_hash
         or draft["scope"]!=scope or draft["run_id"]!=p["run_id"]
         or draft["revision"]!=p["revision"] or draft["context_hash"]!=envelope["hash"]
-        or draft["player_action"]!=p["action"]["text"]
+        or draft["player_action"]!=action_text(p)
         or draft["status"]!="needs_review" or draft["world_changed"] is not False
         or draft["history_committed"] is not False
         or not isinstance(draft["blocks"],list) or len(draft["blocks"])!=len(p["consequences"])):
@@ -167,7 +187,7 @@ def review_draft(envelope,draft,*,reviewed_hash,evidence,scope):
         sources=draft["recalled_sources"]
         if ("history_hash" not in draft or not isinstance(sources,list) or len(sources)>8
             or any(not isinstance(s,dict) or set(s)!={"entry_id","source_hash"}
-                   or type(s["entry_id"]) is not int or not 1<=s["entry_id"]<p["action"]["id"]
+                   or type(s["entry_id"]) is not int or not 1<=s["entry_id"]<first_source_id(p)
                    or not isinstance(s["source_hash"],str) or not re.fullmatch(r"[a-f0-9]{64}",s["source_hash"])
                    for s in sources)
             or len({s["entry_id"] for s in sources})!=len(sources)):
@@ -204,7 +224,7 @@ def approved_readout(pair,receipt):
         raise ValueError("Narrative history does not match approved prior turns")
     if "recalled_sources" in r["draft"]:
         known={e["id"]:digest(e) for t in data["turns"][:-1]
-               for e in [t["packet"]["action"],*t["packet"]["consequences"]]}
+               for e in source_entries(t["packet"])}
         if any(known.get(s["entry_id"])!=s["source_hash"] for s in r["draft"]["recalled_sources"]):
             raise ValueError("Recall source absent from approved history")
     return {"scope":"synthetic","status":"approved_readout","pair_sha256":pair["sha256"],
