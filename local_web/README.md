@@ -1267,3 +1267,73 @@ old brass hinge recalled by original Chroma and selected into Astra
 prompt, changed source hashes rejected. 47e53945 exposed interpreter
 symlink issue in actual separate worker; fixed in 4eed0c5b/e86acade.
 Final full queue/restart + subprocess tests pending at 997e82b3.
+
+
+## 0.19 — reviewed native summary layers and delivered-report handoff
+
+0.18 final CI 997e82b3: Engine/browser/native success.
+
+Add `--history-layered` to the 0.18 **fresh strict rehearsal** launch
+to opt in to original Talemate summary_inputs, source perspectives,
+summary_coverage and select_character_history. Two levels: reviewed
+completed source spans, then reviewed contiguous child summaries.
+The selector chooses a mixture of raw recent history, reviewed
+summaries and optional exact-source semantic recall within its existing
+budget. No generated summary is accepted automatically. Each summary
+is tied to viewer, run, revision range and exact source hash, with
+explicit trusted review. No access to other NPC perspectives. Coverage
+counts describe represented sources, not proof every detail survives
+compression. The original source archive remains unchanged.
+
+For a stopped synthetic timeline with this option enabled, export
+an older completed span (leave latest published turn raw):
+
+```powershell
+python -m local_web.review_console --data "$HOME/.edward-native-history" summary-source --first 1 --last 12 --out "$HOME/edward-private/span-1.json"
+```
+
+Only after inspecting all sources and preparing a faithful summary in
+a separate private text file:
+
+```powershell
+python -m local_web.review_console --data "$HOME/.edward-native-history" summary-accept --file "$HOME/edward-private/span-1.json" --text-file "$HOME/edward-private/span-1.txt" --reviewer "trusted director" --evidence "Reviewed exact source text, preserved relevant facts and uncertainty." --attest-reviewed
+```
+
+For a parent span, pass `--child HASH` for each already reviewed contiguous
+child in order when exporting. Maximum 64 records, two levels, 256 turns
+per span. Catalog is append-only, private, cannot be edited mid-turn;
+stale head/catalog review exports are rejected. Plans retain exact
+catalog snapshots. Full archive audit validates catalog; verified backup
+includes it. No model downloads or inference for selection itself.
+Separate selector process uses native chat projection without loading
+an unrelated summarizer agent. Legacy history settings remain unchanged.
+
+Private delivered-report rehearsal: with the original fixture Concordia
+environment and a stopped published web head:
+
+```powershell
+python -m local_web.review_console --data "$HOME/.edward-native-history" notice-source --actor Tarin --out "$HOME/edward-private/tarin-notices.json"
+```
+
+Optional `--session` is an exact reviewed detached continuation package.
+The existing native checkpoint/agenda restores original Transport
+state; only reports actually retained for the mapped recipient are
+exported. Pending/lost reports are not knowledge. The adapter
+local_web.native_notice.mount uses existing native import_disclosure,
+requiring explicit attestation and exact actor/head/world/branch.
+Report content remains an attributed claim, not established fact.
+This is a detached, fixture-only path. It does not publish an NPC-only
+turn or automatically add private reports to the ordinary narrator
+context. Full recipient receipt history beyond the 32 retained reports
+is not implemented. Do not send private notice exports to Astra.
+
+CI: 5c8e5bdd Engine/native success for actual native layered selection
+and audience denial. 47bf27ad Engine success for catalog and exact
+coverage regressions. Extended strict two-turn worker test identified
+a real nonempty-history defect: Scene.conversation_format requested
+an uninstantiated summarizer agent. Fixed at 26b64fe5, full native
+repeat including web continuation notice arrival and independent
+Talemate recipient restore pending. No real model or canon qualification.
+Remaining: publish autonomous turns in ordinary history, automatically
+propose/review summaries with qualified local model, complete delivered
+knowledge lifecycle and integration of remaining native world adapters.
