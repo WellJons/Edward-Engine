@@ -15,6 +15,29 @@ class NativePrivateStoreTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root=Path(self.temp.name)/"one_session"
 
+    def test_only_host_model_metadata_is_excluded_from_original_restoration(self):
+        from integrations.adventure_checkpoint import _digest
+        from scripts.native_continuous import _same_native_checkpoint
+        import copy
+        authoritative={"schema":1,"scope":"synthetic","minute":11,
+                       "resource_stock":{"grain":7},
+                       "native_world":{"npcs":["Oren"]}}
+        original={"packet":copy.deepcopy(authoritative),
+                  "sha256":_digest(authoritative)}
+        sealed=copy.deepcopy(original)
+        sealed["packet"].update(diagnostic_model_mode="fixture",
+                                diagnostic_model_profile={"mode":"fixture"})
+        sealed["sha256"]=_digest(sealed["packet"])
+        self.assertTrue(_same_native_checkpoint(original,sealed))
+        changed=copy.deepcopy(original)
+        changed["packet"]["resource_stock"]["grain"]=8
+        changed["sha256"]=_digest(changed["packet"])
+        self.assertFalse(_same_native_checkpoint(changed,sealed))
+        changed=copy.deepcopy(original)
+        changed["packet"]["native_world"]["npcs"].append("Forged NPC")
+        changed["sha256"]=_digest(changed["packet"])
+        self.assertFalse(_same_native_checkpoint(changed,sealed))
+
     def test_locked_writer_and_pending_recovery(self):
         with s.locked(self.root) as root:
             self.assertIsNone(s.current(root))
