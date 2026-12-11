@@ -4,7 +4,7 @@ import sys
 import types
 import unittest
 from unittest.mock import patch
-from integrations.concordia_local import _text,_choice,NPC_TOKEN_LIMIT,CHOICE_ATTEMPTS
+from integrations.concordia_local import _text,_choice,_timings,NPC_TOKEN_LIMIT,CHOICE_ATTEMPTS
 
 class FakeClient:
     def __init__(self,*responses):self.responses=list(responses);self.calls=[]
@@ -15,6 +15,12 @@ class FakeClient:
 class BoundedNativeModelTests(unittest.TestCase):
     def text(self,client,**kw):
         return _text(client,"qwen3:4b","system","NPC prompt",**({"max_tokens":5000,"terminators":["\n"],"temperature":.5,"top_p":.95,"top_k":64,"seed":7}|kw))
+    def test_metrics_never_include_content(self):
+        events=[]
+        _timings({"total_duration":2500000000,"load_duration":1000000000,"eval_count":42,"response":"private","embeddings":[[1]],"prompt_eval_count":True},"chat",events.append)
+        self.assertEqual(events,["chat provider total_duration=2.500s load_duration=1.000s eval_count=42"])
+        self.assertEqual(self.text(FakeClient("answer"),telemetry=events.append),"answer")
+        self.assertEqual(events[-1],"chat provider ")
     def test_limit_no_think_seed_and_stop(self):
         client=FakeClient("NPC action")
         self.assertEqual(self.text(client),"NPC action")
