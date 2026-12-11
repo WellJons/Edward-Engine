@@ -21,6 +21,7 @@ class NativeReviewedWorldPreludeTests(unittest.TestCase):
             sim=parent[0]
             sim.roster.rehydrate_from_cold("Oren",target_tier=NpcTier.WARM)
             base=snapshot(parent)
+            original_ledger=copy.deepcopy(sim.ledger.to_dict())
             agenda=discover(base,boundary="continue_world",scope="synthetic")
             matched=[x for x in agenda["packet"]["options"]
                      if x["kind"]=="remote_initiative" and x["args"]["actor"]=="Oren"]
@@ -40,7 +41,10 @@ class NativeReviewedWorldPreludeTests(unittest.TestCase):
                 evidence="Native remote actor operated on a private fork, no direct Ed observations.",
                 scope="synthetic")
             self.assertEqual([],receipt["packet"]["visible"])
-            self.assertEqual(base,snapshot(parent))
+            # Native Deep Time increments its diagnostic checkpoint_counter
+            # merely when snapshotting; compare original GAME state instead.
+            self.assertEqual(original_ledger,sim.ledger.to_dict())
+            self.assertEqual(0,sim.player_steps_completed)
             # The next REAL human action is the first player action after
             # this offscreen state, without a fabricated wait instruction.
             action="Inspect the ferry gate."
