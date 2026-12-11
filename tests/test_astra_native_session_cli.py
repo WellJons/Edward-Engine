@@ -1,0 +1,87 @@
+"""Astra bridge is the AI surface for saved native Ed turns, not a world writer."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from core.turns import digest
+from providers.astra.client import ProviderPending
+from tests.test_astra_native_scene import FakeAstra,fixture_pair
+from scripts import native_continuous as runner
+
+
+class NativeAstraDurabilityTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name)/"native-runtime"
+        self.pair=fixture_pair(two=True)
+        self.client=FakeAstra()
+        self.validate=patch(
+            "integrations.adventure_talemate_checkpoint.validate_session",
+            side_effect=lambda pair:pair["packet"])
+        self.validate.start()
+        self.addCleanup(self.validate.stop)
+        self.pair_patch=patch.object(runner,"_astra_pair",return_value=self.pair)
+        self.pair_patch.start()
+        self.addCleanup(self.pair_patch.stop)
+
+    def fake_reply(self):
+        p=self.pair["packet"]["turns"][-1]
+        return {"turn_hash":p["hash"],"blocks":[
+            {"id":4,"text":"У переправы капитан наблюдает за берегом."},
+            {"id":5,"text":"— I am the captain. — Oren."}]}
+
+    def test_submit_collect_review_and_readout_with_resume(self):
+        report=runner.astra_submit(self.root,"second","unused",client=self.client)
+        self.assertEqual("queued",report["state"])
+        pending=runner.astra_collect(self.root,"second","unused",client=self.client)
+        self.assertEqual("astra_pending",pending["status"])
+        self.assertFalse(pending["publication_allowed"])
+        self.client.response=self.fake_reply()
+        collected=runner.astra_collect(self.root,"second","unused",client=self.client)
+        self.assertEqual("needs_independent_review",collected["status"])
+        self.assertEqual(collected,runner.astra_collect(self.root,"second","unused",
+                                                       client=self.client))
+        preview=runner.astra_preview(self.root,"second")
+        self.assertEqual("unreviewed_operator_preview",preview["status"])
+        self.assertEqual(collected["draft_hash"],preview["draft_hash"])
+        with self.assertRaises(ValueError):
+            runner.astra_readout(self.root,"second")
+        with self.assertRaises(ValueError):
+            runner.astra_approve(self.root,"second",
+                reviewed_hash="b"*64,
+                evidence="I read every scene and verified that Ed decides for himself.")
+        published=runner.astra_approve(self.root,"second",
+            reviewed_hash=collected["draft_hash"],
+            evidence="Independent operator verified all events, source speech and Ed autonomy.")
+        self.assertEqual("approved_readout",published["status"])
+        self.assertEqual(published,runner.astra_readout(self.root,"second"))
+        self.assertEqual(published,runner.astra_approve(self.root,"second",
+            reviewed_hash=collected["draft_hash"],
+            evidence="Independent operator verified all events, source speech and Ed autonomy."))
+        with self.assertRaises(ValueError):
+            runner.astra_approve(self.root,"second",
+                reviewed_hash=collected["draft_hash"],
+                evidence="A different operator approved a new unrelated draft without evidence.")
+        self.assertEqual(1,len(self.client.sent))
+
+    def test_immutable_draft_and_original_native_game_state_separated(self):
+        self.client.response=self.fake_reply()
+        runner.astra_submit(self.root,"second","unused",client=self.client)
+        runner.astra_collect(self.root,"second","unused",client=self.client)
+        from providers.astra.native_scene import request_id
+        ident=request_id(self.pair)
+        path=self.root/"astra"/(ident+".draft.json")
+        self.assertTrue(path.is_file())
+        original=path.read_text(encoding="utf-8")
+        self.client.response={"turn_hash":"tampered","blocks":[]}
+        runner.astra_collect(self.root,"second","unused",client=self.client)
+        self.assertEqual(original,path.read_text(encoding="utf-8"))
+        self.assertFalse((self.root/"HEAD.json").exists())
+        self.assertEqual([],list((self.root/"commits").iterdir()))
+        self.assertEqual([],list((self.root/"pairs").iterdir()))
+
+
+if __name__=="__main__":
+    unittest.main()
