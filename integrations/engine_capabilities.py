@@ -60,7 +60,7 @@ _QUALIFY={
 }
 NEEDS=tuple(sorted({r[4] for r in _ROWS}))
 _ALLOWED={
- "concordia":("concordia/components/","concordia/contrib/components/","concordia/prefabs/","concordia/environment/","examples/adventure/","examples/deep_time/","examples/concordia_island/"),
+ "concordia":("concordia/components/","concordia/contrib/components/","concordia/contrib/pubsub/","concordia/prefabs/","concordia/environment/","examples/adventure/","examples/deep_time/","examples/concordia_island/"),
  "talemate":("src/talemate/agents/","src/talemate/world_state/","src/talemate/scene/","src/talemate/game/","src/talemate/decisions/"),
 }
 
