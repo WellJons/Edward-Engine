@@ -33,6 +33,25 @@ ROOT=Path(__file__).resolve().parents[1]
 DEFAULT_ROOT=ROOT/"external-runtime"/"native-continuous"
 
 
+def _same_native_checkpoint(actual, sealed):
+    """Compare every original native byte, excluding ONLY host model markers.
+
+    scripts.native_turn.propose intentionally seals diagnostic_model_profile
+    and diagnostic_model_mode *around* a real original Adventure checkpoint.
+    Concordia's own snapshot does not contain these two host metadata keys.
+    Strip them only from the expected envelope, recompute the expected hash
+    and require exact equality of all remaining original native components.
+    """
+    from integrations.adventure_checkpoint import _digest
+    canonical=copy.deepcopy(sealed)
+    if not isinstance(canonical,dict) or not isinstance(canonical.get("packet"),dict):
+        raise ValueError("Invalid source-bound native world checkpoint")
+    canonical["packet"].pop("diagnostic_model_mode",None)
+    canonical["packet"].pop("diagnostic_model_profile",None)
+    canonical["sha256"]=_digest(canonical["packet"])
+    return actual==canonical
+
+
 def _pending(root,req):
     p=store.read_pending(root,req,"candidate")
     if p is None:
@@ -211,8 +230,8 @@ def approve(root,req,*,items=(),evidence=None,fixture_review=False,talemate_pyth
         restored=restore(copy.deepcopy(pair["packet"]["world"]),
                          factory=lambda:factory([]),scope="synthetic")
         try:
-            if snapshot(restored)!=pair["packet"]["world"]:
-                raise ValueError("Restored Adventure does not match Talemate-paired world")
+            if not _same_native_checkpoint(snapshot(restored),pair["packet"]["world"]):
+                raise ValueError("Restored original Adventure state differs from paired world")
         finally:
             close(restored)
         committed=store.commit(directory,req=req,action_hash=record["action_hash"],
@@ -236,7 +255,8 @@ def verify(root):
         sim=restore(copy.deepcopy(state["pair"]["packet"]["world"]),
                     factory=lambda:factory([]),scope="synthetic")
         try:
-            same=snapshot(sim)==state["pair"]["packet"]["world"]
+            same=_same_native_checkpoint(snapshot(sim),
+                state["pair"]["packet"]["world"])
         finally:
             close(sim)
         if not same:
