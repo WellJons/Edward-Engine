@@ -62,18 +62,24 @@ def installed_profile(model_name,embedding_model,*,client=None):
 NPC_TOKEN_LIMIT = 1024
 CHOICE_ATTEMPTS = 3
 
+def _explicit_instruct(model_name):
+    return "instruct" in _tag(model_name).rsplit("/",1)[-1].lower().split(":",1)[-1]
+
 def _prompt(model_name,prompt):
     text=prompt
     # Older Qwen3 templates may ignore the API think flag. Also supply the
     # documented soft switch. Actual template behavior still needs a probe.
-    if _tag(model_name).rsplit("/",1)[-1].lower().startswith("qwen3:"):
+    if _tag(model_name).rsplit("/",1)[-1].lower().startswith("qwen3:") and not _explicit_instruct(model_name):
         text+="\n/no_think"
     return text
 
 def _generate(client,model_name,system,prompt,*,options,format=None):
     kw={"model":model_name,"messages":[{"role":"system","content":system},
         {"role":"user","content":_prompt(model_name,prompt)}],
-        "options":options,"keep_alive":"10m","stream":False,"think":False}
+        "options":options,"keep_alive":"10m","stream":False}
+    # Explicit non-thinking instruct variants do not need a thinking control;
+    # some Ollama versions reject it for models without that capability.
+    if not _explicit_instruct(model_name):kw["think"]=False
     if format is not None:kw["format"]=format
     row=client.chat(**kw)
     # Read only the final message content, never the separate thinking field.
