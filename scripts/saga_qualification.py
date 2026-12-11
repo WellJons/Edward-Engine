@@ -195,13 +195,13 @@ def main():
         # Identical case -> identical immutable bridge request. No labels,
         # expected failure, gold prose, private brief or model scores.
         start=time.monotonic()
-        try:draft=draft_from_context(context,bridge=private_file(args.bridge))
+        try:draft=draft_from_context(context,bridge=private_file(args.bridge),style_version=2)
         except ProviderPending:
             print("Pending: rerun exactly this command to inspect the same request.");return
         plan_for(case,context,brief,draft)
         result={"scope":"synthetic","case":case["id"],"case_hash":digest(case),
             "draft_hash":digest(draft),"draft":draft,"poll_seconds":round(time.monotonic()-start,3),
-            "provider":"astra_shared_bridge","canonical":False,"qualified":False,
+            "provider":"astra_shared_bridge","narrator_style":2,"canonical":False,"qualified":False,
             "requires_human_review":True}
     else:
         draft=reference_draft(case,args.variant,context) if args.variant else load_generated(private_file(args.generated),case)
