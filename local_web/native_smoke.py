@@ -89,6 +89,13 @@ def verify_two_turn_publication(first_candidate,first_approval,first_pair,candid
         assert checked["backup_bytes"]>0 and len(checked["backup_sha256"])==64
         assert Store(backup).native_base()==pair
         assert Store(backup).world_reference()==s.world_reference()
+        # Separate Concordia process will exercise the actual web-published
+        # native pair. This export contains only synthetic fixture data.
+        import os
+        continuation_db=os.getenv("EDWARD_CONTINUATION_DB")
+        if continuation_db:
+            verified_backup(path,Path(continuation_db))
+
         with Store(backup).db() as db:
             db.execute("UPDATE turns SET reply=? WHERE request_id=?",("Tampered archived reply",a))
         try:audit(backup)
