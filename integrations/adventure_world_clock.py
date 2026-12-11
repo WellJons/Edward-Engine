@@ -8,6 +8,7 @@ game chapter finale, forced NPC choice or unchosen human wait.
 from __future__ import annotations
 
 import copy
+import json
 from core.turns import digest
 
 
@@ -89,8 +90,8 @@ def stage(base, *, beat, beat_hash, minutes, reviewer, scope, factory=None):
                     and e["kind"]=="timed_resolution" and e["actor"]=="StoryDirector"]
             if (w.clock_minutes!=before_minutes+minutes
                 or w.story.fired.get(beat,0)!=before_fired+1
-                or not any('"beat": "'+beat+'"' in e["text"]
-                           or '"beat":"'+beat+'"' in e["text"] for e in actual)):
+                or not any(json.loads(e["text"]).get("beat")==beat
+                           for e in actual)):
                 raise ValueError("Native due event failed to resolve; discard time advance")
         candidate=stage_autonomous(snapshot(session),base=base,scope=scope)
         if candidate["packet"]["entries"]:
