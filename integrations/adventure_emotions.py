@@ -28,6 +28,42 @@ def current_developments(memory):
             latest[item["topic"]]=(item["source_id"],raw)
     return [v[1] for v in sorted(latest.values(),key=lambda v:v[0],reverse=True)]
 
+def relevant_developments(memory, cues, *, limit=4):
+    """Select reviewed individual developments with native associative recall.
+
+    A source learned by this character years ago must not disappear merely
+    because four unrelated later events were reviewed. Query the existing
+    private native memory against *personally received* recent cues, then
+    fill the remaining bounded context with the latest per-topic changes.
+    An older superseded belief can never win even when it is semantically
+    similar; this adds no separate memory bank or global-knowledge path.
+    """
+    if type(limit) is not int or not 1 <= limit <= 12:
+        raise ValueError("Bounded native personal continuity budget required")
+    if not isinstance(cues, (list, tuple)) or any(not isinstance(x, str) for x in cues):
+        raise ValueError("Expected individual observed narrative cues")
+    retained = current_developments(memory)
+    available = set(retained)
+    selected = []
+    for cue in cues[:3]:
+        if not cue.strip():
+            continue
+        for item in memory.retrieve_associative(query=cue[:6000], limit=min(36, limit*8)):
+            if item in available and item not in selected:
+                selected.append(item)
+                if len(selected) == limit:
+                    return selected
+    # Keep one current personal obligation salient when possible, even if an
+    # unrelated stream of daily events has filled the most recent memories.
+    if len(selected) < limit:
+        for item in retained:
+            if item not in selected and '"topic": "commitment:' in item:
+                selected.append(item)
+                break
+    selected.extend(item for item in retained if item not in selected)
+    return selected[:limit]
+
+
 SALIENT_KINDS=("extraordinary","danger","loss","revelation","relationship")
 
 def queue_reviewed_turning_point(sim,*,event_id,source_hash,viewer,kind,evidence,scope):
@@ -155,7 +191,7 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
             marked=list(dict.fromkeys(memory.scan(
                 lambda m:m.startswith(tag+SALIENT_TAG+" "))))[-3:]
             stable=memory.scan(lambda m:m.startswith("Own temperament and voice: "))
-            development=current_developments(memory)[:4]
+            development=relevant_developments(memory,cues,limit=4)
             ordinary=[m for m in result if m not in marked and m not in stable
                       and not m.startswith(DEVELOPMENT_TAG)]
             identity=stable[-1:]  # existing native persona, not a second profile
