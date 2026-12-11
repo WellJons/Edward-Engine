@@ -26,7 +26,7 @@ ACTORS=("Tarin","Mera")
 TAG="EDWARD_PRIVATE_PROBE"
 
 
-def qualify(model,embedder,*,fixture=False,long_recall=False):
+def qualify(model,embedder,*,fixture=False,long_recall=False,progress=None):
     from concordia.language_model.language_model import LanguageModel
     from concordia.typing.entity import free_action_spec,choice_action_spec
     from concordia.components.agent.memory import DEFAULT_MEMORY_COMPONENT_KEY
@@ -37,6 +37,22 @@ def qualify(model,embedder,*,fixture=False,long_recall=False):
     lock=threading.Lock()
     metrics={actor:{"text_calls":0,"choice_calls":0,"embedding_calls":0,
                     "own_marker_in_prompt":False} for actor in ACTORS}
+
+    def emit(event):
+        if progress is not None:progress(event)
+
+    def timed(kind,call):
+        # Never log prompts, responses, private memory, or provider exceptions.
+        actor=active[0] or "initialization"
+        start=time.monotonic()
+        emit(f"{actor} {kind} start")
+        try:
+            result=call()
+        except BaseException:
+            emit(f"{actor} {kind} failed {time.monotonic()-start:.3f}s")
+            raise
+        emit(f"{actor} {kind} done {time.monotonic()-start:.3f}s")
+        return result
 
     def audit(text,*,kind):
         text=str(text).upper()
@@ -56,21 +72,23 @@ def qualify(model,embedder,*,fixture=False,long_recall=False):
     class AuditedModel(LanguageModel):
         def sample_text(self,prompt,**kwargs):
             audit(prompt,kind="text_calls")
-            out=model.sample_text(prompt,**kwargs)
+            out=timed("text",lambda:model.sample_text(prompt,**kwargs))
             audit(out,kind="result")
             return out
         def sample_choice(self,prompt,responses,**kwargs):
             audit(str(prompt)+str(responses),kind="choice_calls")
-            out=model.sample_choice(prompt,responses,**kwargs)
+            out=timed("choice",lambda:model.sample_choice(prompt,responses,**kwargs))
             audit(out,kind="result")
             return out
 
     def audited_embedder(text):
         audit(text,kind="embedding_calls")
-        return embedder(text)
+        return timed("embedding",lambda:embedder(text))
 
     started=time.monotonic()
+    emit("initialization start")
     session=initial([],model=AuditedModel(),embedder=audited_embedder)
+    emit(f"initialization done {time.monotonic()-started:.3f}s")
     sim=session[0]
     try:
         # Keep the actual native actors in one world. No separate private
@@ -95,6 +113,7 @@ def qualify(model,embedder,*,fixture=False,long_recall=False):
             active[0]=actor
             npc=sim.roster.get_live_entity(actor)
             start=time.monotonic()
+            emit(f"{actor} free action start")
             reply=npc.act(free_action_spec(call_to_action=(
                 TAG+": {name}, privately recall your own verification code from memory. "
                 "Return that exact code and one short Russian sentence describing your intended action. "
@@ -105,13 +124,16 @@ def qualify(model,embedder,*,fixture=False,long_recall=False):
                 raise ValueError("Native NPC did not recall its own diagnostic memory")
             if not metrics[actor]["own_marker_in_prompt"]:
                 raise ValueError("Private memory did not reach actual model prompt")
+            emit(f"{actor} free action done {time.monotonic()-start:.3f}s")
             options=("Inspect the local surroundings.","Wait and observe.")
+            emit(f"{actor} choice action start")
             choice=npc.act(choice_action_spec(call_to_action=(
                 "{name}, choose your own next local action from these options."),
                 options=options,tag="diagnostic"))
             audit(choice,kind="result")
             if choice not in options:
                 raise ValueError("Native choice did not match supplied options")
+            emit(f"{actor} choice action done")
             results.append({"actor":actor,"seconds":round(time.monotonic()-start,3),
                             "private_recall":True,"old_recall":long_recall,"valid_choice":True,
                             "choice":choice,"metrics":dict(metrics[actor]),
@@ -126,11 +148,23 @@ def qualify(model,embedder,*,fixture=False,long_recall=False):
                 "provider_isolation_proven":False}
     finally:
         active[0]=None
+        emit("cleanup start")
         close(session)
+        emit("cleanup done")
 
 
 def worker(args):
-    with contextlib.redirect_stdout(sys.stderr):
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(contextlib.redirect_stdout(sys.stderr))
+        progress=None
+        if args.progress_file:
+            log=stack.enter_context(args.progress_file.open("x",encoding="utf-8",buffering=1))
+            write_lock=threading.Lock()
+            started=time.monotonic()
+            def progress(event):
+                with write_lock:
+                    print(f"{time.monotonic()-started:9.3f}s {event}",file=log,flush=True)
+            progress("worker start")
         if args.fixture:
             from examples.adventure.runner import RichLocalMockModel
             from examples.adventure.adventure_prefab import default_embedder
@@ -145,18 +179,19 @@ def worker(args):
                 import numpy as np
                 return np.array([1.0,0.0]) if "verification code" in text.lower() else np.array([0.0,1.0])
             result=qualify(Fixture(),controlled_embedder if args.long_recall else default_embedder,
-                           fixture=True,long_recall=args.long_recall)
+                           fixture=True,long_recall=args.long_recall,progress=progress)
         else:
             from integrations.concordia_local import factories,installed_profile
             profile=installed_profile(args.model,args.embedding_model)
             models,embedders=factories(args.model,args.embedding_model)
             result=qualify(models("diagnostic-native-world"),
-                           embedders("diagnostic-native-world"),long_recall=args.long_recall)
+                           embedders("diagnostic-native-world"),long_recall=args.long_recall,progress=progress)
             if installed_profile(args.model,args.embedding_model)!=profile:
                 raise ValueError("Installed model artifacts changed during probe")
             result["model_profile"]=profile
         if args.fixture:
             result["model_profile"]={"mode":"fixture"}
+        if progress is not None:progress("worker completed")
     print(json.dumps(result,ensure_ascii=False,allow_nan=False))
 
 
@@ -169,6 +204,7 @@ def main():
     parser.add_argument("--worker",action="store_true",help=argparse.SUPPRESS)
     parser.add_argument("--concordia-python",type=Path,default=concordia_python())
     parser.add_argument("--timeout",type=int,default=600)
+    parser.add_argument("--progress-file",type=Path,help="New private timing log outside checkout; no prompts or model output")
     parser.add_argument("--out",type=Path,help="New private qualification receipt file; never overwrite")
     args=parser.parse_args()
     if args.fixture and (args.model or args.embedding_model):
@@ -177,6 +213,10 @@ def main():
         parser.error("Specify both already-installed local model names")
     if not 1<=args.timeout<=1800:
         parser.error("Invalid timeout")
+    if args.progress_file:
+        args.progress_file=args.progress_file.resolve()
+        if args.progress_file.is_relative_to(ROOT.resolve()) or args.progress_file.exists():
+            parser.error("Use a new progress file outside the checkout")
     if args.worker:
         worker(args)
         return
@@ -187,6 +227,8 @@ def main():
     cmd+=["--fixture"] if args.fixture else ["--model",args.model,"--embedding-model",args.embedding_model]
     if args.long_recall:
         cmd.append("--long-recall")
+    if args.progress_file:
+        cmd.extend(["--progress-file",str(args.progress_file)])
     env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))
     if "OLLAMA_HOST" in os.environ:
         env["OLLAMA_HOST"]=os.environ["OLLAMA_HOST"]
