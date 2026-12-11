@@ -1,5 +1,6 @@
 """Persistent single-player conversations. SQLite is the chat journal, not canon."""
 import os
+import json
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -36,6 +37,7 @@ class Store:
               status TEXT NOT NULL CHECK(status IN ('queued','running','done','error','cancelled')),
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0,error TEXT
             );
+            CREATE TABLE IF NOT EXISTS world_reference(revision INTEGER PRIMARY KEY,digest TEXT NOT NULL UNIQUE,body TEXT NOT NULL,created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS bookmarks(turn_id INTEGER PRIMARY KEY REFERENCES turns(id),created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS notes(channel TEXT PRIMARY KEY CHECK(channel IN ('chronicles','sandbox')), body TEXT NOT NULL, revision INTEGER NOT NULL, updated_at TEXT NOT NULL);
@@ -231,3 +233,28 @@ class Store:
         channel(ch)
         with self.db() as c:
             return [r[0] for r in c.execute("SELECT t.id FROM turns t JOIN bookmarks b ON t.id=b.turn_id WHERE t.channel=? ORDER BY t.id",(ch,))]
+
+    def world_reference(self):
+        from local_web.world import packet
+        with self.db() as c:
+            row=c.execute("SELECT digest,body FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
+        if not row:return None
+        p=packet(json.loads(row["body"]))
+        if p["digest"]!=row["digest"]:raise ValueError("Stored public reference checksum differs")
+        return p
+
+    def install_world_reference(self,reference,*,expected):
+        """Only local trusted operator, never a browser/model write."""
+        from local_web.world import packet
+        p=packet(reference)
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            old=c.execute("SELECT revision,digest FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
+            if old and old["digest"]==p["digest"]:return p
+            if (old["digest"] if old else None)!=expected:
+                raise Conflict("Public reference changed; inspect current digest")
+            if old and reference["revision"]<=old["revision"]:
+                raise Conflict("Public reference revision must advance")
+            c.execute("INSERT INTO world_reference VALUES(?,?,?,?)",(reference["revision"],p["digest"],
+                json.dumps(reference,ensure_ascii=False),now()))
+        return p
