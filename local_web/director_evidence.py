@@ -24,7 +24,7 @@ def inventory(context,world,history):
     points=turning_points_from_world(context,world)
     if len(history)!=len(c["prior"]):
         raise ValueError("Exact prior quality history required")
-    old_profiles={};old_performance={};old_motifs={};old_points={}
+    old_profiles={};old_performance={};old_motifs={};old_points={};old_memories={};old_personal={}
     for i,bundle in enumerate(history):
         saved=validate_session(bundle["pair"])
         if saved["turns"]!=c["prior"][:i+1] or "quality" not in bundle:
@@ -35,7 +35,11 @@ def inventory(context,world,history):
             or b["turn_hash"]!=c["prior"][i]["hash"]):
             raise ValueError("Invalid archived quality evidence")
         for w in b["witnesses"]:
-            old_profiles[w["actor"]]=w
+            actor=w["actor"];old_profiles[actor]=w
+            old_personal.setdefault(actor,set()).update(int(i) for i in w["personal_scenes"])
+            memories=old_memories.setdefault(actor,{})
+            for m in w["presence_memory"]:
+                memories[m["source_id"]]=m
         for w in r["witness_performance"]:
             old_performance[w["actor"]]=w
         for m in b["motifs"]:
@@ -79,6 +83,11 @@ def inventory(context,world,history):
         personal={i for i,e in prior.items() if e["kind"]=="npc_resolution" and e["actor"]==actor}
         personal.update(i for a,i in old_points if a==actor)
         if profile:
+            # Merge the last reviewed memory for each source across every
+            # earlier appearance, even if a legacy brief omitted one.
+            profile=dict(profile)
+            profile["presence_memory"]=list(old_memories.get(actor,{}).values())
+            profile["personal_scenes"]=[str(i) for i in sorted(old_personal.get(actor,set()))]
             personal.update(int(i) for i in profile["personal_scenes"])
             personal.update(int(m["source_id"]) for m in profile["presence_memory"])
         if not personal<=set(prior):raise ValueError("Prior witness source absent")
@@ -109,7 +118,14 @@ def validate_inputs(inputs,evidence):
         if not set(w["personal_scenes"])<=allowed or any(m["source_id"] not in allowed for m in w["presence_memory"]):
             raise ValueError("Unconfirmed prior personal perception")
         old=a["prior_profile"]
+        remembered=set(w["personal_scenes"])|{m["source_id"] for m in w["presence_memory"]}
+        if any(str(point["source_id"]) not in remembered for point in a["prior_turning_points"]):
+            raise ValueError("Personally witnessed turning point omitted")
         if old:
+            if w["communication"]!=old["communication"] or w["voice"]!=old["voice"]:
+                raise ValueError("Established identity profile cannot be silently replaced")
+            if not set(old["personal_scenes"])<=remembered:
+                raise ValueError("Reviewed personal history omitted")
             # Persistent memories cannot disappear simply because a model
             # omitted them. Changes require a future explicit reviewed update.
             if any(m not in w["presence_memory"] for m in old["presence_memory"]):
