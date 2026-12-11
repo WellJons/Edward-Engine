@@ -143,7 +143,7 @@ def audit(path):
                 "largest_bundle_bytes":largest,"total_private_bundle_bytes":total,
                 "bundle_limit_bytes":MAX_BUNDLE_BYTES},
             "storage":{"normalized_publications":normalized,"manifest_bytes":stored_bytes,"indexed_quality_receipts":quality_rows,
-                "reviewed_summary_records":len(summaries),**index}}
+                "reviewed_summary_records":len(summaries),"reviewed_arc_records":arc_records,**index}}
 
 
 def verified_backup(source,destination):
