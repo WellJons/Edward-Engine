@@ -1,0 +1,55 @@
+name: Native continuous player loop
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'core/native_session_store.py'
+      - 'integrations/adventure_*.py'
+      - 'scripts/native_continuous.py'
+      - 'scripts/native_archive_worker.py'
+      - 'scripts/native_turn.py'
+      - 'tests/test_native_session_store.py'
+      - 'patches/concordia-*.patch'
+      - 'vendor/concordia'
+      - 'vendor/talemate'
+      - '.github/workflows/native-continuous.yml'
+permissions:
+  contents: read
+concurrency:
+  group: native-continuous-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  end-to-end:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - name: Verify pinned engines and install exact Adventure profile
+        run: |
+          python scripts/external_engines.py prepare-adventure
+          python scripts/external_engines.py check-adventure
+          python -m pip install -e ./vendor/concordia PyYAML
+      - name: Install original pinned Talemate separately
+        working-directory: vendor/talemate
+        run: uv sync --locked --extra dev --python 3.12
+      - name: Preserve and restore two real original engine checkpoints
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia"
+          export EDWARD_STORE="$RUNNER_TEMP/native-single-entry"
+          export TALEMATE_PY="$GITHUB_WORKSPACE/vendor/talemate/.venv/bin/python"
+          python -m scripts.native_continuous --root "$EDWARD_STORE" turn --request first --action "Inspect the ferry gate." --fixture-review --talemate-python "$TALEMATE_PY"
+          python -m scripts.native_continuous --root "$EDWARD_STORE" turn --request second --action "Examine the ferry chain." --fixture-review --talemate-python "$TALEMATE_PY"
+          python -m scripts.native_continuous --root "$EDWARD_STORE" verify
+          python -m scripts.native_continuous --root "$EDWARD_STORE" turn --request first --action "Inspect the ferry gate." --fixture-review --talemate-python "$TALEMATE_PY"
+          python -m scripts.native_continuous --root "$EDWARD_STORE" status > "$RUNNER_TEMP/native-status.json"
+          python -c "import json,os; p=json.load(open(os.environ['RUNNER_TEMP']+'/native-status.json')); assert (p['revision'],p['status'],p['request'],p['publication_allowed'])==(2,'saved','second',False)"
+      - name: Check durable store crash-recovery contracts
+        run: python -m unittest discover -s tests -p test_native_session_store.py -v
