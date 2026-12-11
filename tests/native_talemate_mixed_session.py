@@ -83,3 +83,131 @@ async def test_mixed_native_archive_and_player_boundary(persistence_scene_factor
     with pytest.raises(ValueError,match="player decision"):
         autonomous_source(chain[-1]["candidate"],chain[-1]["approval"],base=pair,scope="synthetic")
     Path(os.environ["EDWARD_MIXED_PAIR"]).write_text(json.dumps(pair,ensure_ascii=False),encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_typed_world_command_publication(persistence_scene_factory,tmp_path):
+    """Actual subprocess proposal + both durable reviews + paired publication.
+
+    All semantic judgments here are fixture assertions, not a model score.
+    """
+    import uuid
+    from local_web.store import Store,Conflict
+    from local_web.jobs import Jobs
+    from local_web.native_worker import step,policy,narrative_local
+    from local_web.world_review import evidence,RULES
+    from local_web.world_review_queue import tick as world_tick,WorldQueue
+    from local_web.native_quality import build_brief
+    from local_web.quality_queue import QualityQueue
+    from local_web.quality_worker import tick as quality_tick
+    from local_web.review_console import snapshot,accept
+    from local_web.archive_audit import audit,verified_backup
+    from integrations.adventure_scene_quality import review,CRITERIA
+    from integrations.adventure_narrative_context import export_context
+
+    original=Store(Path(os.environ["EDWARD_CONTINUATION_DB"])).native_history()
+    path=tmp_path/"strict.sqlite3"
+    store=Store(path);store.enable_native();store.enable_quality();store.enable_world_review()
+    cfg=policy(python=os.environ["EDWARD_WEB_CONCORDIA_PYTHON"])
+    profile={"fixture":"world"}
+
+    def pass_world(candidate,selected):
+        material=evidence(candidate,store.native_base())
+        response={"evidence_hash":material["hash"],
+            "criteria":{k:{"verdict":"pass","reason":"Fixture advisory judgment of exact source only.","refs":["coverage"]} for k in RULES},
+            "visibility":[{"id":x["entry"]["id"],"hash":x["hash"],
+                "verdict":"visible" if x["entry"]["id"] in selected else "private",
+                "reason":"Fixture source visibility selection, not model qualification.",
+                "refs":["journal:"+str(x["entry"]["id"])]} for x in material["packet"]["selectable"]]}
+        class Critic:
+            def sample_text(self,prompt,**kwargs):return json.dumps(response)
+        assert world_tick(store,profile,model_factory=Critic)=="passed"
+
+    def quality_material(ctx,draft,world,previous,stop):
+        events=ctx["packet"]["turn"]["packet"]["consequences"]
+        speakers=sorted({e["actor"] for e in events if e["kind"]=="npc_resolution"})
+        inputs={"witnesses":[{"actor":a,"known_events":[e["id"] for e in events if e["actor"]==a],
+            "presence_memory":[],"emotional_state":{},"personal_scenes":[],
+            "communication":"speech","voice":"Fixture native speech."} for a in speakers],"motifs":[]}
+        if previous is None:inputs.update(previous_pressure="low",recent_modes=[])
+        brief=build_brief(ctx,world,inputs,previous=previous)
+        b=brief["packet"];ids=[x["id"] for x in draft["blocks"]]
+        plan={"direction":{"brief_hash":b["direction"]["hash"],"mode":"investigation",
+                "beats":[{"event_ids":ids,"emphasis":"Observe exact native fixture event."}],"stop_reason":stop},
+              "continuity":{"brief_hash":b["continuity"]["hash"],"entry_pressure":b["previous_pressure"],
+                "exit_pressure":"low","presence_beats":[],"motif_beats":[],
+                "hook":{"mode":"investigation","event_ids":ids,
+                    "stake":"The crossing remains unresolved.","open_question":"What can the traveler learn?",
+                    "next_pressure":"Retain the actual next control boundary."}}}
+        ref={"id":ids[0],"excerpt":draft["blocks"][0]["text"][:1000]}
+        assessment={k:{"verdict":"pass","reason":"Fixture exact source judgment, not semantic model qualification.","evidence":[ref]} for k in CRITERIA}
+        performance=[]
+        for a in speakers:
+            e=next(e for e in events if e["actor"]==a and e["kind"]=="npc_resolution")
+            d=next(x for x in draft["blocks"] if x["id"]==e["id"])
+            performance.append({"actor":a,"channel":"speech","evidence":{"id":d["id"],"excerpt":d["text"][:1000]},
+                "lasting_effect":"Fixture retains the actual NPC decision."})
+        return inputs,brief,plan,assessment,performance
+
+    for bundle in original:
+        bundle=copy.deepcopy(bundle)
+        req=str(uuid.uuid4());candidate=bundle["candidate"];approval=bundle["approval"]
+        base=store.native_base();previous=store.native_previous()
+        store.send("chronicles",req,candidate["packet"]["action"])
+        jobs=Jobs(store);jobs.begin(req,cfg);jobs.move(req,"proposing","world_review",artifact=candidate)
+        pass_world(candidate,{e["id"] for e in approval["packet"]["turn"]["packet"]["consequences"]})
+        assert WorldQueue(store).accept(req,evidence_text=approval["packet"]["evidence"])==approval
+        jobs.move(req,"approved","drafting")
+        draft=narrative_local(jobs.current(),base,cfg)
+        jobs.move(req,"drafting","narrative_review",artifact=draft)
+        ctx=export_context(candidate,approval,base=base)
+        inputs,brief,plan,assessment,performance=quality_material(ctx,draft,candidate["packet"]["world"],previous,"natural_pause")
+        receipt=review(ctx,brief,draft,**plan,assessment=assessment,witness_performance=performance,reviewer="fixture")
+        bundle["quality"]={"brief":brief,"receipt":receipt};bundle["narrative"]=receipt["packet"]["native_review"]
+        assert store.native_publish(req,bundle)["revision"]==candidate["packet"]["revision"]
+    base=store.native_base();previous=store.native_previous()
+    assert base==original[-1]["pair"]
+    req=str(uuid.uuid4())
+    store.send("chronicles",req,"Продолжай",command="continue_world")
+    assert store.send("chronicles",req,"Продолжай",command="continue_world")["request_id"]==req
+    with pytest.raises(Conflict):store.send("chronicles",req,"Продолжай")
+    store=Store(path)
+    assert Jobs(store).current()["command"]=="continue_world"
+    assert step(store,cfg)=="world_review"
+    candidate=Jobs(store).current()["candidate"]
+    assert candidate["packet"]["action"] is None and candidate["packet"]["revision"]==3
+    assert store.native_base()==base
+    pass_world(candidate,{x["entry"]["id"] for x in candidate["packet"]["entries"]})
+    package=snapshot(store,req)
+    assert package["packet"]["command"]=="continue_world" and package["packet"]["action"] is None
+    with pytest.raises(ValueError):
+        await accept(store,package,attest=True,evidence_text="Fixture explicitly reviews the candidate.")
+    assert (await accept(store,package,attest=True,evidence_text="Fixture explicitly reviews the candidate.",
+                         boundary="player_decision"))["status"]=="world_approved"
+    assert step(store,cfg)=="narrative_review"
+    row=Jobs(store).current();draft=row["draft"]
+    assert draft["player_action"] is None
+    ctx=export_context(row["candidate"],row["approval"],base=base)
+    inputs,brief,plan,assessment,performance=quality_material(ctx,draft,candidate["packet"]["world"],previous,"player_decision")
+    invalid=copy.deepcopy(plan);invalid["direction"]["stop_reason"]="natural_pause"
+    with pytest.raises(ValueError,match="boundary"):
+        review(ctx,brief,draft,**invalid,assessment=assessment,witness_performance=performance,reviewer="fixture")
+    critic_profile={"fixture":"narrative"}
+    assert QualityQueue(store).enqueue(req,inputs,plan,critic_profile)==1
+    class QualityCritic:
+        def sample_text(self,prompt,**kwargs):
+            return json.dumps({"brief_hash":brief["hash"],"draft_hash":digest(draft),
+                "assessment":assessment,"witness_performance":performance})
+    assert quality_tick(store,critic_profile,model_factory=QualityCritic)=="passed"
+    assert store.native_base()==base
+    package=snapshot(store,req)
+    result=await accept(store,package,attest=True,evidence_text="Fixture checks exact reviewed prose and control boundary.",
+                        scene_factory=persistence_scene_factory)
+    assert result=={"revision":3,"canonical":False}
+    store=Store(path)
+    turn=store.native_base()["packet"]["turns"][-1]["packet"]
+    assert turn["action"] is None and turn["boundary"]=="player_decision"
+    with pytest.raises(Conflict):store.send("chronicles",str(uuid.uuid4()),"Продолжай",command="continue_world")
+    assert audit(path)["revision"]==3
+    assert verified_backup(path,tmp_path/"strict-backup.sqlite3")["head_pair"]==store.native_base()["sha256"]
+    assert Store(tmp_path/"strict-backup.sqlite3").native_base()==store.native_base()
