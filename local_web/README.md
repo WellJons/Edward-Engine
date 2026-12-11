@@ -1130,3 +1130,64 @@ CI: промежуточный 20795a55 выявил старую проверк
 15816fe3 Engine success; 507954d7 Engine/browser success, расширенный
 native smoke и 513-source unit regression запущены. Реальные модели,
 канон, Supabase и ПК пользователя не менялись.
+
+
+## 0.17 — извлечение подтверждённой памяти без восстановления старых миров
+
+Итоговые Engine/native CI 0.16 (4f3dfbb9) — success.
+
+В native_archive_quality при каждой строгой публикации сохраняется
+точный quality brief/receipt с revision, turn hash, pair digest,
+bundle digest и checksum производной записи. Индекс создаётся в
+той же SQLite транзакции, что и исходная публикация, не из model
+proposal. Planner.snapshot использует iter_native_quality в одном
+read snapshot с проверкой head. Для каждой прошлой ревизии выдаётся
+точный quality receipt, без загрузки старых world objects и scene
+messages. Director inventory по-прежнему восстанавливает прежние
+voice/communication, personal scenes, reviewed presence memories,
+turning points, witness performance и motif anchors тем же алгоритмом.
+Изменение формата чтения не меняет evidence_hash. Это ускорение
+доступа к уже утверждённой памяти, не новый источник знания NPC.
+
+Старые архивы без части quality index rows остаются совместимыми:
+каждая отсутствующая запись читается прежним полным валидатором.
+Повреждённая существующая запись вызывает остановку, а не silent
+fallback. archive_audit сверяет индекс с исходными полноценными
+bundles; compact-backup восстанавливает недостающие записи только
+в новой проверенной копии. Индекс является локальным производным
+данным, checksum не защищает от намеренной согласованной подмены
+всей базы. Полный audit/backup остаются обязательными для проверки
+архива. storage.indexed_quality_receipts отражает покрытие индекса.
+
+Planner projection v3 ограничивает не только глобальную историю,
+но и routine personal sources. Все ранее reviewed personal_scenes,
+presence_memory и confirmed turning points остаются обязательными,
+как и прежние motif anchors. Для каждого текущего свидетеля
+выбираются до 4 лексически релевантных и 2 недавних дополнительных
+личных источников, затем глобальная релевантная/недавняя выборка
+в рамках бюджета. Один и тот же источник не добавляется повторно.
+Полная личная история сохраняется в inventory и SQLite. Coverage
+содержит total/included/omitted_count/omitted_hash по каждому NPC.
+Нельзя ссылаться на личное событие, которого не было в показанной
+выборке, или удалить закреплённое воспоминание. Сходство текста
+не считается доказательством знания. Если обязательная память
+переполняет бюджет, остаётся явный stop для ревью.
+Projection v1/v2 для старых pending proposals воспроизводится без
+изменения хешей; v3 привязывается к точному projection_hash.
+
+CI: fa96964a и fb6dea3d — Engine/browser/native success. Реальный
+двухходовый native fixture проверяет indexed read при запрете
+старого world unpack/validate, stale head, legacy fallback,
+reindex через compact-backup, повреждение индекса. c41ed5e7 Engine
+success: эквивалентность полного и indexed inventory для вернувшегося
+NPC. e45f9382 Engine success: 102 личных источника, закреплённая
+память, релевантный давний эпизод и запрет непоказанного источника.
+c96f25da добавляет тест 513 quality receipts без старых world loads;
+итоговый повторный CI проверять перед продолжением.
+
+Остаётся полное логическое восстановление предыдущего head pair,
+cumulative reviewed turns и 64 MiB limit. Quality retrieval читает
+все предыдущие receipts, хотя не все world saves. Долгосрочно
+нужны bounded logical checkpoint и более узкий проверяемый actor
+index; нельзя считать реальные модели или бесконечную сессию
+квалифицированными. Канон и пользовательские устройства не менялись.
