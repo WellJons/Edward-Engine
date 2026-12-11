@@ -63,6 +63,8 @@ async def test_mixed_native_archive_and_player_boundary(persistence_scene_factor
         selected=await select(ctx,scene=detached,workspace=tmp_path)
         assert material(ctx,selected)["total_sources"]==sum(len(source_entries(x["packet"])) for x in old)
         pair=new
+        if i==0 and "EDWARD_DEVELOPMENT_PAIR" in os.environ:
+            Path(os.environ["EDWARD_DEVELOPMENT_PAIR"]).write_text(json.dumps(pair,ensure_ascii=False),encoding="utf-8")
     final=validate_session(pair)
     assert len(final["turns"])==4
     assert sum(t["packet"]["action"] is not None for t in final["turns"])==2
