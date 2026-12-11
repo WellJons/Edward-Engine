@@ -30,6 +30,7 @@ def due_arrivals(world,journeys,*,max_minutes=1440):
             raise ValueError("Original native route graph is unavailable")
         now=world.clock_minutes
         due=[]
+        on_scene_due=[]
         for actor,trip in journeys.pending().items():
             rec=world.get_npc(actor)
             original=routes.routes.get((trip.origin,trip.destination))
@@ -42,7 +43,10 @@ def due_arrivals(world,journeys,*,max_minutes=1440):
                 or trip.due>now+max_minutes):
                 raise ValueError("Active native journey does not match route or origin")
             if trip.destination==world.player_location_id:
-                continue  # On-scene arrival requires a separate player-facing review.
+                # Earlier or simultaneous on-scene arrivals block remote
+                # time jumps: they need proper witnessed-scene review.
+                on_scene_due.append(trip.due)
+                continue
             due.append({"actor":actor,"origin":trip.origin,
                         "destination":trip.destination,"started":trip.started,
                         "due":trip.due,"minutes":trip.due-now})
@@ -50,6 +54,8 @@ def due_arrivals(world,journeys,*,max_minutes=1440):
         if not due:
             return []
         first=due[0]["due"]
+        if on_scene_due and min(on_scene_due)<=first:
+            return []  # Never skip a human-visible arrival while Ed is present.
         # A time advance may resolve *all* same-minute arrivals. Group them
         # rather than silently accepting unreviewed parallel arrivals.
         same=[x for x in due if x["due"]==first]
