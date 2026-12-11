@@ -19,9 +19,12 @@ class NativePrivateStoreTests(unittest.TestCase):
         from integrations.adventure_checkpoint import _digest
         from scripts.native_continuous import _same_native_checkpoint
         import copy
+        macro_native={"entities":{},"game_masters":{},"checkpoint_counter":4}
         authoritative={"schema":1,"scope":"synthetic","minute":11,
                        "resource_stock":{"grain":7},
-                       "native_world":{"npcs":["Oren"]}}
+                       "native_world":{"npcs":["Oren"]},
+                       "macro":{"schema":1,
+                           "native_checkpoint_json":json.dumps(macro_native)}}
         original={"packet":copy.deepcopy(authoritative),
                   "sha256":_digest(authoritative)}
         sealed=copy.deepcopy(original)
@@ -29,6 +32,16 @@ class NativePrivateStoreTests(unittest.TestCase):
                                 diagnostic_model_profile={"mode":"fixture"})
         sealed["sha256"]=_digest(sealed["packet"])
         self.assertTrue(_same_native_checkpoint(original,sealed))
+        different_counter=copy.deepcopy(original)
+        different_counter["packet"]["macro"]["native_checkpoint_json"]=json.dumps(
+            macro_native|{"checkpoint_counter":9},sort_keys=True)
+        different_counter["sha256"]=_digest(different_counter["packet"])
+        self.assertTrue(_same_native_checkpoint(different_counter,sealed))
+        changed_macro=copy.deepcopy(original)
+        changed_macro["packet"]["macro"]["native_checkpoint_json"]=json.dumps(
+            macro_native|{"actual_world_change":True})
+        changed_macro["sha256"]=_digest(changed_macro["packet"])
+        self.assertFalse(_same_native_checkpoint(changed_macro,sealed))
         changed=copy.deepcopy(original)
         changed["packet"]["resource_stock"]["grain"]=8
         changed["sha256"]=_digest(changed["packet"])
