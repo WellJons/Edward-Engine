@@ -46,7 +46,9 @@ function state(){
   $("empty").hidden=rows.size>0;
   if(channel==="chronicles"){
     $("heading").textContent="Летопись";
-    $("notice").textContent="Режиссёрский контур пока не подключён. Действия сохраняются в очереди; канон не меняется.";
+    $("notice").textContent=status?.director?.mode==="native_rehearsal"?
+      "Репетиция Concordia / Talemate · сохранено ходов: "+status.director.revision+" · ожидает проверку режиссёра. Не канон.":
+      "Режиссёрский контур пока не подключён. Действия сохраняются в очереди; канон не меняется.";
     $("text").placeholder="Что делает или говорит Эдвард?";
   }else{
     $("heading").textContent="Песочница";
@@ -67,10 +69,10 @@ function formatDate(raw){
   const d=new Date(raw);if(Number.isNaN(d.getTime()))return "";
   return new Intl.DateTimeFormat("ru-RU",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"}).format(d);
 }
-function bubble(role,text,time){
+function bubble(role,text,time,revision=null){
   const node=el("div","entry "+role);
   node.append(el("span","meta",role==="user"?"Ты · "+time:
-    (channel==="chronicles"?"Черновик режиссёра · не канон":status?.provider?.kind==="astra"?"Astra · песочница":"Локальная модель")+" · "+time));
+    (channel==="chronicles"?(revision?"Проверенная репетиция · ход "+revision:"Черновик режиссёра · не канон"):status?.provider?.kind==="astra"?"Astra · песочница":"Локальная модель")+" · "+time));
   node.append(el("div","bubble",text));return node;
 }
 function render(){
@@ -81,11 +83,11 @@ function render(){
     const pin=el("button","",r.bookmarked?"★ Избранное":"☆ Запомнить");pin.type="button";pin.setAttribute("aria-pressed",String(!!r.bookmarked));pin.addEventListener("click",()=>toggleBookmark(r));tools.append(pin);
     turn.append(tools);
     turn.append(bubble("user",r.user_text,formatDate(r.created_at)));
-    if(r.status==="done")turn.append(bubble("assistant",r.reply,formatDate(r.updated_at)));
+    if(r.status==="done")turn.append(bubble("assistant",r.reply,formatDate(r.updated_at),r.native_revision));
     else{
       const block=el("div","state "+r.status);
       block.append(el("div","",r.status==="queued"&&channel==="chronicles"?
-        "Запрос сохранён. Ожидает подключения или ответа режиссёра.":labels[r.status]||r.status));
+        (status?.director?.mode==="native_rehearsal"?"Действие сохранено. Ожидает проверенного результата движка.":"Запрос сохранён. Ожидает подключения или ответа режиссёра."):labels[r.status]||r.status));
       if(r.error)block.append(el("div","",r.error));
       for(const [action,label] of [["retry","Повторить"],["cancel","Отменить"]]){
         if((action==="retry"&&channel==="sandbox"&&r.status==="error"&&status?.provider?.kind!=="astra")||
