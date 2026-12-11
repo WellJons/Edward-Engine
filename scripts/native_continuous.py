@@ -436,6 +436,144 @@ def verify(root):
                 "publication_allowed":False}
 
 
+def _astra_pair(root,req):
+    """Select an ALREADY COMMITTED original source turn, including history."""
+    from integrations.adventure_talemate_checkpoint import validate_session
+    req=store.request_id(req)
+    record=store.lookup(root,req)
+    if record is None:
+        raise ValueError("Astra can narrate only a committed native player turn")
+    pair=store._pair(store._safe_root(root),record["record"]["pair_sha256"],
+                     record["record"]["revision"])
+    validate_session(pair)
+    return pair
+
+
+def _astra_file(root,pair,extension):
+    """Astra private artifacts cannot replace authoritative game checkpoints."""
+    from providers.astra.native_scene import request_id
+    if extension not in ("draft","approval"):
+        raise ValueError("Invalid Astra scene artifact type")
+    directory=store._safe_root(root)/"astra"
+    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+        raise ValueError("Astra private stage cannot be a symbolic link")
+    directory.mkdir(mode=0o700,exist_ok=True)
+    return directory/(request_id(pair)+"."+extension+".json")
+
+
+def _astra_draft(root,pair):
+    from providers.astra.native_scene import _session,request_id
+    from integrations.adventure_talemate_scene import review_draft
+    file=_astra_file(root,pair,"draft")
+    if not file.exists():
+        return None
+    data=store._read(file)
+    _,turn,_=_session(pair)
+    if (not isinstance(data,dict)
+        or set(data)!={"scope","request","pair_sha256","turn_hash","draft",
+                       "draft_hash","status","publication_allowed"}
+        or data["scope"]!="synthetic"
+        or data["request"]!=request_id(pair)
+        or data["pair_sha256"]!=pair["sha256"]
+        or data["turn_hash"]!=turn["hash"]
+        or data["draft_hash"]!=digest(data["draft"])
+        or data["status"]!="needs_independent_review"
+        or data["publication_allowed"] is not False):
+        raise ValueError("Changed Astra native scene draft artifact")
+    review_draft(turn,data["draft"],reviewed_hash=data["draft_hash"],
+                 evidence="STRUCTURE CHECK ONLY; NOT APPROVED",scope="synthetic")
+    return data
+
+
+def astra_submit(root,req,bridge,*,client=None):
+    """Only player-reviewed source enters the shared Astra plugin bridge."""
+    from providers.astra.native_scene import submit
+    from providers.astra.client import AstraClient
+    with store.locked(root) as directory:
+        pair=_astra_pair(directory,req)
+    return submit(client or AstraClient(bridge),pair)
+
+
+def astra_collect(root,req,bridge,*,client=None,timeout=0):
+    """Resume a pending Astra job by stable ID; stage no world or prose writes."""
+    from providers.astra.native_scene import receive,request_id
+    from providers.astra.client import AstraClient,ProviderPending
+    if type(timeout) is not int or not 0<=timeout<=180:
+        raise ValueError("Bounded Astra bridge timeout required")
+    with store.locked(root) as directory:
+        pair=_astra_pair(directory,req)
+        existing=_astra_draft(directory,pair)
+        if existing is not None:
+            return {"scope":"synthetic","status":"needs_independent_review",
+                    "draft_hash":existing["draft_hash"],"request":existing["request"],
+                    "pair_sha256":pair["sha256"],"publication_allowed":False}
+    provider=client or AstraClient(bridge)
+    try:
+        captured=receive(provider,pair,timeout=timeout)
+    except ProviderPending:
+        return {"scope":"synthetic","status":"astra_pending",
+                "request":request_id(pair),
+                "publication_allowed":False}
+    with store.locked(root) as directory:
+        still=_astra_pair(directory,req)
+        if still!=pair:
+            raise ValueError("Committed source changed during Astra generation")
+        prior=_astra_draft(directory,still)
+        if prior is not None and prior!=captured:
+            raise ValueError("Astra draft was replaced after first receipt")
+        if prior is None:
+            store._atomic_json(_astra_file(directory,still,"draft"),
+                               captured,immutable=True)
+    return {"scope":"synthetic","status":"needs_independent_review",
+            "draft_hash":captured["draft_hash"],
+            "request":captured["request"],"pair_sha256":pair["sha256"],
+            "publication_allowed":False}
+
+
+def astra_preview(root,req):
+    """Operator-only unreleased text, never the player-visible public readout."""
+    with store.locked(root) as directory:
+        pair=_astra_pair(directory,req)
+        captured=_astra_draft(directory,pair)
+        if captured is None:
+            raise ValueError("Astra has not returned a draft for this approved turn")
+        return {"scope":"synthetic","status":"unreviewed_operator_preview",
+                "draft_hash":captured["draft_hash"],
+                "blocks":copy.deepcopy(captured["draft"]["blocks"]),
+                "publication_allowed":False}
+
+
+def astra_approve(root,req,*,reviewed_hash,evidence):
+    """A distinct reviewer confirms Astra's exact submitted narration."""
+    from providers.astra.native_scene import approve,readout
+    with store.locked(root) as directory:
+        pair=_astra_pair(directory,req)
+        captured=_astra_draft(directory,pair)
+        if captured is None:
+            raise ValueError("No exact Astra draft to independently review")
+        result=approve(pair,captured["draft"],reviewed_hash=reviewed_hash,
+                       evidence=evidence)
+        approval_path=_astra_file(directory,pair,"approval")
+        if approval_path.exists():
+            if store._read(approval_path)!=result["receipt"]:
+                raise ValueError("Previously reviewed Astra narrative cannot be replaced")
+        else:
+            store._atomic_json(approval_path,result["receipt"],immutable=True)
+        return readout(pair,result["receipt"])
+
+
+def astra_readout(root,req):
+    """Only individually approved player prose is exposed through this API."""
+    from providers.astra.native_scene import readout
+    with store.locked(root) as directory:
+        pair=_astra_pair(directory,req)
+        file=_astra_file(directory,pair,"approval")
+        if not file.is_file():
+            raise ValueError("Astra narration is not independently approved")
+        receipt=store._read(file)
+        return readout(pair,receipt)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root",type=Path,default=DEFAULT_ROOT)
@@ -459,6 +597,17 @@ def main():
     t.add_argument("--fixture-review",action="store_true",required=True)
     t.add_argument("--talemate-python",type=Path,required=True)
     t.add_argument("--timeout",type=int,default=600)
+    for name in ("astra-submit","astra-collect","astra-preview",
+                 "astra-approve","astra-readout"):
+        cmd=sub.add_parser(name)
+        cmd.add_argument("--request",required=True)
+        if name in ("astra-submit","astra-collect"):
+            cmd.add_argument("--bridge",type=Path,required=True)
+        if name=="astra-collect":
+            cmd.add_argument("--timeout",type=int,default=0)
+        if name=="astra-approve":
+            cmd.add_argument("--draft-hash",required=True)
+            cmd.add_argument("--evidence",required=True)
     args=parser.parse_args()
     if args.command=="status":
         report=_output_current(args.root)
@@ -466,6 +615,17 @@ def main():
         report=_output_current(args.root,include_source=True)
     elif args.command=="verify":
         report=verify(args.root)
+    elif args.command=="astra-submit":
+        report=astra_submit(args.root,args.request,args.bridge)
+    elif args.command=="astra-collect":
+        report=astra_collect(args.root,args.request,args.bridge,timeout=args.timeout)
+    elif args.command=="astra-preview":
+        report=astra_preview(args.root,args.request)
+    elif args.command=="astra-approve":
+        report=astra_approve(args.root,args.request,
+            reviewed_hash=args.draft_hash,evidence=args.evidence)
+    elif args.command=="astra-readout":
+        report=astra_readout(args.root,args.request)
     elif args.command=="propose":
         report=propose(args.root,args.request,args.action)
     elif args.command=="approve":
