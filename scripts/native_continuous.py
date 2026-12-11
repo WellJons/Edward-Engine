@@ -597,19 +597,24 @@ def astra_readout(root,req):
 
 
 def astra_feedback(root,req,*,rating,chosen):
-    """Record a private immutable style rating ONLY for approved narration.
+    """Learn style from a source-bound draft, never from mutable world state.
 
-    This updates no world, NPC, Talemate snapshot, player action or canon.
-    A future first astra-submit samples the compiled fixed-tag preferences.
+    Negative ratings can describe rejected drafts without publishing them.
+    Positive praise requires independently approved prose. Feedback never
+    changes a player action, original source, NPC memory or canon.
     """
     from providers.astra.native_scene import readout,request_id
     from providers.astra.style_feedback import feedback,aggregate
     with store.locked(root) as directory:
         pair=_astra_pair(directory,req)
+        captured=_astra_draft(directory,pair)
+        if captured is None:
+            raise ValueError("Astra feedback requires an exact saved scene draft")
         receipt_path=_astra_file(directory,pair,"approval")
-        if not receipt_path.is_file():
-            raise ValueError("Only independently approved Astra scenes can be rated")
-        readout(pair,store._read(receipt_path))
+        if receipt_path.is_file():
+            readout(pair,store._read(receipt_path))
+        elif rating>=4:
+            raise ValueError("Positive Astra feedback requires independently approved prose")
         event=feedback(request=request_id(pair),pair_sha256=pair["sha256"],
                        rating=rating,chosen=chosen)
         path=receipt_path.with_name(request_id(pair)+".feedback.json")
