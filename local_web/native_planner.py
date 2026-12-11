@@ -115,10 +115,12 @@ def main():
     sub=p.add_subparsers(dest="command",required=True)
     e=sub.add_parser("evidence");e.add_argument("--out",type=Path,required=True)
     m=sub.add_parser("propose");m.add_argument("--model",required=True);m.add_argument("--out",type=Path,required=True)
-    a=sub.add_parser("accept");a.add_argument("--file",type=Path,required=True);a.add_argument("--critic-model",required=True)
+    a=sub.add_parser("accept");source=a.add_mutually_exclusive_group(required=True)
+    source.add_argument("--file",type=Path);source.add_argument("--saved",action="store_true")
+    a.add_argument("--critic-model",required=True)
     args=p.parse_args()
     root=Path(__file__).resolve().parents[1]
-    paths=[args.data]+[getattr(args,k) for k in ("out","file") if hasattr(args,k)]
+    paths=[args.data]+[getattr(args,k) for k in ("out","file") if getattr(args,k,None) is not None]
     if any(v.resolve().is_relative_to(root) for v in paths):p.error("Use private paths outside checkout")
     if not (args.data/"chat.sqlite3").is_file():p.error("Existing rehearsal database required")
     if hasattr(args,"out") and args.out.exists():p.error("New output required")
@@ -129,8 +131,15 @@ def main():
     else:
         from integrations.concordia_local import installed_profile,local_endpoint,_tag
         if args.command=="accept":
-            if args.file.stat().st_size>64*1024*1024:raise ValueError("Planning artifact too large")
-            proposal=json.loads(args.file.read_text(encoding="utf-8-sig"))
+            if args.saved:
+                from local_web.planner_queue import PlannerQueue
+                task=PlannerQueue(store).current()
+                if not task or task["request_id"]!=args.request or task["stage"]!="ready":
+                    raise Conflict("No exact saved planning proposal")
+                proposal=task["proposal"]
+            else:
+                if args.file.stat().st_size>64*1024*1024:raise ValueError("Planning artifact too large")
+                proposal=json.loads(args.file.read_text(encoding="utf-8-sig"))
             profile=installed_profile(args.critic_model,args.critic_model)
             print(json.dumps({"attempt":accept(store,args.request,proposal,profile=profile)}))
             return
