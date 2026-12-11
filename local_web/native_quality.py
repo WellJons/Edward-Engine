@@ -96,7 +96,7 @@ def reviewed_pending(store,request,inputs,judgment):
 async def publish_reviewed(store,request,inputs,judgment,*,scene_factory):
     """Trusted local caller supplies explicit semantic judgments, not model proposal."""
     from integrations.adventure_turn_review import archive_candidate
-    from integrations.adventure_talemate_checkpoint import restore_native_session
+    from integrations.adventure_talemate_checkpoint import restore_native_session,next_segment
     from local_web.native_review import fixture_reference
     from talemate.character import Character
     row,context,brief=pending_context(store,request,inputs)
@@ -107,7 +107,8 @@ async def publish_reviewed(store,request,inputs,judgment,*,scene_factory):
     turn=row["approval"]["packet"]["turn"]
     scene=scene_factory()
     viewer=turn["packet"]["viewer"]
-    if base is None:
+    _,rollover=next_segment(base)
+    if base is None or rollover:
         scene.knowledge_eligibility="perception"
         scene.name="Quality-gated web rehearsal"
         scene.project_name="quality_web_rehearsal"
