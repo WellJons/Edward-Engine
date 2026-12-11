@@ -29,6 +29,18 @@ def verify(pair,data):
     assert "psychology_review" not in json.dumps(context)
     assert "Fixture independent review of an earned personal commitment." not in json.dumps(context)
     assert json.dumps(pair,sort_keys=True)==old
+    # The same original personal proposal must work through the ordinary
+    # worker preparation contract, not just the detached rehearsal.
+    from integrations.adventure_preparation import stage,verify_native_memory
+    from scripts.native_turn import propose_world
+    brief=data["package"]["packet"]["brief"]
+    decision={k:kw[k] for k in ("uid","source_id","reviewer","attest")}
+    preparation=stage(pair,kind="psychology",brief=brief,proposal=data["proposal"],decision=decision)
+    next_candidate=propose_world(base=pair,preparation=preparation)
+    checked=validate_candidate(next_candidate,pair)
+    assert checked["preparation"]==preparation and checked["action"] is None
+    verify_native_memory(pair,preparation,checked["world"])
+    assert json.dumps(pair,sort_keys=True)==old
     return result
 
 def main():
