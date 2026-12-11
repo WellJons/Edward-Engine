@@ -73,7 +73,19 @@ def _prompt(model_name,prompt):
         text+="\n/no_think"
     return text
 
-def _generate(client,model_name,system,prompt,*,options,format=None):
+def _timings(row,kind,telemetry):
+    """Provider metrics only: no prompt, generated text or embedding vector."""
+    if telemetry is None:return
+    fields=[]
+    for key in ("total_duration","load_duration","prompt_eval_duration","eval_duration",
+                "prompt_eval_count","eval_count"):
+        value=row.get(key)
+        if type(value) is int and value>=0:
+            fields.append(f"{key}={value/1e9:.3f}s" if key.endswith("_duration") else f"{key}={value}")
+    telemetry(kind+" provider "+" ".join(fields))
+
+
+def _generate(client,model_name,system,prompt,*,options,format=None,telemetry=None):
     kw={"model":model_name,"messages":[{"role":"system","content":system},
         {"role":"user","content":_prompt(model_name,prompt)}],
         "options":options,"keep_alive":"10m","stream":False}
@@ -82,15 +94,16 @@ def _generate(client,model_name,system,prompt,*,options,format=None):
     if not _explicit_instruct(model_name):kw["think"]=False
     if format is not None:kw["format"]=format
     row=client.chat(**kw)
+    _timings(row,"chat",telemetry)
     # Read only the final message content, never the separate thinking field.
     return {"response":row["message"]["content"]}
 
-def _text(client,model_name,system,prompt,*,max_tokens,terminators,temperature,top_p,top_k,seed):
+def _text(client,model_name,system,prompt,*,max_tokens,terminators,temperature,top_p,top_k,seed,telemetry=None):
     if type(max_tokens) is not int or max_tokens<1:raise ValueError("Positive NPC token budget required")
     options={"num_predict":min(max_tokens,NPC_TOKEN_LIMIT),"stop":list(terminators),
              "temperature":temperature,"top_p":top_p,"top_k":top_k}
     if seed is not None:options["seed"]=seed
-    row=_generate(client,model_name,system,prompt,options=options)
+    row=_generate(client,model_name,system,prompt,options=options,telemetry=telemetry)
     result=row["response"]
     if not isinstance(result,str) or not result.strip():raise ValueError("Empty native model response")
     # Don't pass an explicit, incomplete reasoning block as NPC speech.
@@ -103,7 +116,7 @@ def _text(client,model_name,system,prompt,*,max_tokens,terminators,temperature,t
         if not result:raise ValueError("No native model answer after reasoning")
     return result
 
-def _choice(client,model_name,system,prompt,responses,*,seed):
+def _choice(client,model_name,system,prompt,responses,*,seed,telemetry=None):
     choices=list(responses)
     if not choices or any(not isinstance(v,str) or not v for v in choices):raise ValueError("Expected native choices")
     schema={"type":"object","properties":{"choice":{"type":"integer","enum":list(range(len(choices)))}},
@@ -113,7 +126,7 @@ def _choice(client,model_name,system,prompt,responses,*,seed):
     for i in range(CHOICE_ATTEMPTS):
         options={"num_predict":64,"temperature":0.0 if i==0 else 0.1,"stop":[]}
         if seed is not None:options["seed"]=seed+i
-        row=_generate(client,model_name,system,instruction,options=options,format=schema)
+        row=_generate(client,model_name,system,instruction,options=options,format=schema,telemetry=telemetry)
         try:
             answer=json.loads(row["response"])
         except (ValueError,TypeError):continue
@@ -124,7 +137,7 @@ def _choice(client,model_name,system,prompt,responses,*,seed):
     raise InvalidResponseError("Native choice failed after bounded attempts; no fallback action chosen")
 
 
-def factories(model_name, embedding_model):
+def factories(model_name, embedding_model, *, cpu_embeddings=False, telemetry=None):
     model_name,embedding_model=_tag(model_name),_tag(embedding_model)
     endpoint=local_endpoint()
     from concordia.contrib.language_models.ollama.ollama_model import OllamaLanguageModel
@@ -137,12 +150,12 @@ def factories(model_name, embedding_model):
             # Client-level deadline remains 120 seconds per request.
             result=_text(self._client,self._model_name,self._system_message,prompt,
                 max_tokens=max_tokens,terminators=[*self._terminators,*terminators],
-                temperature=temperature,top_p=top_p,top_k=top_k,seed=seed)
+                temperature=temperature,top_p=top_p,top_k=top_k,seed=seed,telemetry=telemetry)
             if self._measurements is not None:
                 self._measurements.publish_datum(self._channel,{"raw_text_length":len(result)})
             return result
         def sample_choice(self,prompt,responses,*,seed=None):
-            result=_choice(self._client,self._model_name,self._system_message,prompt,responses,seed=seed)
+            result=_choice(self._client,self._model_name,self._system_message,prompt,responses,seed=seed,telemetry=telemetry)
             if self._measurements is not None:
                 self._measurements.publish_datum(self._channel,{"choices_calls":result[2]["attempts"]-1})
             return result
@@ -158,7 +171,9 @@ def factories(model_name, embedding_model):
     def embedder_factory(actor):
         client = ollama.Client(host=endpoint, timeout=60)
         def embed(text):
-            result = client.embed(model=embedding_model, input=text)
+            options={"num_gpu":0} if cpu_embeddings else {}
+            result = client.embed(model=embedding_model,input=text,options=options,keep_alive="10m")
+            _timings(result,"embedding",telemetry)
             return np.asarray(result["embeddings"][0], dtype=float)
         return embed
 
