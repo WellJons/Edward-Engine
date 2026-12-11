@@ -8,6 +8,9 @@ on:
       - 'integrations/adventure_*.py'
       - 'scripts/native_continuous.py'
       - 'scripts/native_archive_worker.py'
+      - 'scripts/native_astra_fixture_bridge.py'
+      - 'providers/astra/native_scene.py'
+      - 'providers/astra/client.py'
       - 'scripts/native_turn.py'
       - 'tests/test_native_session_store.py'
       - 'patches/concordia-*.patch'
@@ -51,5 +54,19 @@ jobs:
           python -m scripts.native_continuous --root "$EDWARD_STORE" turn --request first --action "Inspect the ferry gate." --fixture-review --talemate-python "$TALEMATE_PY"
           python -m scripts.native_continuous --root "$EDWARD_STORE" status > "$RUNNER_TEMP/native-status.json"
           python -c "import json,os; p=json.load(open(os.environ['RUNNER_TEMP']+'/native-status.json')); assert (p['revision'],p['status'],p['request'],p['publication_allowed'])==(2,'saved','second',False)"
+      - name: Qualify Astra shared-bridge player narration without sharing world secrets
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia"
+          export EDWARD_STORE="$RUNNER_TEMP/native-single-entry"
+          export ASTRA_BRIDGE="$RUNNER_TEMP/synthetic-astra"
+          python -m scripts.native_continuous --root "$EDWARD_STORE" astra-submit --request second --bridge "$ASTRA_BRIDGE"
+          python -m scripts.native_astra_fixture_bridge --bridge "$ASTRA_BRIDGE"
+          python -m scripts.native_continuous --root "$EDWARD_STORE" astra-collect --request second --bridge "$ASTRA_BRIDGE" > "$RUNNER_TEMP/astra-receipt.json"
+          python -m scripts.native_continuous --root "$EDWARD_STORE" astra-preview --request second > "$RUNNER_TEMP/astra-preview.json"
+          export ASTRA_DRAFT_HASH="$(python -c "import json,os; print(json.load(open(os.environ['RUNNER_TEMP']+'/astra-receipt.json'))['draft_hash'])")"
+          python -m scripts.native_continuous --root "$EDWARD_STORE" astra-approve --request second --draft-hash "$ASTRA_DRAFT_HASH" --evidence "Independent fixture check: the mock bridge copied only reviewed visible sources, without inventing events." > "$RUNNER_TEMP/astra-approved.json"
+          python -m scripts.native_continuous --root "$EDWARD_STORE" astra-readout --request second > "$RUNNER_TEMP/astra-readout.json"
+          python -c "import json,os; p=json.load(open(os.environ['RUNNER_TEMP']+'/astra-readout.json')); assert (p['revision'],p['status'],len(p['blocks']))==(2,'approved_readout',len(json.load(open(os.environ['RUNNER_TEMP']+'/astra-preview.json'))['blocks']))"
+          python -m scripts.native_continuous --root "$EDWARD_STORE" verify
       - name: Check durable store crash-recovery contracts
         run: python -m unittest discover -s tests -p test_native_session_store.py -v
