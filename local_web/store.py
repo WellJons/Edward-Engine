@@ -40,6 +40,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS native_publications(revision INTEGER PRIMARY KEY,request_id TEXT NOT NULL UNIQUE REFERENCES turns(request_id),pair_digest TEXT NOT NULL UNIQUE,bundle_digest TEXT NOT NULL UNIQUE,world_digest TEXT NOT NULL,private_json TEXT NOT NULL,created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_requests(request_id TEXT PRIMARY KEY REFERENCES turns(request_id),base_pair TEXT,base_world TEXT);
             CREATE TABLE IF NOT EXISTS native_jobs(request_id TEXT PRIMARY KEY REFERENCES native_requests(request_id),stage TEXT NOT NULL,policy TEXT NOT NULL,candidate TEXT,approval TEXT,draft TEXT,error_code TEXT,updated_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS native_world_reviews(request_id TEXT NOT NULL REFERENCES native_jobs(request_id),candidate_hash TEXT NOT NULL,stage TEXT NOT NULL,profile TEXT NOT NULL,report TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(request_id,candidate_hash));
             CREATE TABLE IF NOT EXISTS native_planner_jobs(request_id TEXT NOT NULL REFERENCES native_jobs(request_id),draft_hash TEXT NOT NULL,stage TEXT NOT NULL,profile TEXT NOT NULL,proposal TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(request_id,draft_hash));
             CREATE TABLE IF NOT EXISTS native_quality_attempts(request_id TEXT NOT NULL REFERENCES native_jobs(request_id),attempt INTEGER NOT NULL,stage TEXT NOT NULL,original_draft TEXT NOT NULL,brief_hash TEXT NOT NULL,inputs TEXT NOT NULL,plan TEXT NOT NULL,profile TEXT NOT NULL,report TEXT,repaired_draft TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(request_id,attempt));
             CREATE TABLE IF NOT EXISTS world_reference(revision INTEGER PRIMARY KEY,digest TEXT NOT NULL UNIQUE,body TEXT NOT NULL,created_at TEXT NOT NULL);
@@ -104,6 +105,8 @@ class Store:
                 result["director"]["quality_job"]=public_quality(c)
                 from local_web.planner_queue import public_planner
                 result["director"]["planner_job"]=public_planner(c)
+                from local_web.world_review_queue import public_world_review
+                result["director"]["world_review_job"]=public_world_review(c)
                 world=c.execute("SELECT digest,body FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
                 result["world_digest"]=world["digest"] if world else None
                 if result["world_digest"]!=known_world or not world:
@@ -321,6 +324,19 @@ class Store:
     def quality_required(self):
         with self.db() as c:return self._quality_required(c)
 
+    def enable_world_review(self):
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if not self._quality_required(c):raise Conflict("Strict quality rehearsal required")
+            if c.execute("SELECT 1 FROM settings WHERE key='world_review_required' AND value='1'").fetchone():return
+            if c.execute("SELECT 1 FROM turns WHERE channel='chronicles' LIMIT 1").fetchone():
+                raise Conflict("World review mode requires a fresh Chronicle timeline")
+            c.execute("INSERT INTO settings(key,value) VALUES('world_review_required','1')")
+
+    def world_review_required(self):
+        with self.db() as c:
+            return c.execute("SELECT 1 FROM settings WHERE key='world_review_required' AND value='1'").fetchone() is not None
+
     def native_status(self):
         with self.db() as c:
             enabled=self._native_enabled(c)
@@ -331,9 +347,11 @@ class Store:
             quality_job=public_quality(c)
             from local_web.planner_queue import public_planner
             planner_job=public_planner(c)
+            from local_web.world_review_queue import public_world_review
+            world_review_job=public_world_review(c)
         return {"mode":"native_rehearsal" if enabled else "draft_queue",
                 "revision":row["revision"] if row else 0,"canonical":False,
-                "automatic_director":False,"job":job,"worker":worker,"quality_required":quality,"quality_job":quality_job,"planner_job":planner_job}
+                "automatic_director":False,"job":job,"worker":worker,"quality_required":quality,"quality_job":quality_job,"planner_job":planner_job,"world_review_job":world_review_job}
 
     def native_previous(self):
         """Private local review only; never exposed through the HTTP API."""
@@ -409,7 +427,13 @@ class Store:
         from local_web.quality_queue import require_publishable
         require_publishable(c,request_id,bundle)
         job=c.execute("SELECT stage,candidate,approval,draft FROM native_jobs WHERE request_id=?",(request_id,)).fetchone()
-        if job is None:return
+        required=c.execute("SELECT 1 FROM settings WHERE key='world_review_required' AND value='1'").fetchone()
+        if job is None:
+            if required:raise Conflict("Reviewed native world job required")
+            return
+        if required:
+            from local_web.world_review_queue import require_approval
+            require_approval(c,request_id,json.loads(job["candidate"]),json.loads(job["approval"]))
         if job["stage"]!="narrative_review":raise Conflict("Orchestrated native request has not reached narrative review")
         if (bundle.get("candidate")!=json.loads(job["candidate"]) or bundle.get("approval")!=json.loads(job["approval"])
             or bundle.get("narrative",{}).get("packet",{}).get("draft")!=json.loads(job["draft"])):
