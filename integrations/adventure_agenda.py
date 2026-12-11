@@ -187,7 +187,10 @@ def discover(base,*,boundary,scope,factory=None):
                     option=_option("native_journey_arrival",{
                         "actor":trip["actor"],"due":trip["due"]})
                     if trip["minutes"]<=60:
-                        options.insert(0,option)
+                        # A formation already due *now* is more urgent
+                        # than a journey arriving later this hour.
+                        after_due=sum(o["kind"]=="formation_arrival" for o in options)
+                        options.insert(after_due,option)
                     else:
                         options.append(option)
                 # Original native FrontierArchitect already generates a
