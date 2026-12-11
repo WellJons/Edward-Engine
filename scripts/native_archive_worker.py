@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import json
 from pathlib import Path
+import tempfile
 
 
 def _read(path):
@@ -21,23 +22,67 @@ def _read(path):
 async def archive(candidate,approval,base):
     from talemate.tale_mate import Scene
     from talemate.character import Character
+    import talemate.instance as instance
+    import talemate.config.state as state
+    from talemate.config.schema import Config
+    from talemate.agents.memory import MemoryAgent
     from integrations.adventure_talemate_checkpoint import (
         restore_native_session,validate_session)
     from integrations.adventure_turn_review import archive_candidate,validate_approval
+
+    class SourceOnlyMemory(MemoryAgent):
+        """Use native agent interface, but never open the user's vector DB.
+
+        Upstream load_scene_from_data requires an instantiated memory agent
+        even when restoring a source-only scene. Like the upstream native
+        persistence fixture, this archive worker has no retrieval backend:
+        the native saved knowledge/perspectives are authoritative.
+        """
+        async def set_db(self):
+            return None
+
+        async def add(self, *args, **kwargs):
+            return True
+
+        async def add_many(self, *args, **kwargs):
+            return None
+
+        async def rebuild_audience_index(self, *args, **kwargs):
+            return None
+
+        def close_db(self, *args, **kwargs):
+            return None
+
     data=validate_approval(candidate,approval,base)
-    scene=Scene()
-    if base is None:
-        viewer=data["turn"]["packet"]["viewer"]
-        scene.name="Edward synthetic integrated session"
-        scene.project_name="edward_synthetic_integrated"
-        scene.knowledge_eligibility="perception"
-        scene.character_data={viewer:Character(name=viewer,is_player=True)}
-        scene._agent_settings_opted_out=True
-    else:
-        await restore_native_session(base,scene=scene,scope="synthetic")
-    paired=archive_candidate(scene,candidate,approval,base=base,scope="synthetic")
-    validate_session(paired)
-    return paired
+    old_agents=dict(instance.AGENTS)
+    old_config,old_file=state.CONFIG,state.CONFIG_FILE
+    old_scenes_dir=Scene.__dict__.get("scenes_dir")
+    with tempfile.TemporaryDirectory(prefix="edward-talemate-archive-") as private:
+        state.CONFIG_FILE=Path(private)/"config.yaml"
+        state.CONFIG=Config()
+        Scene.scenes_dir=classmethod(lambda cls: private)
+        instance.AGENTS.clear()
+        try:
+            instance.AGENTS["memory"]=SourceOnlyMemory()
+            scene=Scene()
+            if base is None:
+                viewer=data["turn"]["packet"]["viewer"]
+                scene.name="Edward synthetic integrated session"
+                scene.project_name="edward_synthetic_integrated"
+                scene.knowledge_eligibility="perception"
+                scene.character_data={viewer:Character(name=viewer,is_player=True)}
+                scene._agent_settings_opted_out=True
+            else:
+                await restore_native_session(base,scene=scene,scope="synthetic")
+            paired=archive_candidate(scene,candidate,approval,base=base,scope="synthetic")
+            validate_session(paired)
+            return paired
+        finally:
+            instance.AGENTS.clear()
+            instance.AGENTS.update(old_agents)
+            state.CONFIG,state.CONFIG_FILE=old_config,old_file
+            if old_scenes_dir is not None:
+                Scene.scenes_dir=old_scenes_dir
 
 
 def main():
