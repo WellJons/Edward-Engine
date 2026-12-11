@@ -12,6 +12,7 @@ import tempfile
 import time
 import threading
 from core.turns import digest
+from integrations.adventure_talemate_scene import action_text
 from local_web.store import Store,Conflict
 from local_web.jobs import Jobs,sealed
 from local_web.server import process_lock
@@ -51,7 +52,7 @@ def narrative_local(row,base,config,*,source_plan=None):
         return draft_from_context(context,bridge=config["bridge"],source_plan=source_plan,style_version=config.get("narrator_style",1))
     p=context["packet"];t=p["turn"]["packet"]
     return {"scope":"synthetic","run_id":t["run_id"],"revision":t["revision"],
-        "context_hash":p["turn"]["hash"],"player_action":t["action"]["text"],
+        "context_hash":p["turn"]["hash"],"player_action":action_text(t),
         "history_hash":digest(p["prior"]),
         "blocks":[{"id":e["id"],"kind":e["kind"],"text":e["text"],"verbatim":e["kind"]=="npc_resolution"} for e in t["consequences"]],
         "status":"needs_review","world_changed":False,"history_committed":False}
