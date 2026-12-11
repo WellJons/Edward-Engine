@@ -44,7 +44,9 @@ def rows(conn,table,worlds,batches):
     with conn.cursor(name="edward_transfer_"+table) as cur:
         cur.execute(query,(list(values),))
         for (raw,) in cur:
-            yield json.loads(raw)
+            # Preserve PostgreSQL JSON numeric precision and exact source text.
+            # Decode only for verification; do not round-trip through floats.
+            yield raw
 
 
 def write_rows(path,items):
@@ -52,8 +54,13 @@ def write_rows(path,items):
     fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     with os.fdopen(fd,"wb") as stream:
         for item in items:
-            if not isinstance(item,dict):raise ValueError("Expected complete source row")
-            line=(canonical_json(item)+"\n").encode("utf-8")
+            if isinstance(item,str):
+                if "\n" in item or "\r" in item or not isinstance(json.loads(item),dict):
+                    raise ValueError("Expected one complete PostgreSQL JSON object")
+                line=(item+"\n").encode("utf-8")
+            elif isinstance(item,dict):
+                line=(canonical_json(item)+"\n").encode("utf-8")
+            else:raise ValueError("Expected complete source row")
             if len(line)>16*1024*1024:raise ValueError("Source row exceeds supported transfer size")
             stream.write(line);h.update(line);count+=1;size+=len(line)
     return {"file":path.name,"rows":count,"bytes":size,"sha256":h.hexdigest()}
@@ -122,7 +129,7 @@ def verify(directory):
         or p["canonical_write"] is not False or set(p["files"])!=set(WORLD_TABLES+BATCH_TABLES)):
         raise ValueError("Invalid source capture manifest")
     source=p["source"];worlds=set(source["worlds"]);batches=set(source["batches"])
-    matching=[]
+    matching=[];runtime=[];checkpoints=[];world_rows=[];sessions=[]
     for table,meta in p["files"].items():
         if meta["file"]!=table+".jsonl":raise ValueError("Unexpected source filename")
         key="id" if table=="worlds" else "batch" if table in BATCH_TABLES else "world"
@@ -136,9 +143,22 @@ def verify(directory):
                     raise ValueError("Unexpected world/batch row in "+table)
                 if table=="canon_source_snapshots" and (row["batch"],row["source_id"])==(source["current_batch"],source["checkpoint"]["scene_id"]):
                     matching.append(row)
+                if table=="live_story_runtime" and row["world"]==source["world"]:runtime.append(row)
+                if table=="canon_checkpoint" and row["world"]==source["canonical_graph"]:checkpoints.append(row)
+                if table=="worlds" and row["id"]==source["world"]:world_rows.append(row)
+                if table=="story_sessions" and row["world"]==source["world"]:sessions.append(row)
         if (count,size,h.hexdigest())!=(meta["rows"],meta["bytes"],meta["sha256"]):
             raise ValueError("Changed source table: "+table)
     cp=source["checkpoint"]
+    if len(runtime)!=1 or len(checkpoints)!=1 or len(world_rows)!=1 or not sessions:
+        raise ValueError("Missing stopped runtime identity")
+    r=runtime[0];s=checkpoints[0];w=world_rows[0]
+    if (r["status"]!="await_player" or r["active_request"] is not None
+        or (r["source_id"],r["source_scene"],r["source_hash"],r["endpoint"])!=(cp["scene_id"],cp["scene_number"],cp["source_hash"],cp["endpoint"])
+        or (s["batch"],s["source_id"],s["scene_no"],s["endpoint"])!=(source["current_batch"],cp["scene_id"],cp["scene_number"],cp["endpoint"])
+        or (w["revision"],w["minute"])!=(cp["revision"],cp["minute"])
+        or any(x["pending_scene"] is not None for x in sessions)):
+        raise ValueError("Captured runtime boundary differs from manifest")
     if len(matching)!=1 or matching[0]["content_hash"]!=cp["source_hash"]:
         raise ValueError("Exact current scene source absent")
     if matching[0]["properties"].get("Конечная секунда")!=cp["endpoint"]:
