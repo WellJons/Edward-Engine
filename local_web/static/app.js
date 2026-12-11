@@ -47,7 +47,7 @@ function state(){
   if(channel==="chronicles"){
     $("heading").textContent="Летопись";
     $("notice").textContent=status?.director?.mode==="native_rehearsal"?
-      "Репетиция Concordia / Talemate · сохранено ходов: "+status.director.revision+(status.director.quality_required?" · строгий контроль качества. Не канон.":" · ожидает проверку режиссёра. Не канон."):
+      "Репетиция Concordia / Talemate · сохранено ходов: "+status.director.revision+(status.director.quality_required?" · строгий контроль качества. Не канон.":" · тестовая история. Не канон."):
       "Режиссёрский контур пока не подключён. Действия сохраняются в очереди; канон не меняется.";
     $("text").placeholder="Что делает или говорит Эдвард?";
   }else{
@@ -73,7 +73,7 @@ function formatDate(raw){
 function bubble(role,text,time,revision=null){
   const node=el("div","entry "+role);
   node.append(el("span","meta",role==="user"?"Ты · "+time:
-    (channel==="chronicles"?(revision?"Проверенная репетиция · ход "+revision:"Черновик режиссёра · не канон"):status?.provider?.kind==="astra"?"Astra · песочница":"Локальная модель")+" · "+time));
+    (channel==="chronicles"?(revision?"Тестовая сцена · ход "+revision:"Черновик режиссёра · не канон"):status?.provider?.kind==="astra"?"Astra · песочница":"Локальная модель")+" · "+time));
   node.append(el("div","bubble",text));return node;
 }
 function render(){
@@ -279,7 +279,7 @@ function updateInspector(){
   const p=native||status?.provider;
   $("provider-name").textContent=p?.label||"Не подключён";
   $("provider-state").textContent=p?.kind==="astra"?
-    (["ready","connected"].includes(p.connection)?"Мост на связи":p.connection==="busy"?"Ожидание результата":p.connection==="stale"?"Нет свежего сигнала":"Мост не отвечает"):
+    (["ready","connected"].includes(p.connection)?(p.busy?"Astra генерирует":"Мост на связи"):p.connection==="busy"?"Ожидание результата":p.connection==="stale"?"Нет свежего сигнала":"Мост не отвечает"):
     p?.configured?"Настроен · тестовый режим":"Ожидание подключения";
   $("provider-detail").textContent=native?"Astra для симуляции и рассказчика. Тестовая летопись; изоляция NPC не подтверждена.":p?.kind==="astra"?
     "Общий контекст Astra. Только тестовые запросы; изоляция NPC не подтверждена.":
@@ -384,7 +384,13 @@ function updateDirectorProgress(){
     ({assessing:"Проверка причинности и последствий мира",passed:"Мир проверен моделью; требуется утверждение",rejected:"Расчёт мира отклонён",failed:"Проверка мира остановлена"}[d.world_review_job.stage]||null):null;
   const sourceLabel=stage==="approved"&&d.source_direction_job?
     ({planning:"Режиссура до написания сцены",ready:"Акценты сцены готовы",failed:"Подготовка акцентов остановлена"}[d.source_direction_job.stage]||null):null;
-  $("director-stage").textContent=(sourceLabel||worldDelegateLabel||worldLabel||finalLabel||plannerLabel||qualityLabel||label)+(detail?" · "+detail:"")+health;
+  const provider=status?.native_provider,progress=provider?.world_progress;
+  const counts=stage==="proposing"&&progress?.submitted?
+    " · ответы Astra "+progress.complete+"/"+progress.submitted+
+    (progress.processing?" · генерация":progress.queued?" · в очереди":progress.uncertain?" · состояние запроса не подтверждено":""):"";
+  const connection=["proposing","drafting"].includes(stage)&&provider?
+    (provider.connection==="stale"?" · сигнал Astra устарел":provider.connection==="offline"||provider.connection==="error"?" · мост Astra недоступен":""):"";
+  $("director-stage").textContent=(sourceLabel||worldDelegateLabel||worldLabel||finalLabel||plannerLabel||qualityLabel||label)+(detail?" · "+detail:"")+health+counts+connection;
   const phase={queued:-1,proposing:0,retry_proposal:0,world_review:1,approved:1,drafting:2,narrative_review:3,failed:-1}[stage]??-1;
   document.querySelectorAll(".director-steps span").forEach((node,i)=>{
     node.dataset.state=stage==="failed"?"stopped":i<phase?"done":i===phase?"active":"waiting";

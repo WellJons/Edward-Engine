@@ -71,8 +71,23 @@ class AstraClient:
             status='stale'
         else:
             status='connected' if row['status']=='ready' else 'error'
-        return {'status':status,'isolated_context':False,
+        result={'status':status,'isolated_context':False,
                 'protocol_version':row.get('version') if isinstance(row.get('version'),str) else None}
+        if status=='connected' and type(row.get('busy')) is bool:
+            result['busy']=row['busy']
+        return result
+
+    def world_progress(self, request):
+        """Counts for one native game request; no prompts, IDs or result text."""
+        self._id(request)
+        prefix='asw-'+hashlib.sha256(request.encode('utf-8')).hexdigest()[:16]+'-'
+        counts={'submitted':0,'complete':0,'processing':0,'queued':0,'uncertain':0}
+        for path in self.requests.glob(prefix+'*.json'):
+            if not ID_RE.fullmatch(path.stem):continue
+            state=self.status(path.stem)
+            counts['submitted']+=1
+            counts[state if state in ('complete','processing','queued') else 'uncertain']+=1
+        return counts
 
     def status(self, ident):
         self._id(ident)

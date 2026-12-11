@@ -45,3 +45,18 @@ class HomeAccessTests(unittest.TestCase):
             with patch("sys.argv",["launch","--fixture","--lan-pin","--check"]),patch("local_web.launch.preflight") as pre:
                 with self.assertRaises(SystemExit):main()
                 pre.assert_not_called()
+
+
+class AstraProgressTests(unittest.TestCase):
+    def test_native_progress_counts_only_current_request(self):
+        import hashlib
+        from providers.astra.client import AstraClient
+        with tempfile.TemporaryDirectory() as folder:
+            client=AstraClient(folder)
+            prefix="asw-"+hashlib.sha256(b"current").hexdigest()[:16]+"-"
+            other="asw-"+hashlib.sha256(b"other").hexdigest()[:16]+"-"
+            for i in range(3):client.submit(prefix+str(i),"synthetic",scope="synthetic")
+            client.submit(other+"0","unrelated",scope="synthetic")
+            (client.root/"inbox"/(prefix+"0.json")).rename(client.root/"processing"/(prefix+"0.json"))
+            (client.root/"inbox"/(prefix+"1.json")).rename(client.root/"outbox"/(prefix+"1.json"))
+            self.assertEqual(client.world_progress("current"),{"submitted":3,"complete":1,"processing":1,"queued":1,"uncertain":0})

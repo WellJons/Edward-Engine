@@ -61,6 +61,47 @@ class FastPlayTests(unittest.TestCase):
             astra.side_effect=ProviderError("failed")
             self.assertEqual(narrative_local(row,None,cfg),{"fixture":"source"})
 
+    def test_story_prose_receipt_preserves_native_action_and_npc_text(self):
+        from copy import deepcopy
+        from core.turns import digest
+        from local_web.fast_play import exact_draft
+        from local_web.native_review import source_receipt,SemanticReviewRequired
+        from local_web.astra_narrator import _plan
+        def entry(i,kind,actor,text):
+            return {"id":i,"kind":kind,"actor":actor,"location_id":"gate","clock":"00:00","tick":1,"text":text}
+        packet={"scope":"synthetic","run_id":"integration-test-prose","revision":1,"minute":0,"viewer":"Ed",
+            "action":entry(1,"player_action","Ed","Inspect the gate."),
+            "consequences":[entry(2,"scene_resolution","Ed","The gate is locked."),entry(3,"npc_resolution","Mera","Mera says no.")]}
+        turn={"packet":packet,"hash":digest(packet)}
+        context_packet={"scope":"synthetic","prior":[],"turn":turn}
+        context={"packet":context_packet,"hash":digest(context_packet)}
+        _,_,rewrite,prompt=_plan(context,style_version=3)
+        self.assertEqual(rewrite,[2])
+        self.assertIn("Режиссёрская подача",prompt)
+        draft=exact_draft(context)
+        draft["blocks"][0]["text"]="The gate will not open."
+        row={"stage":"narrative_review","candidate":{},"approval":{"packet":{"evidence":EVIDENCE}},
+             "policy":{"astra_story_play":True},"draft":draft}
+        with patch("integrations.adventure_narrative_context.export_context",return_value=context):
+            with self.assertRaises(SemanticReviewRequired):source_receipt(row,None)
+            receipt=source_receipt(row,None,story_play=True)
+            self.assertIn("no independent semantic review",receipt["packet"]["evidence"])
+            self.assertEqual(receipt["packet"]["draft"],draft)
+            for mutation in ("npc","action","history"):
+                bad=deepcopy(row)
+                if mutation=="npc":bad["draft"]["blocks"][1]["text"]="Mera agrees."
+                elif mutation=="action":bad["draft"]["player_action"]="Break the gate."
+                else:bad["draft"]["history_hash"]="f"*64
+                with self.assertRaises(SemanticReviewRequired):source_receipt(bad,None,story_play=True)
+            with self.assertRaises(SemanticReviewRequired):source_receipt(row|{"policy":{}},None,story_play=True)
+
+    def test_story_timeout_publishes_exact_source_without_retry(self):
+        from providers.astra.client import ProviderPending
+        row={"candidate":{},"approval":{"packet":{"evidence":EVIDENCE}},"stage":"drafting","updated_at":"2000-01-01T00:00:00+00:00"}
+        cfg={"astra_world":True,"astra_story_play":True,"narrator":"astra","bridge":"bridge"}
+        with patch("integrations.adventure_narrative_context.export_context",return_value={}),patch("local_web.fast_play.exact_draft",return_value={"fixture":"source"}),patch("local_web.astra_narrator.draft_from_context",side_effect=ProviderPending("pending")):
+            self.assertEqual(narrative_local(row,None,cfg),{"fixture":"source"})
+
     def test_fast_reviewer_starts_automatically(self):
         a=argparse.Namespace(talemate_python=None,astra_fast_play=True,data=Path("data"))
         with patch("local_web.launch.talemate_python",return_value=Path("python")):

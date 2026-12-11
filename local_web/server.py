@@ -67,11 +67,22 @@ class App:
     def native_provider_status(self):
         if self.native_astra_bridge is None:return None
         from providers.astra.client import AstraClient,ProviderError
-        try:health=AstraClient(self.native_astra_bridge).bridge_health()
+        client=AstraClient(self.native_astra_bridge)
+        try:health=client.bridge_health()
         except (ProviderError,OSError,ValueError):health={"status":"error"}
-        return {"kind":"astra","label":"Astra","connection":health["status"],
+        result={"kind":"astra","label":"Astra","connection":health["status"],
                 "configured":True,"shared_context":True,"scope":"synthetic",
                 "real_execution_verified":False}
+        if "busy" in health:result["busy"]=health["busy"]
+        if self.store is not None:
+            # Do not deserialize the potentially large private world bundle
+            # just to render progress. Expose aggregate counts only.
+            with self.store.db() as c:
+                job=c.execute("SELECT j.request_id FROM native_jobs j JOIN turns t ON t.request_id=j.request_id WHERE t.channel='chronicles' AND t.status='queued' AND j.stage='proposing'").fetchone()
+            if job:
+                try:result["world_progress"]=client.world_progress(job["request_id"])
+                except (ProviderError,OSError,ValueError):pass
+        return result
     def provider_status(self):
         if self.astra is not None:
             connection="busy" if self.store.running() else self.astra.status()
