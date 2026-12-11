@@ -80,3 +80,25 @@ CI. The test bridge only qualifies the wire protocol on a synthetic
 world. The next unblocked milestone is to connect reviewed autonomous
 offscreen world progression to this same persistent save path, without
 diverging from existing Concordia and Talemate.
+
+## Single-session remote NPC causality (December 2026)
+
+Native autonomous progress is staged by `scripts/native_world_prelude.py`
+and `scripts.native_continuous world-discover/world-stage/world-inspect/world-review`.
+This must stay attached to the **existing saved pair** with an exact
+`base_commit` and an independently reviewed candidate. The original
+`adventure_agenda.stage`, `stage_autonomous` and
+`approve_autonomous` must be reused. Until the separate visible-events
+archive exists, permit only actual `remote_initiative` with ZERO directly
+visible events for Ed; never invent a player "wait" or silently replay
+an unreviewed NPC event. `native_turn.propose` may run the user's
+next explicit human turn from the reviewed native remote checkpoint, and
+the final independent `approve` must check journal continuity again.
+
+**Security:** world-inspect output is director-private, NEVER shared
+Astra input or player readout. Astra receives only the normal reviewed
+player-view after that real human action is archived through Talemate.
+The remote prelude pending files are non-authoritative; HEAD moves only
+after the full original world+scene paired human turn commit. Do not
+misrepresent this as an autonomous background runner or live/canonical
+simulation. See `docs/native-remote-prelude.md`.
