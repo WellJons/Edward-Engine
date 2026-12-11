@@ -46,10 +46,11 @@ class RegionalNativeTests(unittest.TestCase):
                                      if e["kind"] == KIND]))
             self.assertNotIn(first["event_id"], {e["event_id"] for e in
                 prepare(p["world"], scope="synthetic")["packet"]["events"]})
-            self.assertEqual(base["packet"]["player_location_id"],
-                             p["world"]["packet"]["player_location_id"])
-            self.assertEqual(base["packet"]["player_inventory"],
-                             p["world"]["packet"]["player_inventory"])
+            from integrations.adventure_turn_review import _native_ledger
+            initial_world = _native_ledger(base["packet"])
+            resumed_world = _native_ledger(p["world"]["packet"])
+            for field in ("player_location_id", "player_inventory", "player_status"):
+                self.assertEqual(initial_world[field], resumed_world[field])
         finally:
             if reopened is not None:
                 close(reopened)
