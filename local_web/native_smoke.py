@@ -194,12 +194,14 @@ def verify_quality_queue(original):
     from local_web.quality_worker import tick
     from local_web.native_planner import snapshot,accept
     from local_web.planner_queue import tick as planner_tick,PlannerQueue
+    from local_web.source_direction import enable as enable_direction,saved as saved_direction,validate as validate_direction
+    from local_web.native_worker import step as native_step
     from integrations.adventure_scene_quality import review,CRITERIA
     from integrations.adventure_narrative_context import export_context
     with tempfile.TemporaryDirectory() as folder:
         root=Path(folder);path=root/"quality-queue.sqlite3";bridge=root/"bridge";bridge.mkdir()
         (bridge/"ready.json").write_text(json.dumps({"status":"ready","time":time.time()}),encoding="utf-8")
-        store=Store(path);store.enable_native();store.enable_quality();store.enable_world_review()
+        store=Store(path);store.enable_native();store.enable_quality();store.enable_world_review();enable_direction(store)
         bundle=copy.deepcopy(original)
         req=str(uuid.uuid4());store.send("chronicles",req,bundle["candidate"]["packet"]["action"])
         jobs=Jobs(store);jobs.begin(req,{"narrator":"astra","bridge":str(bridge)})
@@ -232,13 +234,45 @@ def verify_quality_queue(original):
         assert jobs.current()["stage"]=="world_review"
         assert not list(bridge.glob("inbox/*.json"))
         assert WorldQueue(store).accept(req,evidence_text=bundle["approval"]["packet"]["evidence"])==bundle["approval"]
-        jobs.move(req,"approved","drafting")
         ctx=export_context(bundle["candidate"],bundle["approval"],base=None)
+        config={"narrator":"astra","bridge":str(bridge)}
+        try:jobs.move(req,"approved","drafting")
+        except Conflict:pass
+        else:raise AssertionError("Pre-narration direction bypassed")
+        assert native_step(store,config)=="approved"
+        assert not list(bridge.glob("inbox/*.json"))
+        source_plan={"context_hash":ctx["hash"],"mode":"investigation",
+            "beats":[{"id":e["id"],"emphasis":"sensory"} for e in ctx["packet"]["turn"]["packet"]["consequences"]]}
+        class SourcePlanner:
+            def sample_text(self,prompt,**kwargs):
+                assert "REMOTE_PRIVATE_SESSION_478" not in prompt
+                assert "native_adventure" not in prompt
+                return json.dumps(source_plan)
+        planner_profile={"fixture":"planner"}
+        assert planner_tick(store,planner_profile,model_factory=SourcePlanner)=="source_ready"
+        store=Store(path);jobs=Jobs(store)
+        assert planner_tick(store,planner_profile,model_factory=no_world_model)=="source_ready"
+        assert saved_direction(store,req,ctx)==source_plan
+        bad=copy.deepcopy(source_plan);bad["beats"][0]["emphasis"]="Invent new event."
+        try:validate_direction(ctx,bad)
+        except ValueError:pass
+        else:raise AssertionError("Unsafe free-text direction accepted")
+        (bridge/"ready.json").write_text(json.dumps({"status":"ready","time":time.time()}),encoding="utf-8")
+        assert native_step(store,config)=="drafting"
+        initial=next((bridge/"inbox").glob("*.json"))
+        message=json.loads(initial.read_bytes())
+        assert "Редакторские акценты" in message["prompt"]
+        assert "REMOTE_PRIVATE_SESSION_478" not in message["prompt"]
+        assert "native_adventure" not in message["prompt"]
         inputs={"witnesses":[],"motifs":[],"previous_pressure":None,"recent_modes":[]}
         brief=build_brief(ctx,bundle["candidate"]["packet"]["world"],inputs,previous=None)
         draft=copy.deepcopy(bundle["narrative"]["packet"]["draft"])
         draft["history_hash"]=digest(ctx["packet"]["prior"])
-        jobs.move(req,"drafting","narrative_review",artifact=draft)
+        initial.rename(bridge/"processing"/initial.name)
+        (bridge/"outbox"/initial.name).write_text(json.dumps({"id":message["id"],"status":"success",
+            "text":json.dumps({"blocks":[{"id":b["id"],"text":b["text"]} for b in draft["blocks"] if not b["verbatim"]]})}),encoding="utf-8")
+        assert native_step(store,config)=="narrative_review"
+        assert jobs.current()["draft"]==draft
         ids=[b["id"] for b in draft["blocks"]]
         b=brief["packet"]
         plan={"direction":{"brief_hash":b["direction"]["hash"],"mode":"investigation",
@@ -299,6 +333,7 @@ def verify_quality_queue(original):
         assert tick(store,profile,model_factory=Critic,auto_repair=True)=="repair_pending"
         request=next((bridge/"inbox").glob("*.json"));raw=request.read_bytes()
         q=json.loads(raw);assert "PRIVATE_CRITIC_REASON" not in q["prompt"]
+        assert "Редакторские акценты" in q["prompt"]
         assert "REMOTE_PRIVATE_SESSION_478" not in q["prompt"]
         assert "native_adventure" not in q["prompt"]
         store=Store(path);jobs=Jobs(store);queue=QualityQueue(store)
