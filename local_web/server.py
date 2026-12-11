@@ -20,7 +20,7 @@ from providers.astra.client import ProviderPending
 
 STATIC=Path(__file__).with_name("static")
 ASSETS={"/":("index.html","text/html; charset=utf-8"),"/app.js":("app.js","text/javascript; charset=utf-8"),
-        "/style.css":("style.css","text/css; charset=utf-8"),"/world.js":("world.js","text/javascript; charset=utf-8")}
+        "/style.css":("style.css","text/css; charset=utf-8"),"/world.js":("world.js","text/javascript; charset=utf-8"),"/ambient.js":("ambient.js","text/javascript; charset=utf-8")}
 MAX_BODY=100000
 PRIVATE_NETWORKS=tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))
 
