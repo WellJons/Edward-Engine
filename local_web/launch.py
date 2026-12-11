@@ -37,7 +37,9 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--data",type=Path,default=Path.home()/".edward-rehearsal")
     p.add_argument("--concordia-python",type=Path,required=True)
-    p.add_argument("--talemate-python",type=Path,help="Opt in to exact-source publication using prepared native Talemate environment")
+    publication=p.add_mutually_exclusive_group()
+    publication.add_argument("--talemate-python",type=Path,help="Opt in to exact-source diagnostic publication")
+    publication.add_argument("--quality",action="store_true",help="Require trusted saga quality receipt on every turn")
     p.add_argument("--lan",action="store_true");p.add_argument("--port",type=int,default=8765)
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fixture",action="store_true");mode.add_argument("--model")
@@ -54,6 +56,8 @@ def main():
     if len(password)<12:p.error("Password must contain at least 12 characters")
     with process_lock(a.data/"launch.lock"):
         store=Store(a.data/"chat.sqlite3");store.enable_native()
+        if a.quality:store.enable_quality()
+        if store.quality_required() and reviewer is not None:p.error("Exact-source reviewer cannot run on strict quality timeline")
         children=[]
         try:
             # Browser password is passed only to the server, not the native
