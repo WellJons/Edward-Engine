@@ -136,6 +136,18 @@ def require_approval(c,request,candidate,approval,primary):
         or p["boundary"]!=approval["packet"]["turn"]["packet"].get("boundary")
         or p["profile"]!=json.loads(row["profile"]) or p["response"]["material_hash"]!=row["material_hash"]):
         raise Conflict("Changed delegated world proof")
+    # Reconstruct the exact pre-turn base during both approval and archive audit.
+    from local_web.archive_storage import unpack
+    reference=c.execute("SELECT base_pair FROM native_requests WHERE request_id=?",(request,)).fetchone()
+    if reference is None:raise Conflict("Missing delegated request base")
+    previous=c.execute("SELECT private_json,bundle_digest FROM native_publications WHERE pair_digest=?",(reference["base_pair"],)).fetchone() if reference["base_pair"] else None
+    if reference["base_pair"] and previous is None:raise Conflict("Missing delegated base publication")
+    base=unpack(c,previous["private_json"],previous["bundle_digest"])["pair"] if previous else None
+    try:
+        m=material(candidate,base);v=validate_response(m,p["response"])
+    except (ValueError,TypeError,KeyError) as exc:raise Conflict("Delegated world proof no longer validates") from exc
+    if m["hash"]!=p["material_hash"] or not v["passed"] or v["visible"]!=p["visible"] or v["boundary"]!=p["boundary"]:
+        raise Conflict("Delegated world response differs from exact full delta")
 
 def tick(store,second,*,model_factory):
     job=Jobs(store).current();q=WorldQueue(store);first=q.current()
@@ -177,6 +189,8 @@ def tick(store,second,*,model_factory):
         report=json.loads(old["report"]);p=report["packet"]
         v=validate_response(m,p["response"])
         if digest(p)!=report["hash"] or not v["passed"] or v["visible"]!=primary["packet"]["visible"] or p["visible"]!=v["visible"] or p["boundary"]!=v["boundary"] or p["profile"]!=second or p["candidate"]!=h or p["material_hash"]!=m["hash"]:raise ValueError("Stored world review changed")
-        q.accept(req,evidence_text=label(primary["hash"],report["hash"]),expected_candidate=h,expected_report=primary["hash"],boundary=v["boundary"])
+        try:q.accept(req,evidence_text=label(primary["hash"],report["hash"]),expected_candidate=h,expected_report=primary["hash"],boundary=v["boundary"])
+        except Conflict:raise
+        except ValueError:return "manual_required"
         return "approved"
     except Conflict:return "changed"
