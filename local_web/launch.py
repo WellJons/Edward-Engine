@@ -63,6 +63,7 @@ def main():
     p.add_argument("--embedding-model");p.add_argument("--astra-bridge",type=Path)
     p.add_argument("--critic-model",help="Optional installed local Ollama critic for strict quality rehearsal")
     p.add_argument("--planner-model",help="Optional installed local Ollama planner for strict quality rehearsal")
+    p.add_argument("--source-direction",action="store_true",help="Plan editorial emphasis from approved visible sources before Astra")
     p.add_argument("--world-model",help="Require separate local review of world consequences before narration")
     p.add_argument("--auto-repair",action="store_true",help="Opt in to up to two synthetic Astra style repairs")
     a=p.parse_args()
@@ -71,6 +72,7 @@ def main():
     if not a.concordia_python.is_file():p.error("Native Python interpreter not found")
     if a.talemate_python is not None and not a.talemate_python.is_file():p.error("Talemate Python interpreter not found")
     if (a.critic_model or a.planner_model or a.world_model) and a.talemate_python:p.error("Planner and critic require strict quality, not exact-source mode")
+    if a.source_direction and not (a.planner_model and a.astra_bridge):p.error("Source direction needs local planner and Astra bridge")
     if a.auto_repair and not (a.critic_model and a.astra_bridge):p.error("Automatic repair requires explicit critic and Astra bridge")
     if not 1024<=a.port<=65535:p.error("Invalid port")
     try:server,worker=commands(a);reviewer=reviewer_command(a);critic=critic_command(a);planner=planner_command(a);world_critic=world_critic_command(a)
@@ -81,6 +83,9 @@ def main():
         store=Store(a.data/"chat.sqlite3");store.enable_native()
         if a.quality:store.enable_quality()
         if world_critic is not None:store.enable_world_review()
+        from local_web.source_direction import enable as enable_direction,enabled as direction_enabled
+        if a.source_direction:enable_direction(store)
+        if direction_enabled(store) and not (planner and a.astra_bridge):p.error("This timeline requires planner and Astra bridge")
         if store.quality_required() and reviewer is not None:p.error("Exact-source reviewer cannot run on strict quality timeline")
         if (critic is not None or planner is not None) and not store.quality_required():p.error("Planner and critic require strict quality timeline")
         children=[]
