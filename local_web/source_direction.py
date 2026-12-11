@@ -95,9 +95,12 @@ def enabled(store):
 def saved(store,request,context):
     with store.db() as c:
         row=_row(c,request)
+        config=_history_config(c)
     if not row or row["stage"]!="ready":raise Conflict("Source direction is not ready")
     if row["context_hash"]!=context["hash"]:raise Conflict("Source direction belongs to another context")
-    return validate(context,json.loads(row["plan"]))
+    plan=validate(context,json.loads(row["plan"]))
+    require_history(plan,config)
+    return plan
 
 def ready(c,request,approval):
     """Atomic gate before drafting. Exact turn approval is immutable here."""
@@ -105,6 +108,7 @@ def ready(c,request,approval):
     row=_row(c,request)
     if not row or row["stage"]!="ready" or row["approval_hash"]!=approval["sha256"]:
         raise Conflict("Exact source direction required before drafting")
+    require_history(json.loads(row["plan"]),_history_config(c))
 
 def tick(store,profile,*,model_factory,history_selector=None):
     job=Jobs(store).current()
@@ -118,6 +122,8 @@ def tick(store,profile,*,model_factory,history_selector=None):
             pending=_job(c)
             if not pending or pending["request_id"]!=req or pending["approval"]!=sealed(job["approval"]):
                 raise Conflict("Approved source changed")
+            config=_history_config(c)
+            if bool(config)!=(history_selector is not None):return "configuration_mismatch"
             row=_row(c,req)
             if row:
                 if row["profile"]!=sealed(profile) or row["context_hash"]!=h or row["approval_hash"]!=ah:
@@ -132,6 +138,7 @@ def tick(store,profile,*,model_factory,history_selector=None):
         try:
             history=history_selector(ctx) if history_selector is not None else None
             plan=propose(ctx,model=model_factory(),history=history) if history is not None else propose(ctx,model=model_factory())
+            require_history(plan,config)
             stage="ready"
         except Exception:
             plan=None;stage="failed"
@@ -155,6 +162,20 @@ def history_config(python,embedding=None):
     if embedding is not None and (not isinstance(embedding,str) or not embedding.strip() or len(embedding)>200):
         raise ValueError("Invalid local history embedding")
     return {"python":str(path),"embedding":embedding}
+
+
+def _history_config(c):
+    row=c.execute("SELECT value FROM settings WHERE key='native_history_config'").fetchone()
+    return json.loads(row["value"]) if row else None
+
+
+def require_history(plan,config):
+    if config is None:
+        if "history" in plan:raise Conflict("Native history not configured for this timeline")
+        return
+    method="talemate-perspective-recall-v1" if config["embedding"] else "talemate-perspective-v1"
+    if not isinstance(plan.get("history"),dict) or plan["history"]["packet"]["method"]!=method:
+        raise Conflict("Exact configured native history selection required")
 
 
 def configure_history(store,config):
