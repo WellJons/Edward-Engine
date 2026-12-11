@@ -32,7 +32,8 @@ def simulate(bridge):
             raise ValueError("Empty Astra fixture input")
         view=json.loads(prompt.rsplit("\n",1)[-1])
         if (set(view)!={"scope","pair_sha256","turn_hash","revision","viewer",
-                       "minute","player_action","consequences","recent_history"}
+                       "minute","player_action","consequences","recent_history",
+                       "earlier_witnessed_encounters","dramatic_direction"}
             or view["scope"]!="synthetic"
             or not isinstance(view["consequences"],list)
             or not view["consequences"]):
