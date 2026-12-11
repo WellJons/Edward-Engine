@@ -54,6 +54,8 @@ def checked(package,*,expected_actor,expected_pair):
         or not isinstance(p["reports"],list) or len(p["reports"])>32):
         raise ValueError("Unexpected notice audience or world")
     import re
+    if not isinstance(p["actor"],str) or not p["actor"].strip() or not isinstance(p["recipient"],str) or not re.fullmatch(r"integration-test-[a-z0-9-]{1,60}",p["recipient"]):
+        raise ValueError("Invalid mapped notice recipient")
     for key in ("head_pair","world_hash","branch"):
         if key=="branch" and p[key] is None:continue
         if not isinstance(p[key],str) or not re.fullmatch(r"[a-f0-9]{64}",p[key]):
@@ -69,7 +71,7 @@ def checked(package,*,expected_actor,expected_pair):
         seen.add(v["report"]["message_id"])
     return p
 
-def mount(package,*,scene,expected_actor,expected_pair,attest):
+def mount(package,*,scene,expected_actor,expected_pair,expected_world,expected_branch,attest):
     """Trusted local handoff only; checksums do not authenticate a caller.
 
     This writes disclosures in a detached native scene, not the web archive.
@@ -77,6 +79,12 @@ def mount(package,*,scene,expected_actor,expected_pair,attest):
     """
     if attest is not True:raise ValueError("Trusted exact delivery review required")
     p=checked(package,expected_actor=expected_actor,expected_pair=expected_pair)
+    if p["world_hash"]!=expected_world or p["branch"]!=expected_branch:
+        raise ValueError("Notice is from another world boundary or branch")
+    from talemate.tale_mate import Scene
+    from talemate.knowledge.mode import character_knowledge_enabled
+    if not isinstance(scene,Scene) or not character_knowledge_enabled(scene) or expected_actor not in scene.character_data:
+        raise ValueError("Expected mapped actor in native perception scene")
     if scene.history or scene.archived_history or scene.layered_history or scene.shared_context or scene.agent_settings_link:
         raise ValueError("Expected detached notice-only scene")
     return [import_disclosure(r,scene=scene,expected_run_id=RUN,scope="synthetic") for r in p["reports"]]
