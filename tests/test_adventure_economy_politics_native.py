@@ -123,6 +123,9 @@ class NativeEconomicPoliticsTests(unittest.TestCase):
             found=impacts(session,scope="synthetic")
             self.assertEqual(1,len(found))
             self.assertEqual(link,found[0]["native_cargo_links"][0]["name"])
+            self.assertEqual(5,found[0]["native_cargo_links"][0]["source_stock"])
+            self.assertFalse(found[0]["native_cargo_links"][0]["dispatch_available"])
+            self.assertEqual([],found[0]["formation_journeys"])
             self.assertFalse(found[0]["after"])
             self.assertEqual("dispatch eligibility only; no assumed losses",
                              found[0]["economic_note"])
