@@ -39,6 +39,21 @@ _ROWS=(
  ("character-creator","talemate","src/talemate/agents/creator/character.py","CharacterCreatorMixin","npc_creation","candidate",None,"Candidate identities, dialogue examples and goals; no secret profile in viewer readout."),
  ("comfyui","talemate","src/talemate/agents/visual/backends/comfyui.py","Backend","presentation","candidate",None,"Future local UI illustration; separate permission for service configuration."),
  ("voice-library","talemate","src/talemate/agents/tts/voice_library.py","load_scene_voice_library","presentation","candidate",None,"Future voice presentation, not character knowledge."),
+ ("npc-lifecycle","concordia","examples/adventure/roster_manager.py","RosterManager","npc_memory","adapter","integrations.adventure_emotions","Original Hot/Warm/Cold roster used by Adventure. Qualify catch-up audience, tier caps, persistence and regional fairness; do not treat cold as dead or forgetful."),
+ ("conditional-storylets","concordia","examples/adventure/story_state.py","Storylet","npc_initiative","adapter","integrations.adventure_offscreen","Original conditional opportunities; existing guarded offscreen adapter. Do not copy scenario-specific deadlines or force an ending."),
+ ("native-dialogue","concordia","concordia/prefabs/entity/conversational.py","Entity","dialogue","adapter","integrations.concordia_dialogue","Separate diagnostic conversation adapter; not the ordinary web turn pipeline. Avoid duplicate NPC turns and double world resolution."),
+ ("native-latency","concordia","examples/adventure/adventure_specific_components.py","LatencyTracker","diagnostics","candidate",None,"Original resolve/warm/frontier timing and control-hook metrics. Prefer measuring native latency instead of inventing a second profiler."),
+ ("local-news","concordia","examples/deep_time/perception.py","local_news","information","candidate",None,"Native distance-dependent news; compare with existing NoticeBinding before integration. Actual geographic units, provenance and recipient eligibility required."),
+ ("standing-orders","concordia","examples/deep_time/components/standing_orders.py","StandingOrders","economy","candidate",None,"Native adopted market-order reflexes with checkpoint state; not autonomous political authority. Map actual institutions and resources first."),
+ ("emotional-stance","concordia","concordia/contrib/components/agent/emotional_stance.py","EmotionalStance","npc_memory","candidate",None,"Native emotion commitment before action; compare with already mounted Island components, avoid duplicate inference or forced uniform emotions."),
+ ("delivered-disclosure","talemate","src/talemate/knowledge/perspectives.py","add_disclosure","information","adapter","integrations.adventure_talemate_knowledge","Existing delivered-notice to native disclosure adapter; integrate only with reviewed recipient and actual delivery identity."),
+ ("audience-summaries","talemate","src/talemate/agents/summarize/audience_summaries.py","AudienceSummaryMixin","memory_archive","candidate",None,"Audience-specific summaries with invalidation and repair. Keep full original evidence; no summary may grant another character's knowledge."),
+ ("audience-index","talemate","src/talemate/agents/memory/audiences.py","AudienceMemoryMixin","memory_archive","candidate",None,"Audience-specific Chroma index with invalidation. Compare existing disposable recall; qualify no cross-view leaks and persistent rebuilding."),
+ ("native-rag","talemate","src/talemate/agents/memory/rag.py","MemoryRAGMixin","memory_archive","candidate",None,"Native semantic retrieval and optional query generation. Reuse local embeddings and audience filters; not a new factual source."),
+ ("bounded-history","talemate","src/talemate/knowledge/history_selection.py","select_character_history","memory_archive","candidate",None,"Native token-budgeted history with perspectives, summaries and disclosures. Evaluate before extending custom recall; do not remove exact source chain."),
+ ("scene-direction","talemate","src/talemate/agents/director/scene_direction/mixin.py","SceneDirectionMixin","direction","candidate",None,"Current direction workflow with budgets, history and turn balance. Native action execution can mutate scene: inspect on detached proposals only."),
+ ("state-reinforcement","talemate","src/talemate/agents/world_state/reinforcements.py","WorldStateReinforcementsMixin","progression","candidate",None,"Periodic state tracking and generation; never directly write authoritative Adventure attributes. Review against exact source and avoid redundant model calls."),
+
 )
 # Fixed upstream test suites, selected by trusted repository code.
 # These prove only the particular original behavior in the named suite.
@@ -53,11 +68,21 @@ _QUALIFY={
  "editor-checks":("tests/test_editor_decision_checks.py",),
  "character-progression":("tests/test_character_progression_suggestions.py",),
  "layered-history":("tests/test_layered_history.py","tests/test_layered_history_mixin.py"),
+ "conditional-storylets":("examples/adventure/story_director_test.py",),
+ "local-news":("examples/deep_time/perception_test.py",),
+ "delivered-disclosure":("tests/test_disclosures.py",),
+ "audience-summaries":("tests/test_audience_summaries.py",),
+ "audience-index":("tests/test_memory_audiences.py",),
+ "native-rag":("tests/test_memory_rag_writes.py",),
+ "bounded-history":("tests/test_perspective_history_selection.py",),
+ "scene-direction":("tests/test_director_scene_direction.py",),
+ "state-reinforcement":("tests/test_world_state_reinforcements.py",),
+
 }
 NEEDS=tuple(sorted({r[4] for r in _ROWS}))
 _ALLOWED={
  "concordia":("concordia/components/","concordia/contrib/components/","concordia/prefabs/","concordia/environment/","examples/adventure/","examples/deep_time/","examples/concordia_island/"),
- "talemate":("src/talemate/agents/","src/talemate/world_state/","src/talemate/scene/","src/talemate/game/","src/talemate/decisions/"),
+ "talemate":("src/talemate/agents/","src/talemate/world_state/","src/talemate/scene/","src/talemate/game/","src/talemate/decisions/","src/talemate/knowledge/"),
 }
 
 def _seal(p):
