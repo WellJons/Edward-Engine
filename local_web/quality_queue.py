@@ -64,12 +64,15 @@ class QualityQueue:
             if result[key] is not None:result[key]=json.loads(result[key])
         return result
 
-    def enqueue(self,request,inputs,plan,profile):
+    def enqueue(self,request,inputs,plan,profile,*,expected_draft=None,expected_brief=None):
         from local_web.native_quality import pending_context
         from core.direction import validate_direction
         from core.continuity import validate_continuity
         if not self.store.quality_required():raise Conflict("Strict quality rehearsal required")
         row,context,brief=pending_context(self.store,request,inputs)
+        if ((expected_draft is not None and digest(row["draft"])!=expected_draft)
+            or (expected_brief is not None and brief["hash"]!=expected_brief)):
+            raise Conflict("Reviewed planning packet no longer matches the pending draft")
         if not isinstance(plan,dict) or set(plan)!={"direction","continuity"}:
             raise ValueError("Exact direction and continuity plan required")
         validate_direction(plan["direction"],brief["packet"]["direction"])
