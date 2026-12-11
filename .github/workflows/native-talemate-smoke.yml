@@ -134,6 +134,19 @@ jobs:
           PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_progression_handoff --input "${{ runner.temp }}/progression-input.json" --proposal "${{ runner.temp }}/progression-proposal.json" --out "${{ runner.temp }}/progression-reviewed.json"
           PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_progression_handoff --input "${{ runner.temp }}/transformation-input.json" --proposal "${{ runner.temp }}/transformation-proposal.json" --out "${{ runner.temp }}/transformation-reviewed.json"
 
+      - name: Prepare actual reviewed native character origin
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_debut_handoff --out "${{ runner.temp }}/native-debut-input.json"
+      - name: Original Talemate Character Creator for private new NPC
+        working-directory: vendor/talemate
+        env:
+          EDWARD_DEBUT_INPUT: "${{ runner.temp }}/native-debut-input.json"
+          EDWARD_DEBUT_PROPOSAL: "${{ runner.temp }}/native-debut-proposal.json"
+        run: |
+          cp ../../tests/native_talemate_debut.py tests/test_edward_native_debut.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/test_edward_native_debut.py
+      - name: Review and restore native generated NPC in Adventure
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_debut_handoff --input "${{ runner.temp }}/native-debut-input.json" --proposal "${{ runner.temp }}/native-debut-proposal.json" --out "${{ runner.temp }}/native-debut-result.json"
+
       - name: Generate reviewed native successor perspective
         run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_successor_handoff --out "${{ runner.temp }}/native-successor.json"
       - name: Native Talemate isolated successor perspective
