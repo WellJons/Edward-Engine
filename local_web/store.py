@@ -55,6 +55,8 @@ class Store:
             """)
             from local_web.archive_storage import DDL
             c.executescript(DDL)
+            from local_web.native_arc_catalog import DDL as ARC_DDL
+            c.executescript(ARC_DDL)
     @contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=10)
