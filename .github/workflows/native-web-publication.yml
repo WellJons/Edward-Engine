@@ -19,6 +19,9 @@ on:
       - integrations/adventure_turn_review.py
       - integrations/adventure_narrative_context.py
       - integrations/adventure_history_selection.py
+      - integrations/adventure_reviewed_summaries.py
+      - local_web/reviewed_summary_catalog.py
+      - tests/test_reviewed_summaries.py
       - integrations/adventure_narrative_recall.py
       - scripts/native_history_selection.py
       - tests/test_native_history_selection.py
