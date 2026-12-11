@@ -1,0 +1,180 @@
+"""Authenticated, dependency-free single-player LAN server."""
+import argparse
+import getpass
+import hmac
+import ipaddress
+import json
+import os
+from pathlib import Path
+import secrets
+import threading
+import time
+from contextlib import contextmanager
+from http.cookies import SimpleCookie,CookieError
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from urllib.parse import urlsplit,parse_qs
+from local_web.store import Store,Conflict
+from local_web.provider import generate
+
+STATIC=Path(__file__).with_name("static")
+ASSETS={"/":("index.html","text/html; charset=utf-8"),"/app.js":("app.js","text/javascript; charset=utf-8"),
+        "/style.css":("style.css","text/css; charset=utf-8")}
+MAX_BODY=100000
+
+@contextmanager
+def process_lock(path):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with path.open("a+b") as f:
+        f.seek(0,2)
+        if f.tell()==0: f.write(b"0"); f.flush()
+        f.seek(0)
+        if os.name=="nt":
+            import msvcrt
+            msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+        try: yield
+        finally:
+            if os.name=="nt":
+                f.seek(0); msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)
+            else: fcntl.flock(f.fileno(),fcntl.LOCK_UN)
+
+class App:
+    def __init__(self,store,password,model=None):
+        self.store=store; self.password=password; self.model=model
+        self.token=secrets.token_urlsafe(32)
+        self.stop=threading.Event(); self.wake=threading.Event()
+        self.login_lock=threading.Lock(); self.login_times=[]
+    def login(self,password):
+        with self.login_lock:
+            t=time.monotonic()
+            self.login_times=[v for v in self.login_times if t-v<60]
+            if len(self.login_times)>=10: return False
+            if isinstance(password,str) and hmac.compare_digest(password.encode(),self.password.encode()): return True
+            self.login_times.append(t); return False
+    def work(self):
+        while not self.stop.is_set():
+            if self.model:
+                row=self.store.claim()
+                if row:
+                    try:
+                        reply=generate(self.model,self.store.context(row["id"]))
+                        self.store.finish(row["id"],row["attempt"],reply=reply)
+                    except Exception:
+                        self.store.finish(row["id"],row["attempt"],
+                            error="Локальная модель не ответила. Проверьте Ollama и имя модели, затем повторите.")
+                    continue
+            self.wake.wait(1); self.wake.clear()
+
+class Handler(BaseHTTPRequestHandler):
+    server_version="EdwardLocal/0.1"
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(15)
+    def log_message(self,fmt,*args): pass
+    @property
+    def app(self): return self.server.app
+    def host_ok(self):
+        try:
+            u=urlsplit("http://"+self.headers.get("Host",""))
+            if u.username or u.password or u.path or u.query or u.fragment or u.port!=self.server.server_port: return False
+            if u.hostname=="localhost": return True
+            ip=ipaddress.ip_address(u.hostname)
+            return ip.is_loopback or (self.server.lan and ip.version==4 and
+                any(ip in ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")))
+        except (ValueError,TypeError): return False
+    def authenticated(self):
+        try:
+            jar=SimpleCookie(self.headers.get("Cookie",""))
+            return hmac.compare_digest(jar["edward_session"].value,self.app.token)
+        except (KeyError,ValueError,TypeError,CookieError): return False
+    def output(self,status,body,mime,*,cookie=None):
+        self.send_response(status)
+        self.send_header("Content-Type",mime); self.send_header("Content-Length",str(len(body)))
+        self.send_header("Cache-Control","no-store"); self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        if cookie: self.send_header("Set-Cookie",cookie)
+        self.end_headers(); self.wfile.write(body)
+    def respond(self,status,data,**kw):
+        self.output(status,json.dumps(data,ensure_ascii=False).encode(),"application/json; charset=utf-8",**kw)
+    def body(self):
+        if self.headers.get("Content-Type","").split(";")[0]!="application/json" or self.headers.get("Transfer-Encoding"):
+            raise ValueError("Expected bounded JSON")
+        length=int(self.headers.get("Content-Length","0"))
+        if not 1<=length<=MAX_BODY: raise ValueError("Invalid body length")
+        data=json.loads(self.rfile.read(length))
+        if not isinstance(data,dict): raise ValueError("Expected JSON object")
+        return data
+    def do_GET(self):
+        if not self.host_ok(): return self.respond(403,{"error":"Недопустимый адрес сервера"})
+        u=urlsplit(self.path)
+        if u.path in ASSETS:
+            name,mime=ASSETS[u.path]
+            return self.output(200,(STATIC/name).read_bytes(),mime)
+        if not self.authenticated(): return self.respond(401,{"error":"Войдите в локальный чат"})
+        try:
+            q=parse_qs(u.query)
+            ch=q.get("channel",["chronicles"])[0]
+            if u.path=="/api/status":
+                return self.respond(200,{"engine":"not_connected","sandbox_model":self.app.model,"canonical":False,
+                    "history":"sqlite","model_context":"bounded"})
+            if u.path=="/api/history":
+                return self.respond(200,self.app.store.page(ch,before=int(q["before"][0]) if "before" in q else None))
+            if u.path=="/api/export":
+                return self.respond(200,{"channel":ch,"canonical":False,"turns":self.app.store.export(ch)})
+            return self.respond(404,{"error":"Не найдено"})
+        except (ValueError,KeyError): return self.respond(400,{"error":"Некорректный запрос"})
+    def do_POST(self):
+        if not self.host_ok() or self.headers.get("Origin")!="http://"+self.headers.get("Host",""):
+            return self.respond(403,{"error":"Запрос только с локальной страницы"})
+        try:
+            data=self.body()
+            if self.path=="/api/login":
+                if not self.app.login(data.get("password")):
+                    return self.respond(401,{"error":"Неверный пароль или слишком много попыток"})
+                return self.respond(200,{"ok":True},cookie="edward_session="+self.app.token+"; HttpOnly; SameSite=Strict; Path=/")
+            if not self.authenticated(): return self.respond(401,{"error":"Войдите в локальный чат"})
+            if self.path=="/api/logout":
+                return self.respond(200,{"ok":True},cookie="edward_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/")
+            if self.path=="/api/send":
+                ch=data.get("channel")
+                if ch=="sandbox" and not self.app.model: return self.respond(409,{"error":"Запустите сервер с --model для песочницы"})
+                row=self.app.store.send(ch,data.get("request_id"),data.get("text")); self.app.wake.set()
+                return self.respond(202,row)
+            if self.path=="/api/change":
+                if data.get("channel")=="sandbox" and data.get("action")=="retry" and not self.app.model:
+                    return self.respond(409,{"error":"Песочница выключена"})
+                row=self.app.store.change(data.get("channel"),data.get("id"),data.get("action")); self.app.wake.set()
+                return self.respond(200,row)
+            return self.respond(404,{"error":"Не найдено"})
+        except Conflict as exc: return self.respond(409,{"error":str(exc)})
+        except (ValueError,KeyError,TypeError,UnicodeError): return self.respond(400,{"error":"Некорректный запрос"})
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lan",action="store_true",help="Trusted private IPv4 LAN, HTTP only")
+    parser.add_argument("--port",type=int,default=8765)
+    parser.add_argument("--data",type=Path,default=Path.home()/".edward-local")
+    parser.add_argument("--model",help="Exact installed Ollama model; sandbox only")
+    a=parser.parse_args()
+    if not 1024<=a.port<=65535: parser.error("Choose port 1024–65535")
+    if a.data.resolve().is_relative_to(Path(__file__).resolve().parents[1]): parser.error("Keep private data outside repository")
+    password=os.environ.get("EDWARD_WEB_PASSWORD") or getpass.getpass("Пароль локального сайта (от 12 символов): ")
+    if len(password)<12: parser.error("Password must contain at least 12 characters")
+    if a.model and (not a.model.strip() or len(a.model)>200): parser.error("Invalid model name")
+    with process_lock(a.data/"server.lock"):
+        store=Store(a.data/"chat.sqlite3"); store.recover()
+        app=App(store,password,a.model)
+        server=ThreadingHTTPServer(("0.0.0.0" if a.lan else "127.0.0.1",a.port),Handler)
+        server.app=app; server.lan=a.lan
+        worker=threading.Thread(target=app.work,daemon=True); worker.start()
+        print(f"Хроники Эдварда: http://127.0.0.1:{a.port}")
+        if a.lan: print(f"LAN: http://<IPv4 компьютера>:{a.port} — только доверенная сеть, без HTTPS.")
+        print("Основной чат: очередь режиссёра, канон не подключён. Песочница: "+(a.model or "выключена"))
+        try: server.serve_forever()
+        except KeyboardInterrupt: pass
+        finally:
+            app.stop.set(); app.wake.set(); server.server_close(); worker.join(timeout=185)
+if __name__=="__main__": main()
