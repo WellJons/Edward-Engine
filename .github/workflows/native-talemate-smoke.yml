@@ -174,3 +174,15 @@ jobs:
         run: |
           python -m scripts.native_session --concordia-python "$(command -v python)"
           python -m scripts.native_session --rollover --concordia-python "$(command -v python)"
+
+      - name: Complete two persistent native player turns using one CLI and independent Talemate process
+        run: |
+          export PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia"
+          export EDWARD_NATIVE_STORE="$RUNNER_TEMP/edward-native-vertical"
+          export EDWARD_TALEMATE_PYTHON="$GITHUB_WORKSPACE/vendor/talemate/.venv/bin/python"
+          python -m scripts.native_continuous --root "$EDWARD_NATIVE_STORE" turn --request one --action "Inspect the ferry gate." --fixture-review --talemate-python "$EDWARD_TALEMATE_PYTHON"
+          python -m scripts.native_continuous --root "$EDWARD_NATIVE_STORE" turn --request two --action "Examine the ferry chain." --fixture-review --talemate-python "$EDWARD_TALEMATE_PYTHON"
+          python -m scripts.native_continuous --root "$EDWARD_NATIVE_STORE" verify
+          python -m scripts.native_continuous --root "$EDWARD_NATIVE_STORE" turn --request one --action "Inspect the ferry gate." --fixture-review --talemate-python "$EDWARD_TALEMATE_PYTHON"
+          python -m scripts.native_continuous --root "$EDWARD_NATIVE_STORE" status > "$RUNNER_TEMP/native-vertical-status.json"
+          python -c "import json,os; p=json.load(open(os.environ['RUNNER_TEMP']+'/native-vertical-status.json')); assert p['revision']==2 and p['status']=='saved' and p['request']=='two' and not p['publication_allowed']"
