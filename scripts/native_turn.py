@@ -19,12 +19,14 @@ from integrations.adventure_checkpoint import restore,_digest
 from scripts.native_session_rehearsal import initial,factory,close,snapshot
 
 
-def propose(action,*,base=None,model_name=None,embedding_model=None,destination=None):
+def propose(action,*,base=None,model_name=None,embedding_model=None,destination=None,
+            reviewed_remote_world=None):
     if not isinstance(action,str) or not action.strip() or len(action)>16000:
         raise ValueError("Explicit nonempty human action required")
     if (model_name is None)!=(embedding_model is None):
         raise ValueError("Model and embedding must be configured together")
     from integrations.concordia_local import installed_profile,factories
+    from integrations.adventure_turn_review import model_profile as model_profile_from_world
     profile={"mode":"fixture"} if model_name is None else installed_profile(model_name,embedding_model)
     model=embedder=None
     actions=[action]
@@ -36,8 +38,22 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
     if model_name is not None:
         models,embedders=factories(model_name,embedding_model)
         model,embedder=models("diagnostic-world"),embedders("diagnostic-world")
+    if reviewed_remote_world is not None:
+        # A reviewed remote NPC action is a REAL original native world
+        # checkpoint, not a fictional Ed "wait". Only the private host can
+        # authorize it, and the original stage_autonomous guard must pass.
+        from integrations.adventure_turn_review import stage_autonomous
+        if old is None:
+            raise ValueError("A remote world prelude requires an approved human history")
+        prelude=stage_autonomous(reviewed_remote_world,
+            base=old["world"],scope="synthetic")
+        if prelude["packet"]["entries"]:
+            raise ValueError("Only wholly offscreen native NPC events may be applied")
+        if model_profile_from_world(reviewed_remote_world)!=profile:
+            raise ValueError("Remote world model/embedding artifacts differ from player session")
     if old is not None:
-        session=restore(copy.deepcopy(old["world"]),
+        prior=reviewed_remote_world if reviewed_remote_world is not None else old["world"]
+        session=restore(copy.deepcopy(prior),
             factory=lambda:factory(actions,model=model,embedder=embedder),scope="synthetic")
     else:
         session=initial(actions,model=model,embedder=embedder)
