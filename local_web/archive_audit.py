@@ -94,6 +94,18 @@ def audit(path):
                 or p["base_pair"]!=(head["pair_digest"] if head else None)
                 or p["base_world"]!=(head["world_digest"] if head else None)):
                 raise ValueError("Pending action belongs to a stale base")
+        from local_web.reviewed_summary_catalog import records as summary_records
+        from local_web.source_direction import _history_config
+        summaries=summary_records(c)
+        config=_history_config(c)
+        if summaries:
+            if not previous or not config or config.get("layered") is not True:
+                raise ValueError("Unexpected reviewed summary catalog")
+            from integrations.adventure_reviewed_summaries import validate as validate_summaries
+            from core.turns import digest
+            turns=previous["pair"]["packet"]["turns"]
+            ctx={"scope":"synthetic","turn":turns[-1],"prior":turns[:-1]}
+            validate_summaries({"packet":ctx,"hash":digest(ctx)},summaries)
         journal_count=0;minute=None;active_turn_count=0;segment_number=0
         if previous:
             data=previous["pair"]["packet"]
@@ -121,7 +133,8 @@ def audit(path):
                 "native_journal_entries":journal_count,"retained_journal_limit":NATIVE_JOURNAL_LIMIT,
                 "largest_bundle_bytes":largest,"total_private_bundle_bytes":total,
                 "bundle_limit_bytes":MAX_BUNDLE_BYTES},
-            "storage":{"normalized_publications":normalized,"manifest_bytes":stored_bytes,"indexed_quality_receipts":quality_rows,**index}}
+            "storage":{"normalized_publications":normalized,"manifest_bytes":stored_bytes,"indexed_quality_receipts":quality_rows,
+                "reviewed_summary_records":len(summaries),**index}}
 
 
 def verified_backup(source,destination):
