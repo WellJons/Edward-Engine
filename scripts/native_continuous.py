@@ -84,6 +84,28 @@ def _native_restorable_data(native, *, check_rebuilt_hashes=False):
             if not isinstance(value,dict):
                 raise ValueError("Invalid original native actor checkpoint")
             value.pop("component_info",None)
+    if check_rebuilt_hashes:
+        # Only an INSTANTIATED native entity has necessarily run
+        # BasicAssociativeMemory.set_state in this process. Hibernated
+        # RosterManager.live_entity_states store the original raw payload
+        # without rehydrating their memory banks, so their hash cache may
+        # legitimately come from a different Python process.
+        for value in clone["entities"].values():
+            direct=value.get("components",{}).get("context_components",{}).get("__memory__")
+            if not isinstance(direct,dict):
+                continue
+            bank=direct.get("memory_bank")
+            if not isinstance(bank,dict) or "stored_hashes" not in bank:
+                continue
+            try:
+                texts=json.loads(bank["memory_bank"])["text"]
+                if not isinstance(texts,dict):
+                    raise ValueError("Invalid live native text column")
+                expected={hash((text,)) for text in texts.values()}
+            except (TypeError,KeyError,ValueError) as exc:
+                raise ValueError("Malformed live native associative memory") from exc
+            if set(bank["stored_hashes"])!=expected:
+                raise ValueError("Live native memory duplicate index disagrees with text")
     def visit(node):
         if isinstance(node,dict):
             # Also normalize archived or hibernated WARM NPC live entity
@@ -97,17 +119,9 @@ def _native_restorable_data(native, *, check_rebuilt_hashes=False):
                         or any(type(h) is not int for h in hashes)
                         or not isinstance(raw,str)):
                         raise ValueError("Invalid upstream memory duplicate index")
-                    if check_rebuilt_hashes:
-                        try:
-                            decoded=json.loads(raw)
-                            texts=decoded["text"]
-                            if not isinstance(texts,dict):
-                                raise ValueError("Expected original associative text column")
-                            expected={hash((text,)) for text in texts.values()}
-                        except (KeyError,ValueError,TypeError) as exc:
-                            raise ValueError("Malformed native associative memory") from exc
-                        if set(hashes)!=expected:
-                            raise ValueError("Restored native memory duplicate index disagrees with text")
+                    # Both live and hibernated native memories share
+                    # the same authoritative serialized text and embeddings.
+                    # Only their derived per-process hash cache is removed.
                     del bank["stored_hashes"]
             for val in node.values():
                 visit(val)
