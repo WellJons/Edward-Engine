@@ -73,5 +73,61 @@ class NativeRegionalResponseTests(unittest.TestCase):
             close(source)
 
 
+    def test_native_signed_national_pact_reaches_only_mapped_character(self):
+        from examples.deep_time.world import publishing
+        from scripts.native_session_rehearsal import initial,factory,snapshot,close
+        from integrations.adventure_macro import MacroBinding
+        from integrations.adventure_regional_response import opportunities,stage
+        from integrations.adventure_checkpoint import restore
+        session=initial([])
+        fork=None
+        try:
+            sim,resources,routes,notice,previous=session
+            previous.close()
+            macro=MacroBinding(sim.ledger,minutes_per_cycle=60,
+                               scope="synthetic",treaties_enabled=True)
+            session=(sim,resources,routes,notice,macro)
+            world=sim.ledger
+            planet=macro._context.planet
+            names={key:p.name for key,p in planet.civ.polities.items()}
+            a,b=sorted(names)[:2]
+            self.assertIsNotNone(planet.treaties.propose(a,b,names,tick=0))
+            self.assertIsNotNone(planet.treaties.answer(b,True,tick=0))
+            publishing.publish_state(macro._context.bus,planet,
+                                      "Diagnostic publication")
+            macro.public_treaty_report(notice,
+                sender="integration-test-session-s",
+                recipient="integration-test-session-r")
+            self.assertEqual([],opportunities(session,scope="synthetic"))
+            world.advance_clock(30)
+            offered=opportunities(session,scope="synthetic")
+            pact=[x for x in offered
+                  if x["report_kind"]=="historical_public_treaty_record"]
+            self.assertEqual(1,len(pact))
+            self.assertEqual("Tarin",pact[0]["actor"])
+            self.assertNotIn("historical_public_treaty_record",
+                str(sim.observation_queue.get_all().get("Mera",())))
+            base=snapshot(session)
+            retained=copy.deepcopy(base)
+            decided=stage(base,recipient=pact[0]["recipient"],
+                message_id=pact[0]["message_id"],
+                report_hash=pact[0]["report_hash"],
+                reviewer="Independent review of addressed original public treaty claim",
+                scope="synthetic")["packet"]
+            self.assertFalse(decided["publication_allowed"])
+            self.assertEqual(0,decided["step"]["human_steps"])
+            self.assertEqual(base,retained)
+            fork=restore(decided["candidate"]["packet"]["world"],
+                         factory=lambda:factory([]),scope="synthetic")
+            self.assertEqual([],[
+                x for x in opportunities(fork,scope="synthetic")
+                if x["report_kind"]=="historical_public_treaty_record"])
+            self.assertEqual(world.player_location_id,
+                             fork[0].ledger.player_location_id)
+        finally:
+            if fork is not None: close(fork)
+            close(session)
+
+
 if __name__ == "__main__":
     unittest.main()
