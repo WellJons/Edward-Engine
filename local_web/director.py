@@ -82,9 +82,19 @@ def main():
             row=Jobs(s).current()
             if not row or row["request_id"]!=a.request or row["stage"] not in ("approved","drafting","narrative_review") or row["candidate"]!=candidate or row["approval"]!=approval:
                 p.error("Exact approved world job required before Astra")
-        from local_web.astra_narrator import draft
+        from local_web.astra_narrator import draft,draft_from_context
+        from local_web.source_direction import enabled,saved
         from providers.astra.client import ProviderPending
-        try:result=draft(candidate,approval,base=base,bridge=a.bridge)
+        try:
+            if enabled(s):
+                from local_web.jobs import Jobs
+                from integrations.adventure_narrative_context import export_context
+                row=Jobs(s).current()
+                if not row or row["request_id"]!=a.request or row["stage"] not in ("approved","drafting","narrative_review") or row["candidate"]!=candidate or row["approval"]!=approval:
+                    p.error("Exact approved source direction job required")
+                ctx=export_context(candidate,approval,base=base)
+                result=draft_from_context(ctx,bridge=a.bridge,source_plan=saved(s,a.request,ctx))
+            else:result=draft(candidate,approval,base=base,bridge=a.bridge)
         except ProviderPending:
             print("Astra request pending; repeat the same command to check, not resubmit.")
             return
