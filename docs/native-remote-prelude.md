@@ -44,7 +44,13 @@
 & .\.venv-concordia\Scripts\python.exe -m scripts.native_continuous --root .\external-runtime\native-continuous world-review --request demo-003 --world-hash ПОЛУЧЕННЫЙ_SHA256 --evidence "Проверено удалённое действие и подлинный журнал Concordia, сведения не передавались Эду."
 ```
 
-**5. Только затем выполняется настоящее следующее действие игрока:**
+**Если независимый режиссёр отклонил автономное событие**, вместо `world-review` выполняется явный отказ. Он не применяет изменённый мир, сохраняет причину отказа, не даёт позже тайно переутвердить то же событие и разрешает следующему действию Эда начаться с последнего исходного `HEAD`:
+
+```powershell
+& .\.venv-concordia\Scripts\python.exe -m scripts.native_continuous --root .\external-runtime\native-continuous world-reject --request demo-003 --evidence "Проверка обнаружила неподтверждённое решение удалённого NPC, кандидат отклонён."
+```
+
+**5. Только после утверждения ИЛИ явного отклонения ожидающего автономного шага выполняется настоящее следующее действие игрока:**
 
 ```powershell
 & .\.venv-concordia\Scripts\python.exe -m scripts.native_continuous --root .\external-runtime\native-continuous turn --request demo-003 --action "Осматриваю переправу." --fixture-review --talemate-python .\vendor\talemate\.venv\Scripts\python.exe
