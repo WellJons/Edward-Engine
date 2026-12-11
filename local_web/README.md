@@ -1543,3 +1543,37 @@ the working exact-source archive and existing separate web critic.
 Development: 4b19264, 192c4c8 (preflight), 5930d82, 03080f0 (plan handoff),
 c5ae120 (regressions), e5fa88e (existing original-engine smoke extended).
 See DEVELOPMENT_LOG.md for CI and readiness.
+
+
+## 0.23 — configured local model world initiatives and technical maintenance
+
+The ordinary typed `Продолжай` command now accepts a saved exact local
+Ollama model/embedding profile as well as a fixture. The worker checks
+installed artifacts before and after the original agenda, restores with
+the same native factory and an empty human-action reader, and retains
+the exact profile in its candidate. Only a **visible local initiative**
+is routed for configured local models. Original agenda priority is
+unchanged. If the first eligible item is remote or specialized, the
+worker stops with a specific nonretryable control blocker; it does not
+skip that event, silently invent a human wait, or approve any state.
+Private preparations remain fixture-only. All prior world/quality/visibility,
+publication, player-decision and archive validators remain mandatory.
+No auto-approval of semantic world or prose yet.
+
+Qualification: 08f57bf5 and f77031aa general tests passed; 5a8c2223
+Engine, Native Adventure and Native web publication success. The
+extended native continuation uses actual pinned Concordia restore and
+mixed archives with mocked model fingerprints and fixture inference.
+This is **not** evidence of successful real Ollama generation, latency,
+or canonical game. One earlier native run failed an exact development
+identity check; a subsequent run passed, not proven fixed. ac780674
+keeps the strict check and logs only changed field names, never private
+character contents. 8a3b7b56/af8aa9e add typed blocker display and
+durable regression. Latest browser/native CI tracked in DEVELOPMENT_LOG.md.
+
+Technical maintenance uses the same engine discovery catalog:
+[docs/astra-maintenance.md](../docs/astra-maintenance.md). Astra may
+draft a bounded adapter/test pair and stage it in a detached worktree;
+optional fixed offline unit testing, no live installation or writes
+to the running source or canon. Native qualification/promotion/rollback
+still required. Docker is optional, not a launch dependency.
