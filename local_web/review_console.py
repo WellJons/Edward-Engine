@@ -152,12 +152,46 @@ def main():
     arc=sub.add_parser("arc-source");arc.add_argument("--out",type=Path,required=True)
     arc=sub.add_parser("arc-accept");arc.add_argument("--file",type=Path,required=True);arc.add_argument("--decision",type=Path,required=True);arc.add_argument("--attest-reviewed",action="store_true",required=True)
     sub.add_parser("arc-replay")
+    ps=sub.add_parser("preparation-source");ps.add_argument("--kind",required=True,choices=("creation","psychology"))
+    ps.add_argument("--source-id",action="append",type=int,required=True);ps.add_argument("--reviewer",required=True)
+    ps.add_argument("--location");ps.add_argument("--role");ps.add_argument("--actor");ps.add_argument("--out",type=Path,required=True)
+    pa=sub.add_parser("preparation-accept");pa.add_argument("--kind",required=True,choices=("creation","psychology"))
+    pa.add_argument("--file",required=True,type=Path);pa.add_argument("--decision",required=True,type=Path)
+    pa.add_argument("--attest-reviewed",action="store_true",required=True)
     n=sub.add_parser("notice-source");n.add_argument("--actor",required=True);n.add_argument("--session",type=Path);n.add_argument("--out",required=True,type=Path)
     args=parser.parse_args()
     paths=[args.data]+[getattr(args,k) for k in ("out","file","session","offer","proposal","text_file","decision") if hasattr(args,k) and getattr(args,k) is not None]
     if any(v.resolve().is_relative_to(ROOT) for v in paths):parser.error("Use private paths outside checkout")
     if not (args.data/"chat.sqlite3").is_file():parser.error("Existing rehearsal database required")
     store=Store(args.data/"chat.sqlite3")
+    if args.command=="preparation-source":
+        from local_web.native_preparation import _head
+        with store.db() as c:
+            c.execute("BEGIN")
+            pair=_head(c)
+        if args.kind=="creation":
+            if args.actor is not None or not args.location or not args.role:parser.error("Creation needs location and role")
+            from integrations.adventure_talemate_creator import prepare
+            brief=prepare(pair,location=args.location,role=args.role,source_ids=args.source_id,
+                reviewer=args.reviewer,scope="synthetic")
+        else:
+            if args.location is not None or args.role is not None or not args.actor:parser.error("Psychology needs actor")
+            from integrations.adventure_personal_followup import source
+            brief=source(pair,actor=args.actor,source_ids=args.source_id,reviewer=args.reviewer,scope="synthetic")["packet"]["brief"]
+        write_private(args.out,{"pair":pair,"brief":brief,"kind":args.kind,"canonical":False})
+        print(json.dumps({"status":"private_native_source_exported","canonical":False}));return
+    if args.command=="preparation-accept":
+        import contextlib
+        from local_web.native_preparation import prepare
+        if args.file.stat().st_size>64*1024*1024 or args.decision.stat().st_size>16000:parser.error("Preparation input exceeds limit")
+        value=json.loads(args.file.read_text(encoding="utf-8-sig"))
+        decision=json.loads(args.decision.read_text(encoding="utf-8-sig"))
+        if not isinstance(value,dict) or set(value)!={"brief","proposal"}:parser.error("Exact native brief and proposal required")
+        keys={"reviewer"} if args.kind=="creation" else {"reviewer","uid","source_id"}
+        if not isinstance(decision,dict) or set(decision)!=keys:parser.error("Exact preparation review decision required")
+        with open(os.devnull,"w",encoding="utf-8") as quiet,contextlib.redirect_stdout(quiet):
+            result=prepare(store,kind=args.kind,**value,decision=decision|{"attest":args.attest_reviewed})
+        print(json.dumps({"status":"private_preparation_retained","kind":args.kind,"canonical":False}));return
     if args.command.startswith("arc-"):
         from local_web import native_arc_catalog as arcs
         if args.command=="arc-source":
