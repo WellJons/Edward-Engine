@@ -8,8 +8,8 @@ from providers.astra.client import ProviderPending
 class EngineCapabilityTests(unittest.TestCase):
     def test_exact_pinned_catalog_and_candidates(self):
         c=catalog()["packet"]
-        self.assertEqual(len(c["capabilities"]),20)
-        self.assertEqual(len({r["id"] for r in c["capabilities"]}),20)
+        self.assertEqual(len(c["capabilities"]),34)
+        self.assertEqual(len({r["id"] for r in c["capabilities"]}),34)
         self.assertTrue(all(r["adapter"] is None for r in c["capabilities"] if r["state"]=="candidate"))
         self.assertEqual(len(c["engines"]),2)
 
@@ -46,6 +46,23 @@ class EngineCapabilityTests(unittest.TestCase):
             v=inspect_source("talemate","src/talemate/agents/example.py")
         self.assertEqual(v["functions"],["public"])
         self.assertEqual(v["classes"][0]["methods"],["perform"])
+
+    def test_new_native_capabilities_remain_proposals(self):
+        for need,ident in (("memory_archive","audience-summaries"),("memory_archive","native-rag"),
+                           ("memory_archive","bounded-history"),("direction","scene-direction"),
+                           ("progression","state-reinforcement"),("information","local-news")):
+            b=request(need,scope="synthetic")
+            r=resolve(b,{"request_hash":b["hash"],"choice":ident,
+                "reason":"Use the original capability only after review."})["packet"]
+            self.assertEqual(r["status"],"integration_required")
+            self.assertFalse(r["live_enabled"])
+            self.assertFalse(r["automatic_code_changes"])
+            self.assertTrue(r["capability"]["upstream_tests"])
+        b=request("information",scope="synthetic")
+        r=resolve(b,{"request_hash":b["hash"],"choice":"delivered-disclosure",
+            "reason":"Use the existing reviewed delivery adapter."})["packet"]
+        self.assertEqual(r["status"],"existing_adapter")
+        self.assertFalse(r["live_enabled"])
 
     def test_refuse_arbitrary_files_before_git(self):
         from integrations.engine_capabilities import _source
