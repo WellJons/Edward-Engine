@@ -4,6 +4,8 @@ from core.turns import digest
 from local_web.jobs import Jobs,sealed
 from local_web.store import Conflict,now
 
+MAX_WORLD_RETRIES=2
+
 
 def pending(c):
     return c.execute("""SELECT j.request_id,j.candidate FROM native_jobs j JOIN turns t
@@ -87,6 +89,44 @@ class WorldQueue:
                 (stage,sealed(report) if report is not None else None,now(),request,h))
             if cur.rowcount!=1:raise Conflict("World review already completed")
 
+    def retry(self,request,*,candidate_hash,reason):
+        """Explicitly discard a rejected speculative branch, never change the action.
+
+        Re-run the original native engine from the original approved base.
+        This is not a request to force another outcome or repair private facts.
+        """
+        if not isinstance(reason,str) or not 15<=len(reason.strip())<=2000:
+            raise ValueError("Trusted reason for recalculation required")
+        with self.store.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            job=pending(c)
+            if not job or job["request_id"]!=request:raise Conflict("Exact rejected world required")
+            candidate=json.loads(job["candidate"])
+            if candidate["sha256"]!=candidate_hash:raise Conflict("Rejected candidate changed")
+            review=c.execute("SELECT stage,report FROM native_world_reviews WHERE request_id=? AND candidate_hash=?",
+                (request,candidate_hash)).fetchone()
+            if not review or review["stage"] not in ("rejected","failed"):
+                raise Conflict("Only rejected or failed world review may be retried")
+            n=c.execute("SELECT COUNT(*) AS n FROM native_world_retries WHERE request_id=?",(request,)).fetchone()["n"]
+            if n>=MAX_WORLD_RETRIES:raise Conflict("World recalculation limit reached")
+            base=c.execute("SELECT base_pair FROM native_requests WHERE request_id=?",(request,)).fetchone()
+            head=c.execute("SELECT pair_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+            if not base or base["base_pair"]!=(head["pair_digest"] if head else None):
+                raise Conflict("Original approved world base changed")
+            c.execute("""INSERT INTO native_world_retries
+                (request_id,attempt,candidate_hash,candidate,report,review_stage,reason,created_at)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                (request,n+1,candidate_hash,job["candidate"],review["report"],review["stage"],reason,now()))
+            cur=c.execute("""UPDATE native_jobs SET stage='retry_proposal',candidate=NULL,approval=NULL,
+                draft=NULL,error_code=NULL,updated_at=? WHERE request_id=? AND stage='world_review'""",(now(),request))
+            if cur.rowcount!=1:raise Conflict("Pending world changed")
+            return n+1
+
+    def retry_history(self,request):
+        with self.store.db() as c:
+            rows=c.execute("SELECT * FROM native_world_retries WHERE request_id=? ORDER BY attempt",(request,)).fetchall()
+        return [dict(r)|{"candidate":json.loads(r["candidate"]),"report":json.loads(r["report"]) if r["report"] else None} for r in rows]
+
     def accept(self,request,*,evidence_text):
         """Trust comes from the local caller, not from the model."""
         from local_web.world_review import evidence,validate_report
@@ -141,6 +181,8 @@ def main():
     w=s.add_parser("run");w.add_argument("--model",required=True);w.add_argument("--once",action="store_true")
     x=s.add_parser("export");x.add_argument("--request",required=True);x.add_argument("--out",type=Path,required=True)
     a=s.add_parser("accept");a.add_argument("--request",required=True);a.add_argument("--evidence",required=True)
+    retry=s.add_parser("retry");retry.add_argument("--request",required=True);retry.add_argument("--candidate-hash",required=True);retry.add_argument("--reason",required=True)
+    history=s.add_parser("history");history.add_argument("--request",required=True);history.add_argument("--out",type=Path,required=True)
     args=p.parse_args()
     root=Path(__file__).resolve().parents[1]
     if args.data.resolve().is_relative_to(root) or (hasattr(args,"out") and args.out.resolve().is_relative_to(root)):
@@ -152,9 +194,15 @@ def main():
     if args.command=="accept":
         queue.accept(args.request,evidence_text=args.evidence)
         print("Trusted world approval stored. Narrator can proceed.");return
-    if args.command=="export":
-        row=queue.current()
-        if not row or row["request_id"]!=args.request:raise Conflict("No exact world review")
+    if args.command=="retry":
+        attempt=queue.retry(args.request,candidate_hash=args.candidate_hash,reason=args.reason)
+        print(json.dumps({"retry":attempt,"canonical":False}));return
+    if args.command in ("export","history"):
+        if args.command=="history":
+            row=queue.retry_history(args.request)
+        else:
+            row=queue.current()
+            if not row or row["request_id"]!=args.request:raise Conflict("No exact world review")
         raw=sealed(row).encode("utf-8")
         args.out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         fd=os.open(args.out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
