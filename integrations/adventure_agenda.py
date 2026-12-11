@@ -139,18 +139,18 @@ def discover(base,*,boundary,scope,factory=None):
                         "source_id":r["source_id"],"source_hash":r["source_hash"]}))
                     if sum(x["kind"]=="psychology_proposal" for x in options)>=4:
                         break
-                # Preserve native offscreen crises as private reviewed history.
-                # Reading a macro crisis does not make it known to the player.
-                from integrations.adventure_regional_events import scan_session
-                for event in scan_session(session,scope=scope)[:4]:
-                    options.append(_option("regional_crisis_review",{
-                        "event_id":event["event_id"],"status":event["status"]}))
                 try:
                     actor=next_local_initiative(sim,scope=scope)
                 except ValueError:
                     pass
                 else:
                     options.append(_option("local_initiative",{"actor":actor}))
+                # Preserve native offscreen crises as private reviewed history.
+                # Reading a macro crisis does not make it known to the player.
+                from integrations.adventure_regional_events import scan_session
+                for event in scan_session(session,scope=scope)[:4]:
+                    options.append(_option("regional_crisis_review",{
+                        "event_id":event["event_id"],"status":event["status"]}))
                 # Bounded deterministic choices; always retain local
                 # initiative if available, even when remote work is queued.
                 options=options[:15]+[x for x in options[15:] if x["kind"]=="local_initiative"]
