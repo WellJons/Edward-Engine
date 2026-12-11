@@ -127,7 +127,7 @@ class WorldQueue:
             rows=c.execute("SELECT * FROM native_world_retries WHERE request_id=? ORDER BY attempt",(request,)).fetchall()
         return [dict(r)|{"candidate":json.loads(r["candidate"]),"report":json.loads(r["report"]) if r["report"] else None} for r in rows]
 
-    def accept(self,request,*,evidence_text,expected_candidate=None,expected_report=None):
+    def accept(self,request,*,evidence_text,expected_candidate=None,expected_report=None,boundary=None):
         """Trust comes from the local caller, not from the model."""
         from local_web.world_review import evidence,validate_report
         from integrations.adventure_turn_review import approve
@@ -142,7 +142,7 @@ class WorldQueue:
             raise ValueError("World report no longer matches evidence")
         receipt=approve(candidate,base=base,
             reviewed_hashes={x["id"]:x["hash"] for x in report["packet"]["visible"]},
-            world_hash=candidate["packet"]["world"]["sha256"],evidence=evidence_text,scope="synthetic")
+            world_hash=candidate["packet"]["world"]["sha256"],evidence=evidence_text,scope="synthetic",**({"boundary":boundary} if boundary is not None else {}))
         Jobs(self.store).approve(request,receipt)
         return receipt
 
