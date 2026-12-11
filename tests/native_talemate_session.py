@@ -319,6 +319,42 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     backend.digest="b"*64
     with pytest.raises(ValueError,match="artifact changed"):
         embed([texts[0]])
+    # Force rollover at one turn using the actual saved native worlds and
+    # original Talemate loader. No fabricated source or world snapshot.
+    with monkeypatch.context() as m:
+        import integrations.adventure_talemate_checkpoint as checkpoint
+        m.setattr(checkpoint,"MAX_SESSION_TURNS",1)
+        segment,rollover=checkpoint.next_segment(first_pair)
+        assert rollover and segment["previous_pair"]==first_pair["sha256"]
+        fresh_segment=persistence_scene_factory()
+        fresh_segment.knowledge_eligibility="perception"
+        fresh_segment.name="Segment 2"
+        fresh_segment.project_name="diagnostic_segment"
+        fresh_segment.character_data={viewer:Character(name=viewer,is_player=True)}
+        segmented=archive_candidate(fresh_segment,candidate,approval,base=first_pair,scope="synthetic")
+        assert segmented["packet"]["schema"]==3
+        assert segmented["packet"]["segment"]==segment
+        assert segmented["packet"]["turns"]==[first,second]
+        assert segmented["packet"]["world"]==pair["packet"]["world"]
+        assert len(segmented["packet"]["native_scene"]["history"])==1+len(second["packet"]["consequences"])
+        assert checkpoint.validate_segment_extension(segmented,first_pair)==segmented["packet"]
+        assert first_pair==first_before
+        restored_segment=persistence_scene_factory()
+        await restore_native_session(segmented,scene=restored_segment,scope="synthetic")
+        assert restored_segment.ts==second["packet"]["minute"]*60
+        assert [x.id for x in restored_segment.history]==[x.id for x in fresh_segment.history]
+        assert readout(segmented,context,brief,quality)["quality_reviewed"]
+        changed=copy.deepcopy(segmented);changed["packet"]["segment"]["previous_pair"]="a"*64
+        changed["sha256"]=_digest(changed["packet"])
+        with pytest.raises(ValueError):
+            checkpoint.validate_segment_extension(changed,first_pair)
+        changed=copy.deepcopy(segmented);changed["packet"]["segment"]["prefix_hash"]="a"*64
+        changed["sha256"]=_digest(changed["packet"])
+        with pytest.raises(ValueError):
+            validate_session(changed)
+        if os.getenv("EDWARD_TEST_WEB_PUBLICATION")=="1":
+            from local_web.native_smoke import verify_segment_publication
+            verify_segment_publication(first_candidate,first_approval,first_pair,candidate,approval,segmented)
     if os.getenv("EDWARD_SESSION_OUTPUT"):
         Path(os.environ["EDWARD_SESSION_OUTPUT"]).write_text(json.dumps(pair,allow_nan=False),encoding="utf-8")
 
