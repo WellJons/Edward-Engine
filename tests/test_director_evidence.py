@@ -3,7 +3,7 @@ import copy
 import unittest
 from unittest.mock import patch
 from core.turns import digest
-from local_web.director_evidence import inventory,validate_inputs
+from local_web.director_evidence import inventory,validate_inputs,project_for_planner,validate_projected_inputs
 
 def seal(p):
     return {"packet":p,"hash":digest(p)}
@@ -53,6 +53,32 @@ class EvidenceTests(unittest.TestCase):
             bad=copy.deepcopy(valid);bad["witnesses"][0][field]=value
             with self.assertRaises(ValueError):validate_inputs(bad,result)
         with self.assertRaises(ValueError):validate_inputs({"witnesses":[],"motifs":[]},result)
+
+
+    def test_long_history_projection_keeps_personal_sources_and_explicit_coverage(self):
+        old=event(2,"Mera","npc_resolution","Personally remembered decision.")
+        newest=event(100,"World","scene_resolution","Recent consequence.")
+        omitted=event(3,"World","scene_resolution","Unrelated historical event.")
+        huge=event(4,"World","scene_resolution","x"*120000)
+        current=event(101,"Mera","npc_resolution","Current decision.")
+        p={"scope":"director_only","current":[current],"prior_sources":[old,omitted,huge,newest],
+            "witnesses":[{"actor":"Mera","known_events":[101],"prior_personal_sources":[old],
+                "prior_turning_points":[],"prior_profile":None}],
+            "previous_motifs":[],"turning_points":[]}
+        evidence=seal(p)
+        projected=project_for_planner(evidence,budget=3000,recent=1)
+        self.assertEqual([x["id"] for x in projected["prior_sources"]],[2,100])
+        self.assertEqual(projected["history_coverage"]["omitted_count"],2)
+        self.assertEqual(projected["history_coverage"]["mandatory_sources"],[2])
+        self.assertEqual(len(evidence["packet"]["prior_sources"]),4)
+        inputs={"witnesses":[{"actor":"Mera","known_events":[101],"personal_scenes":["2"],"presence_memory":[]}],
+            "motifs":[{"id":"old","setup_event":2,"payoff_event":101}]}
+        self.assertEqual(validate_projected_inputs(inputs,evidence,projected),inputs)
+        bad=copy.deepcopy(inputs);bad["motifs"][0]["setup_event"]=3
+        with self.assertRaises(ValueError):validate_projected_inputs(bad,evidence,projected)
+        chosen=project_for_planner(evidence,budget=3000,recent=0,selected=[3])
+        self.assertEqual([e["id"] for e in chosen["prior_sources"]],[2,3])
+        with self.assertRaises(ValueError):project_for_planner(evidence,budget=3000,selected=[4])
 
 
 class PlannerQueueTests(unittest.TestCase):
