@@ -410,6 +410,9 @@ def validate_segment_extension(pair,base):
     data=validate_session(pair)
     expected,rollover=next_segment(base)
     if data.get("segment")!=expected:raise ValueError("Segment not bound to approved predecessor")
+    previous=base["packet"]["turns"] if base is not None else []
+    if len(data["turns"])!=len(previous)+1 or data["turns"][:-1]!=previous:
+        raise ValueError("Changed cumulative reviewed source prefix")
     if base is not None and not rollover:
         old=base["packet"]["native_scene"]["history"]
         if data["native_scene"]["history"][:len(old)]!=old:
