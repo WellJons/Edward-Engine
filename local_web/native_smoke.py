@@ -189,7 +189,8 @@ def verify_quality_queue(original):
     from local_web.native_quality import build_brief
     from local_web.quality_queue import QualityQueue
     from local_web.quality_worker import tick
-    from local_web.native_planner import snapshot,propose,accept
+    from local_web.native_planner import snapshot,accept
+    from local_web.planner_queue import tick as planner_tick,PlannerQueue
     from integrations.adventure_scene_quality import review,CRITERIA
     from integrations.adventure_narrative_context import export_context
     with tempfile.TemporaryDirectory() as folder:
@@ -236,8 +237,14 @@ def verify_quality_queue(original):
                 if "REVIEW PROPOSAL" in prompt:
                     return json.dumps({"evidence_hash":evidence["hash"],"witnesses":[],"motifs":[]})
                 return json.dumps({"brief_hash":brief["hash"],"draft_hash":digest(draft),**plan})
-        proposal=propose(store,req,model=Planner())
+        planner_profile={"fixture":"planner"}
+        assert planner_tick(store,planner_profile,model_factory=Planner)=="ready"
+        store=Store(path);jobs=Jobs(store)
+        def no_model():raise AssertionError("Saved planner proposal was regenerated")
+        assert planner_tick(store,planner_profile,model_factory=no_model)=="ready"
+        proposal=PlannerQueue(store).current()["proposal"]
         assert proposal["packet"]["publication_allowed"] is False
+        assert store.native_status()["planner_job"]=={"stage":"ready"}
         stale=copy.deepcopy(proposal);stale["packet"]["draft_hash"]="changed";stale["hash"]=digest(stale["packet"])
         try:accept(store,req,stale,profile=profile)
         except Conflict:pass
