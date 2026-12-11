@@ -90,11 +90,16 @@ def mount(context,scene,records):
     for i,m in enumerate(scene.history):
         marker=(m.meta or {}).get("edward_source")
         if marker:positions[marker["entry_id"]]=i
+    def start_of(revision):
+        pos=positions[turns[revision-1]["packet"]["action"]["id"]]
+        if pos and scene.history[pos-1].typ=="time":
+            return pos-1
+        return pos
     native={}
     for record in records:
         h=record["hash"];p=known[h];layer=p["level"]
         if layer==0:
-            start=positions[turns[p["first"]-1]["packet"]["action"]["id"]]
+            start=start_of(p["first"])
             end=positions[turns[p["last"]-1]["packet"]["consequences"][-1]["id"]]
             target=scene.archived_history
         else:
@@ -121,10 +126,10 @@ def mount(context,scene,records):
             raise ValueError("Native summary view is stale or unavailable")
         covered=summary_coverage(view.source,viewer,read=read,cache={})
         expected={scene.history[i].id for i in range(
-            positions[turns[p["first"]-1]["packet"]["action"]["id"]],
+            start_of(p["first"]),
             positions[turns[p["last"]-1]["packet"]["consequences"][-1]["id"]]+1)}
-        # Native time-passage messages between leaf spans may be outside
-        # their coverage. Every actual reviewed event must be covered.
+        # Every actual reviewed event must be covered. Native elapsed-time
+        # records may also be present; no external source is permitted.
         event_ids={scene.history[i].id for i in positions.values()}&expected
         if not event_ids<=covered or not covered<=expected:
             raise ValueError("Native summary lost or gained source events")
