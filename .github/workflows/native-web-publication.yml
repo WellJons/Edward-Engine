@@ -8,6 +8,9 @@ on:
       - 'local_web/quality_*.py'
       - local_web/director_evidence.py
       - local_web/planner_queue.py
+      - 'local_web/world_review*.py'
+      - tests/test_world_review.py
+      - local_web/director.py
       - tests/test_director_evidence.py
       - local_web/astra_narrator.py
       - local_web/launch.py
