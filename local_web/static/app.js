@@ -371,6 +371,8 @@ function updateDirectorProgress(){
   const label={queued:"Запрос в очереди",proposing:"Расчёт мира",retry_proposal:"Повтор расчёта ожидает запуска",world_review:"Нужна проверка последствий",approved:"Мир проверен",drafting:"Подготовка повествования",narrative_review:d.quality_required?"Содержательная проверка сцены":"Нужна проверка текста и публикация",failed:"Обработка остановлена"}[stage]||"Ожидание";
   const detail={proposal_failed:"Расчёт не завершён",proposal_interrupted:"Расчёт прерван при перезапуске",draft_failed:"Черновик не получен",worker_configuration:"Конфигурация изменилась",world_repeat:"Повторён тот же отклонённый расчёт",specialist_review_required:"Требуется отдельная проверка события мира",player_decision_required:"Сейчас необходимо решение Эда"}[job?.error_code];
   const health=d.worker?.state==="configuration_mismatch"?" · Конфигурация обработчика отличается":!d.worker?.online?" · Обработчик вне сети":"";
+  const finalLabel=stage==="narrative_review"&&d.delegated_review_job?
+    ({assessing:"Повторная независимая проверка сцены",passed:"Две проверки пройдены; публикация",rejected:"Второй критик отклонил сцену; нужна проверка",failed:"Повторная проверка остановлена"}[d.delegated_review_job.stage]||null):null;
   const quality=d.quality_job;
   const qualityLabel=quality&&stage==="narrative_review"?({queued:"Критик в очереди",assessing:"Независимая проверка",rejected:"Сцена отклонена",repair_pending:"Исправление повествования",repaired:"Черновик исправлен, нужна повторная проверка",passed:"Критик завершил проверку; требуется утверждение",failed:"Проверка остановлена"}[quality.stage]||"Проверка") +" · попытка "+quality.attempt+"/3":null;
   const plannerLabel=stage==="narrative_review"&&(!quality||quality.stage==="repaired")&&d.planner_job?
@@ -379,7 +381,7 @@ function updateDirectorProgress(){
     ({assessing:"Проверка причинности и последствий мира",passed:"Мир проверен моделью; требуется утверждение",rejected:"Расчёт мира отклонён",failed:"Проверка мира остановлена"}[d.world_review_job.stage]||null):null;
   const sourceLabel=stage==="approved"&&d.source_direction_job?
     ({planning:"Режиссура до написания сцены",ready:"Акценты сцены готовы",failed:"Подготовка акцентов остановлена"}[d.source_direction_job.stage]||null):null;
-  $("director-stage").textContent=(sourceLabel||worldLabel||plannerLabel||qualityLabel||label)+(detail?" · "+detail:"")+health;
+  $("director-stage").textContent=(sourceLabel||worldLabel||finalLabel||plannerLabel||qualityLabel||label)+(detail?" · "+detail:"")+health;
   const phase={queued:-1,proposing:0,retry_proposal:0,world_review:1,approved:1,drafting:2,narrative_review:3,failed:-1}[stage]??-1;
   document.querySelectorAll(".director-steps span").forEach((node,i)=>{
     node.dataset.state=stage==="failed"?"stopped":i<phase?"done":i===phase?"active":"waiting";

@@ -85,9 +85,10 @@ def claim(store,package,profile):
             or q["attempt"]!=p["attempt"] or json.loads(q["report"])["proposal"]!=p["report"]
             or q["profile"]!=sealed(p["profile"])):
             raise Conflict("Primary critic or pending draft changed")
-        c.execute("""INSERT OR IGNORE INTO native_delegated_reviews
+        inserted=c.execute("""INSERT OR IGNORE INTO native_delegated_reviews
             (request_id,export_hash,primary_hash,draft_hash,brief_hash,profile,stage,updated_at)
             VALUES(?,?,?,?,?,?,'assessing',?)""",(*ident,now()))
+        if inserted.rowcount!=1:raise Conflict("Independent review already claimed")
         return dict(current(c,package))
 
 

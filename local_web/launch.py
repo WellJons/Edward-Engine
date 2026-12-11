@@ -51,6 +51,14 @@ def world_critic_command(a):
     if not model:return None
     return [str(a.concordia_python.absolute()),"-m","local_web.world_review_queue","--data",str(a.data.resolve()),"run","--model",model]
 
+def delegated_command(a):
+    model=getattr(a,"final_review_model",None)
+    if not model:return None
+    python=a.history_python or talemate_python()
+    return [str(Path(python).absolute()),"-m","local_web.delegated_review","run",
+        "--data",str(a.data.resolve()),"--concordia-python",str(a.concordia_python.absolute()),
+        "--model",model,"--allow-synthetic-publication"]
+
 def stop(children):
     for child in children:
         if child.poll() is None:child.terminate()
@@ -68,7 +76,8 @@ def preflight(a):
         preflight_local(concordia=native,talemate=Path(a.history_python).absolute())
     models=[]
     if a.model:models.append((a.model,a.embedding_model))
-    for tag in (a.planner_model,a.critic_model,a.world_model,a.history_embedding):
+    final=getattr(a,"final_review_model",None)
+    for tag in (a.planner_model,a.critic_model,a.world_model,a.history_embedding,final):
         if tag and (tag,tag) not in models:models.append((tag,tag))
     if models:
         code=("import json,sys; from integrations.concordia_local import installed_profile; "
@@ -79,6 +88,13 @@ def preflight(a):
         profiles=json.loads(result.stdout)
         if not isinstance(profiles,list) or len(profiles)!=len(models):
             raise ValueError("Incomplete installed model preflight")
+        if final:
+            index=dict(zip(models,profiles))
+            selected=index[(final,final)]["model_digest"]
+            other=[(a.critic_model,a.critic_model),(a.planner_model,a.planner_model),(a.world_model,a.world_model)]
+            if a.model:other.append((a.model,a.embedding_model))
+            if any(index[pair]["model_digest"]==selected for pair in other):
+                raise ValueError("Final reviewer must be a distinct installed model artifact")
     if a.astra_bridge:
         from providers.astra.client import AstraClient
         health=AstraClient(a.astra_bridge).bridge_health()
@@ -108,6 +124,7 @@ def main():
     p.add_argument("--world-model",help="Require separate local review of world consequences before narration")
     p.add_argument("--auto-repair",action="store_true",help="Opt in to up to two synthetic Astra style repairs")
     p.add_argument("--auto-plan",action="store_true",help="Send validated synthetic plans to the separate critic without manual enqueue")
+    p.add_argument("--final-review-model",help="Opt into automatic synthetic final publication only after a distinct second local critic passes")
     a=p.parse_args()
     if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
     if a.astra_bridge and a.astra_bridge.resolve().is_relative_to(ROOT):p.error("Keep bridge outside checkout")
@@ -119,9 +136,11 @@ def main():
     if a.history_python and not (a.history_python.is_file() and a.source_direction and a.planner_model and a.astra_bridge):p.error("Native history needs Talemate Python and strict source direction")
     if (a.history_embedding or a.history_layered) and not a.history_python:p.error("History options require --history-python")
     if a.auto_plan and not (a.quality and a.planner_model and a.critic_model):p.error("Automatic planning requires --quality, planner and critic")
+    if a.final_review_model and not (a.quality and a.world_model and a.planner_model and a.critic_model and a.auto_plan):
+        p.error("Delegated final review requires strict quality, world critic, planner, critic and --auto-plan")
     if a.auto_repair and not (a.critic_model and a.astra_bridge):p.error("Automatic repair requires explicit critic and Astra bridge")
     if not 1024<=a.port<=65535:p.error("Invalid port")
-    try:server,worker=commands(a);reviewer=reviewer_command(a);critic=critic_command(a);planner=planner_command(a);world_critic=world_critic_command(a)
+    try:server,worker=commands(a);reviewer=reviewer_command(a);critic=critic_command(a);planner=planner_command(a);world_critic=world_critic_command(a);delegated=delegated_command(a)
     except ValueError as exc:p.error(str(exc))
     try:preflight(a)
     except (ValueError,OSError,RuntimeError,subprocess.SubprocessError) as exc:
@@ -159,6 +178,9 @@ def main():
             if world_critic is not None:
                 print("World critic enabled; trusted world approval still required.",flush=True)
                 children.append(subprocess.Popen(world_critic,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))))
+            if delegated is not None:
+                print("Independent delegated final review enabled for synthetic publication only; trusted world approval still required.",flush=True)
+                children.append(subprocess.Popen(delegated,cwd=ROOT,env=worker_env(ROOT)))
             while all(c.poll() is None for c in children):time.sleep(.5)
             if any(c.poll() not in (None,0) for c in children):
                 raise SystemExit("Local rehearsal process stopped; inspect terminal. Saved history remains intact.")

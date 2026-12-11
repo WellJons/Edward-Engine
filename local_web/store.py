@@ -59,6 +59,8 @@ class Store:
             c.executescript(ARC_DDL)
             from local_web.native_preparation import DDL as PREPARATION_DDL
             c.executescript(PREPARATION_DDL)
+            from local_web.delegated_review import DDL as DELEGATED_DDL
+            c.executescript(DELEGATED_DDL)
     @contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=10)
@@ -152,6 +154,8 @@ class Store:
                 result["director"]["world_review_job"]=public_world_review(c)
                 from local_web.source_direction import public_status
                 result["director"]["source_direction_job"]=public_status(c)
+                from local_web.delegated_review import public_status as delegated_status
+                result["director"]["delegated_review_job"]=delegated_status(c)
                 world=c.execute("SELECT digest,body FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
                 result["world_digest"]=world["digest"] if world else None
                 if result["world_digest"]!=known_world or not world:
@@ -396,9 +400,11 @@ class Store:
             world_review_job=public_world_review(c)
             from local_web.source_direction import public_status
             source_direction_job=public_status(c)
+            from local_web.delegated_review import public_status as delegated_status
+            delegated_review_job=delegated_status(c)
         return {"mode":"native_rehearsal" if enabled else "draft_queue",
                 "revision":row["revision"] if row else 0,"canonical":False,
-                "automatic_director":False,"job":job,"worker":worker,"quality_required":quality,"quality_job":quality_job,"planner_job":planner_job,"world_review_job":world_review_job,"source_direction_job":source_direction_job}
+                "automatic_director":False,"job":job,"worker":worker,"quality_required":quality,"quality_job":quality_job,"planner_job":planner_job,"world_review_job":world_review_job,"source_direction_job":source_direction_job,"delegated_review_job":delegated_review_job}
 
     def native_previous(self):
         """Private local review only; never exposed through the HTTP API."""
@@ -511,6 +517,8 @@ class Store:
         from local_web.native_preparation import require_candidate
         require_candidate(c,request_id,bundle.get("candidate",{}))
         require_publishable(c,request_id,bundle)
+        from local_web.delegated_review import require_publishable as require_delegated
+        require_delegated(c,request_id,bundle)
         job=c.execute("SELECT stage,candidate,approval,draft FROM native_jobs WHERE request_id=?",(request_id,)).fetchone()
         required=c.execute("SELECT 1 FROM settings WHERE key='world_review_required' AND value='1'").fetchone()
         from local_web.source_direction import required as direction_required,ready as direction_ready
