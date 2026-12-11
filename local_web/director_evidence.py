@@ -139,7 +139,7 @@ def validate_inputs(inputs,evidence):
     return inputs
 
 
-def project_for_planner(evidence,*,budget=80000,recent=24,selected=(),relevance=0):
+def project_for_planner(evidence,*,budget=80000,recent=24,selected=(),relevance=0,bounded_personal=False):
     """Bound optional global history; never cut mandatory personal evidence.
 
     Full inventory remains authoritative and private. Exact earlier events
@@ -155,7 +155,15 @@ def project_for_planner(evidence,*,budget=80000,recent=24,selected=(),relevance=
     if len(prior)!=len(p["prior_sources"]):raise ValueError("Duplicate historical source")
     required=set()
     for w in p["witnesses"]:
-        required.update(e["id"] for e in w["prior_personal_sources"])
+        personal={e["id"] for e in w["prior_personal_sources"]}
+        if not bounded_personal:required.update(personal)
+        else:
+            profile=w["prior_profile"] or {}
+            pinned={int(i) for i in profile.get("personal_scenes",[])}
+            pinned.update(int(m["source_id"]) for m in profile.get("presence_memory",[]))
+            pinned.update(point["source_id"] for point in w["prior_turning_points"])
+            if not pinned<=personal:raise ValueError("Reviewed personal memory source absent")
+            required.update(pinned)
     for m in p["previous_motifs"]:
         for key in ("setup_event","payoff_event"):
             if m[key] in prior:required.add(m[key])
@@ -171,11 +179,37 @@ def project_for_planner(evidence,*,budget=80000,recent=24,selected=(),relevance=
             "mandatory_sources":sorted(required),"omitted_count":len(prior)-len(included),
             "omitted_hash":digest([{"id":i,"hash":digest(e)} for i,e in prior.items() if i not in included])}
         if relevance:result["history_coverage"]["retrieved_sources"]=list(recalled)
+        if bounded_personal:
+            # Keep durable memories and turning points mandatory. Routine
+            # personally authored old events are recall candidates, not an
+            # ever-growing mandatory prompt. Nothing is deleted from inventory.
+            result["witnesses"]=[];coverage={}
+            for w in p["witnesses"]:
+                own=w["prior_personal_sources"]
+                available=[e for e in own if e["id"] in included]
+                omitted=[{"id":e["id"],"hash":digest(e)} for e in own if e["id"] not in included]
+                result["witnesses"].append(w|{"prior_personal_sources":available})
+                coverage[w["actor"]]={"total_sources":len(own),"included_sources":len(available),
+                    "omitted_count":len(omitted),"omitted_hash":digest(omitted)}
+            result["history_coverage"]["personal"]=coverage
     refresh()
     if len(canonical_json(result))>budget:
         raise ValueError("Required personal history exceeds planner budget; explicit review required")
     # Reuse existing exact-source lexical retrieval as a heuristic for
     # older dramatic setups. Relevance is not proof of NPC knowledge.
+    if bounded_personal:
+        from core.retrieval import retrieve
+        query=" ".join(e["text"] for e in p["current"])
+        for w in p["witnesses"]:
+            own=[e for e in w["prior_personal_sources"] if e["id"] not in included]
+            chunks=[{"id":e["id"],"rank":i,"start":0,"text":e["text"]} for i,e in enumerate(own,1)]
+            candidates=[hit["id"] for hit in retrieve(chunks,query,limit=4)]
+            candidates.extend(e["id"] for e in own[-2:])
+            for i in dict.fromkeys(candidates):
+                if i in included:continue
+                included.add(i);refresh()
+                if len(canonical_json(result))>budget:
+                    included.remove(i);refresh()
     if relevance:
         from core.retrieval import retrieve
         query=" ".join(e["text"] for e in p["current"])
@@ -201,6 +235,12 @@ def validate_projected_inputs(inputs,evidence,projection):
     # This prevents guessing an omitted motif by ID or from shared context.
     ids={e["id"] for e in projection["prior_sources"]}
     current={e["id"] for e in projection["current"]}
+    if "personal" in projection["history_coverage"]:
+        witnesses={w["actor"]:w for w in projection["witnesses"]}
+        for w in inputs["witnesses"]:
+            available={str(e["id"]) for e in witnesses[w["actor"]]["prior_personal_sources"]}
+            if not set(w["personal_scenes"])<=available or any(m["source_id"] not in available for m in w["presence_memory"]):
+                raise ValueError("Personal memory not supported by projected source")
     for m in inputs["motifs"]:
         if m["setup_event"] not in ids or m["payoff_event"] not in current:
             raise ValueError("Motif not supported by projected historical source")
