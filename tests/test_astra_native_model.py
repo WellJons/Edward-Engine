@@ -36,6 +36,9 @@ class AstraNativeTests(unittest.TestCase):
         self.assertIn('omit player_status',result)
         self.assertIn('new_exits to {}',result)
         self.assertIn('do not invent NPC spoken dialogue',result)
+        self.assertIn('что действительно получилось',result)
+        self.assertIn('повседневная забота персонажа может отойти на второй план',result)
+        self.assertIn('видимое имя Эд',result)
         self.assertEqual(guarded_resolver_prompt('Generate a Storehouse'), 'Generate a Storehouse')
         from scripts.native_turn import NativeProposalRejected
         self.assertEqual(NativeProposalRejected('Physical state requires separately reviewed evidence').code,'physical_state_requires_review')

@@ -294,6 +294,17 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
                      "Respond in the language of the player's latest observed utterance (Russian if Russian). "
                      "Do not repeat the room description or merely shift your gaze; give one tangible "
                      "new interaction, unless your own situation genuinely requires silence. "
+                     "Your ordinary goal is not a script: reassess it after what just happened. "
+                     "If you witnessed a credible attack, immediate danger may interrupt routine work "
+                     "and conversation. You may protect someone, withdraw, warn, call out, freeze, "
+                     "refuse or choose another proportionate action based on your own history and position. "
+                     "Do not assume fear, courage, success, a wound or a death that is not established. "
+                     "Do not bargain about routine supplies as if a violent confrontation had not occurred. "
+                     "Use distinct natural speech, usually one or two short lines in a tense exchange; "
+                     "avoid repetitive gestures, lengthy speeches, and authorial summaries. "
+                     "Return only your character's action and direct speech, without a duplicated name "
+                     "or role heading; the native resolver identifies the actor separately. "
+                     "Use Russian prose for Russian interaction, without stray untranslated terms. "
                      "Stop before the player's next voluntary decision.")
         if military_initiative:
             prompt+=(" You have a command responsibility. Using only your actual observations and "
