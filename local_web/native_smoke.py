@@ -84,6 +84,7 @@ def verify_two_turn_publication(first_candidate,first_approval,first_pair,candid
 
 
     verify_quality_publication(first_bundle,second_bundle)
+    verify_quality_queue(first_bundle)
 
 
 def verify_quality_publication(first_bundle,second_bundle):
@@ -179,6 +180,109 @@ def verify_quality_publication(first_bundle,second_bundle):
             assert store.native_publish(request,bundle)=={"revision":revision,"canonical":False}
             public=json.dumps({"status":store.native_status(),"history":store.export("chronicles")})
             assert "witness_performance" not in public and "fixture: storage qualification" not in public
+
+
+def verify_quality_queue(original):
+    """Real native source + fixture critic + actual filesystem repair bridge."""
+    import time
+    from local_web.jobs import Jobs
+    from local_web.native_quality import build_brief
+    from local_web.quality_queue import QualityQueue
+    from local_web.quality_worker import tick
+    from integrations.adventure_scene_quality import review,CRITERIA
+    from integrations.adventure_narrative_context import export_context
+    with tempfile.TemporaryDirectory() as folder:
+        root=Path(folder);path=root/"quality-queue.sqlite3";bridge=root/"bridge";bridge.mkdir()
+        (bridge/"ready.json").write_text(json.dumps({"status":"ready","time":time.time()}),encoding="utf-8")
+        store=Store(path);store.enable_native();store.enable_quality()
+        bundle=copy.deepcopy(original)
+        req=str(uuid.uuid4());store.send("chronicles",req,bundle["candidate"]["packet"]["action"])
+        jobs=Jobs(store);jobs.begin(req,{"narrator":"astra","bridge":str(bridge)})
+        jobs.move(req,"proposing","world_review",artifact=bundle["candidate"])
+        jobs.approve(req,bundle["approval"]);jobs.move(req,"approved","drafting")
+        ctx=export_context(bundle["candidate"],bundle["approval"],base=None)
+        inputs={"witnesses":[],"motifs":[],"previous_pressure":"low","recent_modes":[]}
+        brief=build_brief(ctx,bundle["candidate"]["packet"]["world"],inputs,previous=None)
+        draft=copy.deepcopy(bundle["narrative"]["packet"]["draft"])
+        draft["history_hash"]=digest(ctx["packet"]["prior"])
+        jobs.move(req,"drafting","narrative_review",artifact=draft)
+        ids=[b["id"] for b in draft["blocks"]]
+        b=brief["packet"]
+        plan={"direction":{"brief_hash":b["direction"]["hash"],"mode":"investigation",
+                "beats":[{"event_ids":ids,"emphasis":"Observe actual source."}],"stop_reason":"natural_pause"},
+              "continuity":{"brief_hash":b["continuity"]["hash"],"entry_pressure":"low","exit_pressure":"low",
+                "presence_beats":[],"motif_beats":[],"hook":{"mode":"investigation","event_ids":ids,
+                "stake":"The crossing remains unresolved.","open_question":"What can the traveler learn?",
+                "next_pressure":"Wait for a meaningful next decision."}}}
+        profile={"fixture":"critic"};calls=[]
+        class Critic:
+            def sample_text(self,prompt,**kwargs):
+                current=Jobs(store).current()["draft"]
+                ref={"id":ids[0],"excerpt":current["blocks"][0]["text"][:1000]}
+                assessment={k:{"verdict":"pass","reason":"Fixture judgment only; not a qualified critic.",
+                    "evidence":[ref]} for k in CRITERIA}
+                if not calls:
+                    assessment["immersion"]["verdict"]="fail"
+                    assessment["immersion"]["reason"]="PRIVATE_CRITIC_REASON not for external narrator."
+                calls.append(prompt)
+                return json.dumps({"brief_hash":brief["hash"],"draft_hash":digest(current),
+                    "assessment":assessment,"witness_performance":[]})
+        queue=QualityQueue(store)
+        assert queue.enqueue(req,inputs,plan,profile)==1
+        assert queue.enqueue(req,inputs,plan,profile)==1
+        assert tick(store,{"fixture":"different"},model_factory=Critic)=="configuration_mismatch"
+        assert not calls
+        assert tick(store,profile,model_factory=Critic,auto_repair=True)=="rejected"
+        assert store.native_base() is None
+        report=queue.current()["report"]
+        assert report["proposal"]["packet"]["failed"]==["immersion"]
+        assert report["proposal"]["packet"]["publication_allowed"] is False
+        # Even a local publication call cannot bypass an outstanding rejection.
+        try:store.native_publish(req,bundle)
+        except Conflict:pass
+        else:raise AssertionError("Rejected draft published")
+        assert tick(store,profile,model_factory=Critic,auto_repair=True)=="repair_pending"
+        assert tick(store,profile,model_factory=Critic,auto_repair=True)=="repair_pending"
+        request=next((bridge/"inbox").glob("*.json"));raw=request.read_bytes()
+        q=json.loads(raw);assert "PRIVATE_CRITIC_REASON" not in q["prompt"]
+        assert "REMOTE_PRIVATE_SESSION_478" not in q["prompt"]
+        assert "native_adventure" not in q["prompt"]
+        store=Store(path);jobs=Jobs(store);queue=QualityQueue(store)
+        assert tick(store,profile,model_factory=Critic,auto_repair=True)=="repair_pending"
+        assert request.read_bytes()==raw and len(list((bridge/"inbox").glob("*.json")))==1
+        editable=[x for x in draft["blocks"] if not x["verbatim"]]
+        assert editable
+        response={"id":q["id"],"status":"success","text":json.dumps({"blocks":[
+            {"id":x["id"],"text":"Fixture restatement: "+x["text"]} for x in editable]})}
+        request.rename(bridge/"processing"/request.name)
+        (bridge/"outbox"/request.name).write_text(json.dumps(response),encoding="utf-8")
+        assert tick(store,profile,model_factory=Critic,auto_repair=True)=="repaired"
+        fixed=jobs.current()["draft"]
+        assert fixed!=draft and jobs.current()["candidate"]==bundle["candidate"]
+        assert jobs.current()["approval"]==bundle["approval"]
+        assert queue.current()["original_draft"]==draft
+        assert queue.current()["repaired_draft"]==fixed
+        assert store.native_base() is None
+        assert tick(store,profile,model_factory=Critic,auto_repair=True)=="queued"
+        assert queue.current()["attempt"]==2
+        assert tick(store,profile,model_factory=Critic,auto_repair=True)=="passed"
+        assert len(calls)==2 and store.native_base() is None
+        public=json.dumps(store.native_status())
+        assert "PRIVATE_CRITIC_REASON" not in public and "original_draft" not in public
+        r=queue.current()["report"]["proposal"]["packet"]
+        judgment=plan|{"assessment":r["assessment"],"witness_performance":r["witness_performance"],
+                       "reviewer":"fixture trusted approval, not real model qualification"}
+        receipt=review(ctx,brief,fixed,**judgment)
+        bundle["narrative"]=receipt["packet"]["native_review"]
+        bundle["quality"]={"brief":brief,"receipt":receipt}
+        changed=copy.deepcopy(bundle);changed["quality"]["receipt"]["packet"]["direction"]["stop_reason"]="player_decision"
+        try:store.native_publish(req,changed)
+        except Conflict:pass
+        else:raise AssertionError("Changed critic plan published")
+        assert store.native_publish(req,bundle)=={"revision":1,"canonical":False}
+        assert store.native_status()["quality_job"] is None
+        assert queue.current() is None
+        assert store.native_previous()["quality"]==bundle["quality"]
 
 
 async def verify_worker_pipeline(scene_factory,concordia_python):
