@@ -77,9 +77,19 @@ def assess_pending(store,request,inputs,plan,*,model):
     return {"brief":brief,"proposal":proposal}
 
 
+def bound_judgment(row,brief,submission):
+    """Do not apply a stale assessment to newly generated prose."""
+    if (not isinstance(submission,dict) or set(submission)!={"brief_hash","draft_hash","judgment"}
+        or submission["brief_hash"]!=brief["hash"]
+        or submission["draft_hash"]!=digest(row["draft"])
+        or not isinstance(submission["judgment"],dict)):
+        raise ValueError("Trusted judgment must bind exact brief and draft")
+    return submission["judgment"]
+
+
 def reviewed_pending(store,request,inputs,judgment):
     row,context,brief=pending_context(store,request,inputs)
-    receipt=review(context,brief,row["draft"],**judgment)
+    receipt=review(context,brief,row["draft"],**bound_judgment(row,brief,judgment))
     return {"brief":brief,"receipt":receipt}
 
 
@@ -90,7 +100,7 @@ async def publish_reviewed(store,request,inputs,judgment,*,scene_factory):
     from local_web.native_review import fixture_reference
     from talemate.character import Character
     row,context,brief=pending_context(store,request,inputs)
-    receipt=review(context,brief,row["draft"],**judgment)
+    receipt=review(context,brief,row["draft"],**bound_judgment(row,brief,judgment))
     if receipt.get("status")=="rejected":
         return {"status":"rejected","failed":receipt["failed"],"canonical":False}
     base=store.native_base()
@@ -140,7 +150,7 @@ def main():
     store=Store(a.data/"chat.sqlite3");inputs=load(a.inputs)
     if a.command=="prepare":
         row,context,brief=pending_context(store,a.request,inputs)
-        result={"context":context,"brief":brief,"draft":row["draft"]}
+        result={"context":context,"brief":brief,"draft":row["draft"],"brief_hash":brief["hash"],"draft_hash":digest(row["draft"])}
     elif a.command=="critic":
         from integrations.concordia_local import installed_profile,local_endpoint,_tag
         from concordia.contrib.language_models.ollama.ollama_model import OllamaLanguageModel
