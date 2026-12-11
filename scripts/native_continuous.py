@@ -62,14 +62,36 @@ def _first_mismatch(a,b,path="$"):
     return path if a!=b else None
 
 
+def _native_restorable_data(native):
+    """Match original Generic.load_from_checkpoint's authoritative fields.
+
+    Upstream Generic snapshots include UI-only component_info and an
+    inspection-only checkpoint_counter. Native restore consumes the actual
+    components, agent memory, role, params and game-master state instead.
+    """
+    clone=copy.deepcopy(native)
+    if not isinstance(clone,dict):
+        raise ValueError("Invalid original Adventure native checkpoint")
+    clone.pop("checkpoint_counter",None)
+    for section in ("entities","game_masters"):
+        members=clone.get(section)
+        if not isinstance(members,dict):
+            raise ValueError("Original native actor registry is unavailable")
+        for value in members.values():
+            if not isinstance(value,dict):
+                raise ValueError("Invalid original native actor checkpoint")
+            value.pop("component_info",None)
+    return clone
+
+
 def _same_native_checkpoint(actual, sealed):
-    """Compare every original native byte, excluding ONLY host model markers.
+    """Compare full native restorable state, excluding only documented UI metadata.
 
     scripts.native_turn.propose intentionally seals diagnostic_model_profile
     and diagnostic_model_mode *around* a real original Adventure checkpoint.
     Concordia's own snapshot does not contain these two host metadata keys.
-    Strip them only from the expected envelope, recompute the expected hash
-    and require exact equality of all remaining original native components.
+    Remove only those host markers and the native snapshot counter / UI-only
+    component_info; require equality of every original restorable component.
     """
     from integrations.adventure_checkpoint import _digest
     canonical=copy.deepcopy(sealed)
@@ -89,6 +111,13 @@ def _same_native_checkpoint(actual, sealed):
     # fully stateful comparator. Every other original world field remains
     # byte-for-byte identical; never suppress a changed economic/world fact.
     canonical["packet"]["macro"]=copy.deepcopy(actual_macro)
+    expected_native=canonical["packet"].get("native_adventure")
+    actual_native=actual.get("packet",{}).get("native_adventure")
+    if _native_restorable_data(expected_native)!=_native_restorable_data(actual_native):
+        return False
+    # Compare original restorable actor and world components *first*, then
+    # normalize only upstream's UI-only inspection values for envelope equality.
+    canonical["packet"]["native_adventure"]=copy.deepcopy(actual_native)
     # Each original envelope must authenticate its own EXACT bytes. The
     # native TopicBus normalizes a retained timestamp from int to float on
     # JSON restore; 11 and 11.0 represent the same original clock reading,
