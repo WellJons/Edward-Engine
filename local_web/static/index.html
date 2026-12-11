@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#141518">
+  <title>Хроники Эдварда — личный архив</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <section id="login" class="login">
+    <form id="login-form" class="login-card">
+      <div class="sigil" aria-hidden="true">✦</div>
+      <p class="eyebrow">ЛИЧНАЯ ЛЕТОПИСЬ</p>
+      <h1>Хроники Эдварда</h1>
+      <p class="muted">Вход в локальный архив. История остаётся на твоём сервере.</p>
+      <label for="password">Пароль сайта</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <button class="primary" type="submit">Войти в мир</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </section>
+  <div id="app" class="shell" hidden>
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="sigil small" aria-hidden="true">✦</div>
+        <div><p class="eyebrow">EDWARD</p><h2>Хроники</h2></div>
+      </div>
+      <p class="section-label">ПРОСТРАНСТВО</p>
+      <nav aria-label="Режим истории">
+        <button id="chronicles" class="nav-item selected" aria-current="page"><span class="nav-icon">◇</span><span>Летопись<span class="nav-sub">Постоянный чат истории</span></span></button>
+        <button id="sandbox" class="nav-item"><span class="nav-icon">⌘</span><span>Песочница<span class="nav-sub">Локальная модель</span></span></button>
+      </nav>
+      <div class="side-bottom">
+        <div class="status-card"><span class="dot"></span><span>Локальный архив<br><small>SQLite · сохранение на диск</small></span></div>
+        <button id="export" class="quiet">↓ Экспорт истории</button>
+        <button id="logout" class="quiet">Выйти</button>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="topbar">
+        <div><p class="eyebrow">НЕПРЕРЫВНАЯ ИСТОРИЯ</p><h1 id="heading">Летопись</h1></div>
+        <span id="connection" class="connection" role="status">Подключение…</span>
+      </header>
+      <div id="notice" class="notice"><strong>Режиссёрский контур пока не подключён.</strong> Действия сохраняются в очереди; канон не меняется.</div>
+      <section id="scroll" class="scroll" aria-label="История переписки">
+        <div class="timeline">
+          <button id="older" class="older" hidden>↑ Загрузить более ранние записи</button>
+          <div id="empty" class="empty">
+            <div class="empty-mark" aria-hidden="true">✦</div>
+            <p class="eyebrow">ЛЕТОПИСЬ ПРОДОЛЖАЕТСЯ</p>
+            <h2>У каждой истории есть память.</h2>
+            <p>Здесь будет единая переписка, без создания нового чата после каждой арки. Старые записи можно открыть в любой момент.</p>
+          </div>
+          <div id="messages" class="messages"></div>
+        </div>
+      </section>
+      <footer class="composer-wrap">
+        <form id="composer" class="composer">
+          <label class="sr-only" for="text">Действие или реплика</label>
+          <textarea id="text" rows="2" maxlength="16000" placeholder="Что делает или говорит Эдвард?"></textarea>
+          <div class="composer-bar"><span id="hint">Enter — отправить · Shift+Enter — новая строка</span><button id="send" class="primary send" type="submit">Отправить <span aria-hidden="true">↑</span></button></div>
+        </form>
+        <p id="feedback" class="feedback" role="status"></p>
+        <p class="footnote">Архив не ограничен контекстом модели. Канонический мир подключается отдельно.</p>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>
