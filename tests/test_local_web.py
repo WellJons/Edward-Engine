@@ -427,6 +427,18 @@ class NativeWorkerTests(unittest.TestCase):
         self.assertIsNone(self.s.world_reference())
         self.assertIsNone(self.s.native_base())
         with self.assertRaises(Conflict):self.s.native_publish(req,{})
+    def test_specialist_boundary_is_not_a_retryable_worker_failure(self):
+        from local_web.native_worker import step
+        from integrations.adventure_turn_review import WorldContinuationRequiresReview
+        req=self.s.send("chronicles",rid(),"Choice")["request_id"]
+        with patch("local_web.native_worker.propose_local",side_effect=WorldContinuationRequiresReview("specialist_review_required")) as propose:
+            self.assertEqual(step(self.s,self.config),"failed")
+            self.assertEqual(step(self.s,self.config),"failed")
+            propose.assert_called_once()
+        self.assertEqual(self.jobs.current()["error_code"],"specialist_review_required")
+        self.assertEqual(self.s.native_status()["job"]["error_code"],"specialist_review_required")
+        with self.assertRaises(Conflict):self.jobs.retry_proposal(req)
+        self.assertIsNone(self.s.native_base())
     def test_review_gate_draft_resume_and_cancel(self):
         from local_web.native_worker import step
         from providers.astra.client import ProviderPending
