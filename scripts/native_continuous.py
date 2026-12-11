@@ -149,8 +149,12 @@ def propose(root,req,action):
         if pending is None:
             # One pending player action per session; a conflicting outstanding
             # proposal cannot be silently replaced or recomputed.
+            # Immutable candidate files are intentionally retained for
+            # audit after a successful commit. Only an UNCOMMITTED different
+            # request may block a new player turn.
             other=[p for p in (directory/"pending").glob("*.candidate.json")
-                   if p.name!=req+".candidate.json"]
+                   if (p.name!=req+".candidate.json"
+                       and store.lookup(directory,p.name[:-len(".candidate.json")]) is None)]
             if other:
                 raise ValueError("Another native turn awaits director review")
             head=store.current(directory)
