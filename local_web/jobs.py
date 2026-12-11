@@ -73,10 +73,17 @@ class Jobs:
                     old=c.execute("SELECT candidate FROM native_jobs WHERE request_id=? AND stage='world_review'",(request,)).fetchone()
                     if not old:raise Conflict("Exact world review required")
                     require_approval(c,request,json.loads(old["candidate"]),artifact)
+            if next_stage=="world_review" and isinstance(artifact,dict):
+                archived=c.execute("SELECT 1 FROM native_world_retries WHERE request_id=? AND candidate_hash=?",
+                    (request,artifact.get("sha256"))).fetchone()
+                if archived:
+                    # An identical rejected branch never gets another review.
+                    next_stage="failed";error_code="world_repeat";field=None
             sql="UPDATE native_jobs SET stage=?,updated_at=?,error_code=?";args=[next_stage,now(),error_code]
             if field:sql+=","+field+"=?";args.append(sealed(artifact))
             cur=c.execute(sql+" WHERE request_id=? AND stage=? AND EXISTS(SELECT 1 FROM turns WHERE request_id=? AND status='queued')",[*args,request,expected,request])
             if cur.rowcount!=1:raise Conflict("Native job no longer at expected stage")
+            return next_stage
     def approve(self,request,approval):
         from integrations.adventure_turn_review import validate_approval
         row=self.current()
