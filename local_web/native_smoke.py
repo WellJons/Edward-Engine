@@ -87,11 +87,9 @@ async def verify_worker_pipeline(scene_factory,concordia_python):
     """Actual child-process proposal -> durable gates -> original native archive."""
     from local_web.native_worker import step,policy
     from local_web.jobs import Jobs
-    from integrations.adventure_turn_review import approve,archive_candidate
-    from integrations.adventure_talemate_checkpoint import restore_native_session
-    from talemate.character import Character
+    from integrations.adventure_turn_review import approve
+    from local_web.native_review import apply_prequalified_world,source_receipt,advance,SemanticReviewRequired
     from scripts.native_session_rehearsal import FIRST,SECOND
-    from providers.astra.client import ProviderPending
     import time
     with tempfile.TemporaryDirectory() as folder:
         root=Path(folder);path=root/"chat.sqlite3";bridge=root/"bridge";bridge.mkdir()
@@ -110,7 +108,12 @@ async def verify_worker_pipeline(scene_factory,concordia_python):
             assert selected
             approval=approve(candidate,base=base,reviewed_hashes=selected,
                 world_hash=p["world"]["sha256"],evidence="fixture independently reviewed scene",scope="synthetic")
-            jobs.approve(req,approval)
+            bad=copy.deepcopy(candidate);bad["packet"]["action"]="Different human action"
+            try:apply_prequalified_world(store,req,candidate=bad,approval=approval)
+            except Conflict:pass
+            else:raise AssertionError("Mismatched prequalified world accepted")
+            assert jobs.current()["stage"]=="world_review"
+            apply_prequalified_world(store,req,candidate=candidate,approval=approval)
             # Original filesystem bridge receives ONLY reviewed visible
             # text. CI supplies a fixture response, not real Astra.
             (bridge/"ready.json").write_text(json.dumps({"status":"ready","time":time.time()}),encoding="utf-8")
@@ -131,25 +134,33 @@ async def verify_worker_pipeline(scene_factory,concordia_python):
             pending[0].rename(bridge/"processing"/pending[0].name)
             (bridge/"outbox"/pending[0].name).write_text(json.dumps(response),encoding="utf-8")
             assert step(store,config)=="narrative_review"
-            job=Jobs(store).current();draft=job["draft"]
-            receipt=review_draft(turn,draft,reviewed_hash=digest(draft),evidence="fixture independently reviewed prose",scope="synthetic")
-            scene=scene_factory()
-            viewer=turn["packet"]["viewer"]
-            if base is None:
-                scene.knowledge_eligibility="perception"
-                scene.name="Web worker fixture"
-                scene.project_name="web_worker_fixture"
-                scene.character_data={viewer:Character(name=viewer,is_player=True)}
-            else:
-                await restore_native_session(base,scene=scene,scope="synthetic")
-            pair=archive_candidate(scene,candidate,approval,base=base,scope="synthetic")
-            reference={"schema":1,"scope":"fixture","revision":revision,"reviewer":"fixture",
-                "source":"Worker rehearsal","scene":{"title":"Diagnostic rehearsal","date":None,"place":None,
-                "description":None,"mood":"neutral","present":[]},"hero":{"name":viewer,"condition":None,
-                "inventory":None,"abilities":None},"people":[],"places":[],"routes":[],"chronology":[]}
-            bundle={"candidate":candidate,"approval":approval,"pair":pair,"narrative":receipt,"reference":reference}
-            assert store.native_publish(req,bundle)=={"revision":revision,"canonical":False}
+            job=Jobs(store).current()
+            for mutation in ("text","history_hash","player_action"):
+                changed=copy.deepcopy(job)
+                if mutation=="text":changed["draft"]["blocks"][0]["text"]+=" Invented event."
+                else:changed["draft"][mutation]="changed"
+                try:source_receipt(changed,base)
+                except SemanticReviewRequired:pass
+                else:raise AssertionError("Changed narrative bypassed exact-source gate")
+            assert store.native_base()==base
+            # Prove the reviewer never archives a differing draft.
+            with store.db() as db:
+                changed=copy.deepcopy(job["draft"])
+                changed["blocks"][0]["text"]+=" Invented event."
+                db.execute("UPDATE native_jobs SET draft=? WHERE request_id=?",(json.dumps(changed),req))
+            def forbidden_scene():
+                raise AssertionError("Unreviewed narrative reached native archive")
+            assert await advance(store,scene_factory=forbidden_scene)=="semantic_review_required"
+            assert store.native_base()==base and store.native_status()["revision"]==revision-1
+            with store.db() as db:
+                db.execute("UPDATE native_jobs SET draft=? WHERE request_id=?",(json.dumps(job["draft"]),req))
+            # The exact-source reviewer reconstructs the original Talemate
+            # archive and publishes the paired checkpoint without manual prose review.
+            assert await advance(store,scene_factory=scene_factory)=="published"
             assert store.native_status()["job"] is None
-            assert store.native_base()==pair
+            pair=store.native_base()
+            assert validate_session(pair)["turns"][-1]==turn
+            assert store.native_status()["revision"]==revision
+            assert await advance(store,scene_factory=forbidden_scene)=="idle"
             assert step(store,config)=="idle"
         assert [x["native_revision"] for x in store.export("chronicles")]==[1,2]
