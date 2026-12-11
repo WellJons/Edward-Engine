@@ -392,3 +392,11 @@ async def test_native_narrator_retains_preceding_same_scene_without_future_leak(
     assert "Earlier in this same scene" in seen[1]
     assert "Earlier in this same scene" not in seen[0]
     assert p["action"]["text"] not in seen[1]
+
+
+@pytest.mark.asyncio
+async def test_web_worker_pipeline(persistence_scene_factory):
+    python=os.getenv("EDWARD_WEB_CONCORDIA_PYTHON")
+    if not python:pytest.skip("Dedicated native web qualification")
+    from local_web.native_smoke import verify_worker_pipeline
+    await verify_worker_pipeline(persistence_scene_factory,python)
