@@ -1,0 +1,83 @@
+"""Fixture-only web publication regression using actual native session saves."""
+import copy
+import json
+from pathlib import Path
+import tempfile
+import uuid
+from local_web.store import Store,Conflict
+from core.turns import digest
+from integrations.adventure_talemate_scene import review_draft
+from integrations.adventure_talemate_checkpoint import validate_session
+
+def verify_two_turn_publication(first_candidate,first_approval,first_pair,candidate,approval,pair,receipt):
+    first=first_pair["packet"]["turns"][0]
+    p=first["packet"]
+    draft={"scope":"synthetic","run_id":p["run_id"],"revision":p["revision"],
+        "context_hash":first["hash"],"player_action":p["action"]["text"],
+        "blocks":[{"id":e["id"],"kind":e["kind"],"text":e["text"],
+            "verbatim":e["kind"]=="npc_resolution"} for e in p["consequences"]],
+        "status":"needs_review","world_changed":False,"history_committed":False}
+    first_receipt=review_draft(first,draft,reviewed_hash=digest(draft),
+        evidence="fixture independently reviewed first prose",scope="synthetic")
+    def bundle(c,a,p,n):
+        t=p["packet"]["turns"][-1]["packet"]
+        return {"candidate":c,"approval":a,"pair":p,"narrative":n,
+            "reference":{"schema":1,"scope":"fixture","revision":t["revision"],
+                "source":"Native fixture, explicitly reviewed","reviewer":"fixture",
+                "scene":{"title":"Diagnostic rehearsal","date":None,"place":None,
+                    "description":None,"mood":"neutral","present":[]},
+                "hero":{"name":t["viewer"],"condition":None,"inventory":None,"abilities":None},
+                "people":[],"places":[],"routes":[],"chronology":[]}}
+    first_bundle=bundle(first_candidate,first_approval,first_pair,first_receipt)
+    second_bundle=bundle(candidate,approval,pair,receipt)
+    with tempfile.TemporaryDirectory() as folder:
+        path=Path(folder)/"chat.sqlite3"
+        s=Store(path);s.enable_native()
+        assert s.native_base() is None
+        a=str(uuid.uuid4());s.send("chronicles",a,first_candidate["packet"]["action"])
+        try:s.director_reply(a,"Unreviewed text")
+        except Conflict:pass
+        else:raise AssertionError("Ordinary draft bypassed native mode")
+        assert s.native_publish(a,first_bundle)=={"revision":1,"canonical":False}
+        assert s.native_publish(a,first_bundle)=={"revision":1,"canonical":False}
+        # Actual new process/store connection reads the exact old private pair.
+        s=Store(path)
+        assert s.native_base()==first_pair
+        assert validate_session(s.native_base())["turns"]==[first]
+        b=str(uuid.uuid4());s.send("chronicles",b,candidate["packet"]["action"])
+        before=s.world_reference()
+        try:s.native_publish(b,first_bundle)
+        except (ValueError,Conflict):pass
+        else:raise AssertionError("Stale native candidate accepted")
+        assert s.world_reference()==before and s.native_base()==first_pair
+        assert s.page("chronicles")["active"]["request_id"]==b
+        bad=copy.deepcopy(second_bundle)
+        bad["reference"]["revision"]=99
+        try:s.native_publish(b,bad)
+        except Conflict:pass
+        else:raise AssertionError("Wrong public reference revision accepted")
+        assert s.world_reference()==before and s.native_base()==first_pair
+        # Force failure after the reply and public reference INSERT, proving
+        # both are rolled back if the private save cannot be inserted.
+        with s.db() as db:
+            db.execute("CREATE TRIGGER reject_native_test BEFORE INSERT ON native_publications BEGIN SELECT RAISE(ABORT,'fixture disk failure'); END")
+        import sqlite3
+        try:s.native_publish(b,second_bundle)
+        except sqlite3.IntegrityError:pass
+        else:raise AssertionError("Expected rollback")
+        assert s.world_reference()==before and s.native_base()==first_pair
+        assert s.page("chronicles")["active"]["request_id"]==b
+        with s.db() as db:db.execute("DROP TRIGGER reject_native_test")
+        assert s.native_publish(b,second_bundle)=={"revision":2,"canonical":False}
+        assert s.native_base()==pair
+        assert s.world_reference()["reference"]["revision"]==2
+        public=json.dumps({"history":s.page("chronicles"),"export":s.export("chronicles"),
+            "world":s.world_reference(),"status":s.native_status()})
+        for marker in ("REMOTE_PRIVATE_SESSION_478","UNREVIEWED_MOVEMENT_478","native_adventure","private_json"):
+            assert marker not in public
+        assert [r["native_revision"] for r in s.export("chronicles")]==[1,2]
+        assert s.page("chronicles")["active"] is None
+        backup=Path(folder)/"backup.sqlite3"
+        s.backup(backup)
+        assert Store(backup).native_base()==pair
+        assert Store(backup).world_reference()==s.world_reference()
