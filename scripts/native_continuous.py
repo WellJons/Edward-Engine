@@ -158,7 +158,9 @@ def approve(root,req,*,items=(),evidence=None,fixture_review=False,talemate_pyth
     req=store.request_id(req)
     if type(timeout) is not int or not 1<=timeout<=1800:
         raise ValueError("Bounded native archive worker timeout required")
-    talemate_python=Path(talemate_python).resolve()
+    # Never resolve the venv interpreter symlink to the system Python:
+    # resolving .venv/bin/python discards Talemate's site-packages.
+    talemate_python=Path(talemate_python).absolute()
     if not talemate_python.is_file():
         raise FileNotFoundError("Pinned Talemate Python interpreter not installed")
     with store.locked(root) as directory:
