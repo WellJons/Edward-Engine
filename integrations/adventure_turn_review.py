@@ -367,6 +367,9 @@ def autonomous_source(candidate,approval,*,base,scope):
     """
     if scope!="synthetic" or base is None:raise ValueError("Approved synthetic base required")
     old=validate_session(base)
+    previous=old["turns"][-1]["packet"]
+    if previous["action"] is None and previous["boundary"]!="continue_world":
+        raise ValueError("A player decision is due before another autonomous scene")
     r=approval["packet"]
     expected=approve_autonomous(candidate,base=old["world"],world_hash=r["world"],
         reviewed_hashes={e["id"]:digest(e) for e in r["visible"]},boundary=r["boundary"],
