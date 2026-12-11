@@ -104,6 +104,9 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     if os.getenv("EDWARD_TEST_WEB_PUBLICATION")=="1":
         from local_web.native_smoke import verify_two_turn_publication
         verify_two_turn_publication(first_candidate,first_approval,first_pair,candidate,approval,pair,receipt)
+    if os.getenv("EDWARD_WEB_CONCORDIA_PYTHON"):
+        from local_web.native_smoke import verify_worker_pipeline
+        await verify_worker_pipeline(persistence_scene_factory,os.environ["EDWARD_WEB_CONCORDIA_PYTHON"])
     with pytest.raises(ValueError):
         approved_readout(first_pair,receipt)
     context=export_context(candidate,approval,base=first_pair)
@@ -393,10 +396,3 @@ async def test_native_narrator_retains_preceding_same_scene_without_future_leak(
     assert "Earlier in this same scene" not in seen[0]
     assert p["action"]["text"] not in seen[1]
 
-
-@pytest.mark.asyncio
-async def test_web_worker_pipeline(persistence_scene_factory):
-    python=os.getenv("EDWARD_WEB_CONCORDIA_PYTHON")
-    if not python:pytest.skip("Dedicated native web qualification")
-    from local_web.native_smoke import verify_worker_pipeline
-    await verify_worker_pipeline(persistence_scene_factory,python)
