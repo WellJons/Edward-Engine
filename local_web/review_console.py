@@ -149,12 +149,30 @@ def main():
     se.add_argument("--child",action="append",default=[]);se.add_argument("--out",required=True,type=Path)
     sa=sub.add_parser("summary-accept");sa.add_argument("--file",required=True,type=Path);sa.add_argument("--text-file",required=True,type=Path)
     sa.add_argument("--reviewer",required=True);sa.add_argument("--evidence",required=True);sa.add_argument("--attest-reviewed",action="store_true",required=True)
+    arc=sub.add_parser("arc-source");arc.add_argument("--out",type=Path,required=True)
+    arc=sub.add_parser("arc-accept");arc.add_argument("--file",type=Path,required=True);arc.add_argument("--decision",type=Path,required=True);arc.add_argument("--attest-reviewed",action="store_true",required=True)
+    sub.add_parser("arc-replay")
     n=sub.add_parser("notice-source");n.add_argument("--actor",required=True);n.add_argument("--session",type=Path);n.add_argument("--out",required=True,type=Path)
     args=parser.parse_args()
-    paths=[args.data]+[getattr(args,k) for k in ("out","file","session","offer","proposal","text_file") if hasattr(args,k) and getattr(args,k) is not None]
+    paths=[args.data]+[getattr(args,k) for k in ("out","file","session","offer","proposal","text_file","decision") if hasattr(args,k) and getattr(args,k) is not None]
     if any(v.resolve().is_relative_to(ROOT) for v in paths):parser.error("Use private paths outside checkout")
     if not (args.data/"chat.sqlite3").is_file():parser.error("Existing rehearsal database required")
     store=Store(args.data/"chat.sqlite3")
+    if args.command.startswith("arc-"):
+        from local_web import native_arc_catalog as arcs
+        if args.command=="arc-source":
+            value=arcs.export(store)
+            write_private(args.out,value)
+            print(json.dumps({"status":"needs_semantic_review","revision":value["packet"]["revision"],"canonical":False}));return
+        from talemate.tale_mate import Scene
+        if args.command=="arc-replay":
+            print(json.dumps({"status":"native_plan_replayed","records":arcs.replay(store,scene_factory=Scene),"canonical":False}));return
+        if args.file.stat().st_size>64*1024*1024 or args.decision.stat().st_size>256000:parser.error("Arc review input exceeds limit")
+        package=json.loads(args.file.read_text(encoding="utf-8-sig"))
+        decision=json.loads(args.decision.read_text(encoding="utf-8-sig"))
+        if not isinstance(decision,dict) or set(decision)!={"specs","outcomes","reviewer"}:parser.error("Exact arc review decision required")
+        result=arcs.accept(store,package,**decision,attest=args.attest_reviewed,scene=Scene())
+        print(json.dumps({"status":"arc_reviewed","revision":result["revision"],"canonical":False}));return
     if args.command=="notice-source":
         import contextlib
         from local_web import native_notice
