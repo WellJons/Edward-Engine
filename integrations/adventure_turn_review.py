@@ -182,7 +182,7 @@ def next_local_initiative(sim,*,scope):
     return min(candidates,key=priority).name
 
 
-def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,military_initiative=False,scope):
+def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,military_initiative=False,regional_initiative=False,scope):
     """Run one native world decision without consuming a human input.
 
     Trusted director selects the next actual NPC or time boundary. Use the
@@ -196,7 +196,9 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
     from concordia.typing import entity
     if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
         or type(local_initiative) is not bool or type(military_initiative) is not bool
-        or (military_initiative and actor is None)
+        or type(regional_initiative) is not bool
+        or ((military_initiative or regional_initiative) and actor is None)
+        or (military_initiative and regional_initiative)
         or sum((actor is not None,minutes is not None,local_initiative))!=1 or sim.is_turn_busy()):
         raise ValueError("Expected one stopped synthetic world step")
     w=sim.ledger
@@ -255,6 +257,14 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
                      "Consider your own goals, uncertainty, obligations and the people affected. "
                      "Do not assert that a proposed order is already executed, invent troop strength, "
                      "or decide the player's action. A stale report is not current world truth.")
+        if regional_initiative:
+            prompt+=(" You have received a historical regional report, not personally "
+                     "witnessed the distant events. Weigh its reliability, your own "
+                     "goals, obligations and existing relationships. You may question "
+                     "the sender, tell an ally, make a cautious local choice or decline "
+                     "to respond; do not assume the report is true or current. "
+                     "Do not grant yourself authority, move resources without a "
+                     "resolved action, or invent the player's behavior.")
         # Native directed observations, not the private world checkpoint.
         comp=sim.game_master.get_component(make_observation.DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY)
         spec=entity.ActionSpec(call_to_action=make_observation.DEFAULT_CALL_TO_MAKE_OBSERVATION.format(name=actor),
