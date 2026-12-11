@@ -474,3 +474,28 @@ class NativeWorkerTests(unittest.TestCase):
             self.assertEqual(step(self.s,self.config),"changed")
         self.assertEqual(self.jobs.current()["user_text"],"Second")
         self.assertIsNone(self.jobs.current()["candidate"])
+
+
+    def test_worker_health_expires_and_is_not_private(self):
+        from unittest.mock import patch
+        with patch("local_web.jobs.time.time",return_value=100):
+            self.jobs.heartbeat("working")
+            self.assertEqual(self.s.native_status()["worker"],{"online":True,"state":"working"})
+        with patch("local_web.jobs.time.time",return_value=109):
+            self.assertEqual(self.s.page("chronicles",include_world=True)["director"]["worker"],{"online":False,"state":"offline"})
+        self.jobs.heartbeat("offline")
+        self.assertFalse(self.s.native_status()["worker"]["online"])
+    def test_launcher_preserves_venv_path_and_explicit_provider(self):
+        import argparse,sys
+        from local_web.launch import commands
+        a=argparse.Namespace(data=Path(self.temp.name),concordia_python=Path("native-venv")/"bin"/"python",
+            model=None,embedding_model=None,astra_bridge=None,port=8765,lan=True)
+        server,worker=commands(a)
+        self.assertIn("--lan",server)
+        self.assertIn("--fixture",worker)
+        self.assertEqual(worker[worker.index("--concordia-python")+1],str(a.concordia_python.absolute()))
+        self.assertNotIn("--astra-bridge",worker)
+        a.astra_bridge=Path(self.temp.name)/"bridge"
+        server,worker=commands(a)
+        self.assertNotIn("--astra-bridge",server)
+        self.assertIn("--astra-bridge",worker)
