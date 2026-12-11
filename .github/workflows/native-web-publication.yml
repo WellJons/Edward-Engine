@@ -12,6 +12,9 @@ on:
       - local_web/review_console.py
       - scripts/native_session.py
       - scripts/native_turn.py
+      - scripts/native_continuation_rehearsal.py
+      - integrations/adventure_agenda.py
+      - tests/test_native_continuation.py
       - integrations/adventure_talemate_checkpoint.py
       - integrations/adventure_turn_review.py
       - integrations/adventure_narrative_context.py
@@ -65,9 +68,12 @@ jobs:
           EDWARD_NATIVE_SESSION: "${{ runner.temp }}/turns.json"
           EDWARD_TEST_WEB_PUBLICATION: '1'
           EDWARD_SESSION_OUTPUT: "${{ runner.temp }}/paired.json"
+          EDWARD_CONTINUATION_DB: "${{ runner.temp }}/continuation.sqlite3"
         run: |
           cp ../../tests/native_talemate_scene.py tests/prompts/test_edward_native_scene.py
           cp ../../tests/native_talemate_session.py tests/prompts/test_edward_native_session.py
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_native_session.py -k two_native_turns_and_cumulative_restore
       - name: Resume approved native world independently
         run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_session_restore --input "${{ runner.temp }}/paired.json" --receipt "${{ runner.temp }}/receipt.json"
+      - name: Native world-only continuation from the actual published SQLite head
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_continuation_rehearsal --db "${{ runner.temp }}/continuation.sqlite3"
