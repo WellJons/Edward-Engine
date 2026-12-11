@@ -73,7 +73,11 @@ def _committed_file(commit,path):
 def brief(discovery,*,adapter,topic):
     """Reuse exact Astra discovery receipt; do not invent an upstream symbol."""
     d=_checked(discovery)
-    if (d.get("status")!="discovered_candidate" or d.get("live_enabled") is not False
+    if (set(d)!={"status","inspection_hash","engine","commit","path","source_hash","symbol","reason",
+                 "integration_verified","live_enabled","automatic_code_changes"}
+        or d.get("status")!="discovered_candidate" or d.get("live_enabled") is not False
+        or d.get("automatic_code_changes") is not False
+        or not isinstance(d.get("reason"),str) or not 10<=len(d["reason"].strip())<=2000
         or d.get("integration_verified") is not False
         or not isinstance(topic,str) or not 3<=len(topic.strip())<=300):
         raise ValueError("Expected actual public capability discovery and technical topic")
