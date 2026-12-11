@@ -377,7 +377,9 @@ function updateDirectorProgress(){
     ({planning:"Восстановление личной памяти и режиссёрский план",ready:"Режиссёрский план готов; требуется проверка",failed:"Подготовка плана остановлена"}[d.planner_job.stage]||null):null;
   const worldLabel=stage==="world_review"&&d.world_review_job?
     ({assessing:"Проверка причинности и последствий мира",passed:"Мир проверен моделью; требуется утверждение",rejected:"Расчёт мира отклонён",failed:"Проверка мира остановлена"}[d.world_review_job.stage]||null):null;
-  $("director-stage").textContent=(worldLabel||plannerLabel||qualityLabel||label)+(detail?" · "+detail:"")+health;
+  const sourceLabel=stage==="approved"&&d.source_direction_job?
+    ({planning:"Режиссура до написания сцены",ready:"Акценты сцены готовы",failed:"Подготовка акцентов остановлена"}[d.source_direction_job.stage]||null):null;
+  $("director-stage").textContent=(sourceLabel||worldLabel||plannerLabel||qualityLabel||label)+(detail?" · "+detail:"")+health;
   const phase={queued:-1,proposing:0,retry_proposal:0,world_review:1,approved:1,drafting:2,narrative_review:3,failed:-1}[stage]??-1;
   document.querySelectorAll(".director-steps span").forEach((node,i)=>{
     node.dataset.state=stage==="failed"?"stopped":i<phase?"done":i===phase?"active":"waiting";
