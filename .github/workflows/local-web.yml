@@ -22,3 +22,11 @@ jobs:
       - run: python -m pip install playwright==1.51.0
       - run: python -m playwright install --with-deps chromium
       - run: python -m local_web.browser_smoke
+        env:
+          EDWARD_PREVIEW_DIR: ${{ runner.temp }}/edward-preview
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edward-ui-preview
+          path: ${{ runner.temp }}/edward-preview/*.png
+          if-no-files-found: error
+          retention-days: 7
