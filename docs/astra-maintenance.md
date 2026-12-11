@@ -108,3 +108,21 @@ py -3.12 -m scripts.engine_capabilities seal-draft --file "C:\EdwardDirector\tec
 ```
 
 See DEVELOPMENT_LOG.md for exact CI. No real generated-code native tests run yet.
+
+
+## 0.25 — retain candidate for later native review
+
+Use the existing CLI to retain the exact sealed candidate commit via a local
+namespaced Git ref. This prevents ordinary Git garbage collection from
+discarding the candidate between qualification steps.
+
+```powershell
+py -3.12 -m scripts.engine_capabilities retain-draft --file "C:\EdwardDirector\technical\draft.json" --unit-report "C:\EdwardDirector\technical\unit-report.json" --candidate "C:\EdwardDirector\technical\candidate-commit.json" --out "C:\EdwardDirector\technical\retained.json"
+```
+
+The exact parent, tree, two contents and bound receipts are rechecked.
+No branch is advanced, no code executed, no remote pushed, no live
+mechanic enabled. Existing trusted native test/integration review is still
+needed. The root updater now supports selecting previously downloaded
+official Git releases, but this is source-pointer rollback only, not automatic
+promotion of untrusted Astra code or rollback of game data.
