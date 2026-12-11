@@ -32,6 +32,8 @@ on:
       - integrations/adventure_talemate_knowledge.py
       - integrations/adventure_agenda.py
       - tests/test_native_continuation.py
+      - integrations/adventure_checkpoint.py
+      - tests/test_native_turn_review.py
       - integrations/adventure_talemate_checkpoint.py
       - integrations/adventure_turn_review.py
       - integrations/adventure_narrative_context.py
