@@ -47,8 +47,7 @@ class PersonalContinuityTests(unittest.TestCase):
         selected = relevant_developments(bank, ["The captain speaks"], limit=2)
         self.assertNotIn(old, selected)
         self.assertEqual([new, other], selected)
-        self.assertEqual([new, old] if False else [new, other],
-                         current_developments(bank))
+        self.assertEqual([new, other], current_developments(bank))
 
     def test_unrelated_observations_keep_latest_obligation(self):
         oath = development("commitment: elder", 2, "Keep my oath to the elder.")
