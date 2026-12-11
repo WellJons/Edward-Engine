@@ -1,0 +1,139 @@
+"""Read-only rehearsal archive integrity audit and verified SQLite backup.
+
+Uses the existing publication validators on every stored boundary. Does
+not initialize a Store, open a provider, restore a running simulation,
+relabel synthetic data as canon or infer missing historical facts.
+"""
+import argparse
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import sqlite3
+from hashlib import sha256
+from local_web.store import Store
+from local_web.native_publication import prepare_publication
+from integrations.adventure_talemate_checkpoint import MAX_SESSION_TURNS,NATIVE_JOURNAL_LIMIT,native_journal
+
+ROOT=Path(__file__).resolve().parents[1]
+MAX_BUNDLE_BYTES=64*1024*1024
+
+
+def existing(path):
+    path=Path(path).resolve()
+    if not path.is_file():raise ValueError("Existing SQLite archive required")
+    return path
+
+
+def readonly(path):
+    c=sqlite3.connect(existing(path).as_uri()+"?mode=ro",uri=True,timeout=10)
+    c.row_factory=sqlite3.Row
+    c.execute("PRAGMA query_only=ON")
+    return c
+
+
+def audit(path):
+    """Check a consistent snapshot; retain at most two publication bundles."""
+    with closing(readonly(path)) as c:
+        c.execute("BEGIN")
+        if [r[0] for r in c.execute("PRAGMA integrity_check")]!=["ok"]:
+            raise ValueError("SQLite integrity check failed")
+        if c.execute("PRAGMA foreign_key_check").fetchone() is not None:
+            raise ValueError("Archive contains broken references")
+        if not Store._native_enabled(c):raise ValueError("Expected native rehearsal archive")
+        quality=Store._quality_required(c)
+        previous=None;head=None;revision=0;largest=0;total=0
+        # The stored chat, reviewed source, paired world, atlas and quality
+        # receipts must all agree. No model is asked to interpret the past.
+        rows=c.execute("""SELECT p.*,t.channel,t.user_text,t.reply,t.status,
+            n.base_pair,n.base_world,w.digest AS ref_digest,w.body AS ref_body
+            FROM native_publications p LEFT JOIN turns t ON t.request_id=p.request_id
+            LEFT JOIN native_requests n ON n.request_id=p.request_id
+            LEFT JOIN world_reference w ON w.revision=p.revision ORDER BY p.revision""")
+        for r in rows:
+            revision+=1
+            base=previous["pair"] if previous else None
+            expected_pair=head["pair_digest"] if head else None
+            expected_world=head["world_digest"] if head else None
+            if (r["revision"]!=revision or r["channel"]!="chronicles" or r["status"]!="done"
+                or r["base_pair"]!=expected_pair or r["base_world"]!=expected_world):
+                raise ValueError("Discontinuous publication or request chain at revision "+str(revision))
+            raw=r["private_json"]
+            size=len(raw.encode("utf-8"));largest=max(largest,size);total+=size
+            if size>MAX_BUNDLE_BYTES or sha256(raw.encode("utf-8")).hexdigest()!=r["bundle_digest"]:
+                raise ValueError("Private bundle digest mismatch at revision "+str(revision))
+            bundle=json.loads(raw)
+            if quality and "quality" not in bundle:raise ValueError("Missing strict quality receipt")
+            ready=prepare_publication(bundle,base=base,action=r["user_text"],previous=previous)
+            if (ready["revision"]!=revision or ready["pair_digest"]!=r["pair_digest"]
+                or ready["bundle_digest"]!=r["bundle_digest"] or ready["reply"]!=r["reply"]
+                or ready["world"]["digest"]!=r["world_digest"] or r["ref_digest"]!=r["world_digest"]
+                or r["ref_body"] is None or json.loads(r["ref_body"])!=ready["world"]["reference"]):
+                raise ValueError("Published chat, checkpoint or public reference differs at revision "+str(revision))
+            Store._check_job_bundle(c,r["request_id"],bundle)
+            previous=bundle;head={"pair_digest":r["pair_digest"],"world_digest":r["world_digest"]}
+        if c.execute("SELECT COUNT(*) FROM world_reference").fetchone()[0]!=revision:
+            raise ValueError("Unexpected public reference history")
+        if c.execute("""SELECT 1 FROM turns t LEFT JOIN native_publications p ON p.request_id=t.request_id
+            WHERE t.channel='chronicles' AND t.status='done' AND p.request_id IS NULL""").fetchone():
+            raise ValueError("Completed Chronicle text lacks native publication")
+        pending=c.execute("""SELECT t.status,j.stage,n.base_pair,n.base_world,n.request_id AS native_request
+            FROM turns t LEFT JOIN native_requests n ON n.request_id=t.request_id
+            LEFT JOIN native_jobs j ON j.request_id=t.request_id
+            WHERE t.channel='chronicles' AND t.status IN ('queued','running')""").fetchall()
+        if len(pending)>1:raise ValueError("Multiple pending Chronicle actions")
+        for p in pending:
+            if (p["native_request"] is None or p["status"]!="queued"
+                or p["base_pair"]!=(head["pair_digest"] if head else None)
+                or p["base_world"]!=(head["world_digest"] if head else None)):
+                raise ValueError("Pending action belongs to a stale base")
+        journal_count=0;minute=None
+        if previous:
+            world,log=native_journal(previous["pair"]["packet"]["world"])
+            journal_count=len(log);minute=world["minute"]
+        return {"schema":1,"scope":"synthetic","status":"integrity_verified",
+            "canonical":False,"semantic_quality_verified":False,"revision":revision,
+            "quality_required":quality,"pending_stage":pending[0]["stage"] if pending else None,
+            "pending_action":bool(pending),"ready_for_stopped_migration":not pending,
+            "minute":minute,"head_pair":head["pair_digest"] if head else None,
+            "capacity":{"session_turn_limit":MAX_SESSION_TURNS,
+                "remaining_diagnostic_turns":max(0,MAX_SESSION_TURNS-revision),
+                "native_journal_entries":journal_count,"retained_journal_limit":NATIVE_JOURNAL_LIMIT,
+                "largest_bundle_bytes":largest,"total_private_bundle_bytes":total,
+                "bundle_limit_bytes":MAX_BUNDLE_BYTES}}
+
+
+def verified_backup(source,destination):
+    """SQLite's online backup includes committed WAL data, never a raw copy."""
+    source=existing(source);target=Path(destination).resolve()
+    if target==source or target.is_relative_to(ROOT):raise ValueError("Use a new private backup outside checkout")
+    target.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    fd=os.open(target,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600);os.close(fd)
+    try:
+        with closing(readonly(source)) as src, closing(sqlite3.connect(target)) as dst:
+            src.backup(dst)
+        result=audit(target)
+        # No restore is performed; an exact byte digest allows subsequent
+        # transport verification. Reopening with Store could change bytes.
+        h=sha256()
+        with target.open("rb") as stream:
+            for chunk in iter(lambda:stream.read(1024*1024),b""):h.update(chunk)
+        return result|{"backup_sha256":h.hexdigest(),"backup_bytes":target.stat().st_size}
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data",type=Path,required=True)
+    sub=parser.add_subparsers(dest="command",required=True)
+    sub.add_parser("audit")
+    b=sub.add_parser("backup");b.add_argument("--out",type=Path,required=True)
+    a=parser.parse_args()
+    path=a.data.resolve()/"chat.sqlite3"
+    if path.is_relative_to(ROOT):parser.error("Use private data outside checkout")
+    result=audit(path) if a.command=="audit" else verified_backup(path,a.out)
+    print(json.dumps(result,ensure_ascii=False,indent=2))
+
+if __name__=="__main__":main()
