@@ -79,3 +79,13 @@ class HistorySelectionTests(unittest.TestCase):
             with self.assertRaises(Conflict):source_direction.require_history({},config)
             with self.assertRaises(Conflict):
                 source_direction.require_history({"history":selection(context())},config)
+
+
+    def test_virtualenv_interpreter_symlink_is_preserved(self):
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            python=Path(d)/"python"
+            try:python.symlink_to(sys.executable)
+            except OSError:self.skipTest("Symlinks not available on this platform")
+            self.assertEqual(source_direction.history_config(python)["python"],str(python.absolute()))
+            self.assertNotEqual(python.absolute(),python.resolve())
