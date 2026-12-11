@@ -135,7 +135,7 @@ def validate_inputs(inputs,evidence):
     return inputs
 
 
-def project_for_planner(evidence,*,budget=80000,recent=24,selected=()):
+def project_for_planner(evidence,*,budget=80000,recent=24,selected=(),relevance=0):
     """Bound optional global history; never cut mandatory personal evidence.
 
     Full inventory remains authoritative and private. Exact earlier events
@@ -145,7 +145,7 @@ def project_for_planner(evidence,*,budget=80000,recent=24,selected=()):
     """
     p=evidence["packet"]
     if digest(p)!=evidence["hash"]:raise ValueError("Changed evidence inventory")
-    if type(budget) is not int or budget<1000 or type(recent) is not int or recent<0:
+    if type(budget) is not int or budget<1000 or type(recent) is not int or recent<0 or type(relevance) is not int or not 0<=relevance<=32:
         raise ValueError("Invalid history projection budget")
     prior={e["id"]:e for e in p["prior_sources"]}
     if len(prior)!=len(p["prior_sources"]):raise ValueError("Duplicate historical source")
@@ -160,15 +160,28 @@ def project_for_planner(evidence,*,budget=80000,recent=24,selected=()):
     required.update(selected)
     if not required<=set(prior):raise ValueError("Required personal history unavailable")
     result={k:v for k,v in p.items() if k!="prior_sources"}
-    included=set(required)
+    included=set(required);recalled=[]
     def refresh():
         result["prior_sources"]=[e for i,e in prior.items() if i in included]
         result["history_coverage"]={"total_sources":len(prior),"included_sources":len(included),
             "mandatory_sources":sorted(required),"omitted_count":len(prior)-len(included),
             "omitted_hash":digest([{"id":i,"hash":digest(e)} for i,e in prior.items() if i not in included])}
+        if relevance:result["history_coverage"]["retrieved_sources"]=list(recalled)
     refresh()
     if len(canonical_json(result))>budget:
         raise ValueError("Required personal history exceeds planner budget; explicit review required")
+    # Reuse existing exact-source lexical retrieval as a heuristic for
+    # older dramatic setups. Relevance is not proof of NPC knowledge.
+    if relevance:
+        from core.retrieval import retrieve
+        query=" ".join(e["text"] for e in p["current"])
+        chunks=[{"id":i,"rank":rank,"start":0,"text":e["text"]}
+                for rank,(i,e) in enumerate(prior.items(),1) if i not in required]
+        for hit in retrieve(chunks,query,limit=relevance):
+            i=hit["id"]
+            included.add(i);recalled.append(i);refresh()
+            if len(canonical_json(result))>budget:
+                included.remove(i);recalled.pop();refresh()
     for i in sorted(prior,reverse=True)[:recent]:
         if i in included:continue
         included.add(i);refresh()
