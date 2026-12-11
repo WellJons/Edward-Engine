@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
   <script src="/world.js" defer></script>
+  <script src="/ambient.js" defer></script>
 </head>
 <body>
   <section id="login" class="login">
@@ -104,6 +105,10 @@
     <div class="setting-row"><label for="reading-size">Размер текста летописи</label><select id="reading-size"><option value="normal">Обычный</option><option value="large">Крупный</option><option value="small">Компактный</option></select></div>
     <div class="setting-row"><label for="scene-atmosphere">Атмосфера сцены</label><input type="checkbox" id="scene-atmosphere" checked></div>
     <div class="setting-row"><label for="reduce-effects">Отключить анимации</label><input type="checkbox" id="reduce-effects"></div>
+    <div class="setting-row"><label for="ambient-kind">Фоновый звук</label><select id="ambient-kind"><option value="wind">Ветер</option><option value="rain">Дождь</option><option value="hearth">Очаг</option></select></div>
+    <div class="setting-row"><label for="ambient-volume">Громкость фона</label><input id="ambient-volume" type="range" min="0" max="35" value="15" aria-label="Громкость фона"></div>
+    <div class="setting-row"><span id="ambient-status" role="status">Звук выключен</span><button id="ambient-toggle" type="button" class="quiet accent" aria-pressed="false">Включить</button></div>
+    <p class="muted">Фоновый звук — настройка погружения, а не утверждение о погоде или месте в мире.</p>
     <p class="muted">Настройки оформления хранятся в этом браузере. Они не влияют на симуляцию.</p>
   </dialog>
 </body>
