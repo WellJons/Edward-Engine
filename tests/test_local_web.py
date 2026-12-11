@@ -223,3 +223,70 @@ class AstraWebTests(unittest.TestCase):
             self.assertEqual(s.export("sandbox")[0]["reply"],"fixture reply")
             self.assertFalse(request.exists())
             self.assertIsNone(s.running())
+
+
+def world_fixture():
+    return {"schema":1,"scope":"fixture","revision":1,"reviewer":"fixture",
+        "source":"Synthetic atlas test","scene":{"title":"Старая башня","date":"День теста","place":"Башня",
+        "description":"Виден знакомый путник.","mood":"night","present":["traveler"]},
+        "hero":{"name":"Эдвард","condition":"Тестовое состояние","inventory":None,"abilities":["Тестовый свет"]},
+        "people":[{"id":"traveler","name":"Путник","description":"Известный собеседник","last_seen":"Башня"}],
+        "places":[{"id":"tower","name":"Башня","description":"Видимый ориентир","kind":"landmark"},
+            {"id":"village","name":"Деревня","description":"Знакомое место","kind":"other"}],
+        "routes":[{"from":"tower","to":"village","label":"Известный путь"}],
+        "chronology":[{"id":"first","title":"Встреча","date":"День теста","description":"Тестовая встреча"}]}
+
+class WorldReferenceTests(unittest.TestCase):
+    def test_strict_public_reference_and_compare_swap(self):
+        import copy
+        from local_web.world import packet
+        with tempfile.TemporaryDirectory() as folder:
+            s=Store(Path(folder)/"chat.sqlite3")
+            self.assertIsNone(s.world_reference())
+            p=world_fixture()
+            sealed=s.install_world_reference(p,expected=None)
+            self.assertFalse(sealed["canonical"])
+            self.assertFalse(sealed["simulation_connected"])
+            self.assertEqual(s.world_reference(),sealed)
+            self.assertIsNone(sealed["reference"]["hero"]["inventory"])
+            self.assertEqual(s.install_world_reference(p,expected=None),sealed)
+            for field in ("secret","true_name","hidden_motives","private_memory"):
+                bad=copy.deepcopy(p);bad["people"][0][field]="PRIVATE_MARKER"
+                with self.assertRaises(ValueError):packet(bad)
+            bad=copy.deepcopy(p);bad["scene"]["present"].append("unknown")
+            with self.assertRaises(ValueError):packet(bad)
+            bad=copy.deepcopy(p);bad["routes"][0]["to"]="undiscovered"
+            with self.assertRaises(ValueError):packet(bad)
+            bad=copy.deepcopy(p);bad["scene"]["mood"]="invented"
+            with self.assertRaises(ValueError):packet(bad)
+            new=copy.deepcopy(p);new["revision"]=2;new["scene"]["title"]="Следующий срез"
+            with self.assertRaises(Conflict):s.install_world_reference(new,expected="wrong")
+            saved=s.install_world_reference(new,expected=sealed["digest"])
+            with self.assertRaises(Conflict):s.install_world_reference(p,expected=saved["digest"])
+            self.assertEqual(Store(s.path).world_reference(),saved)
+            self.assertEqual(s.export("chronicles"),[])
+            s.send("sandbox",rid(),"test")
+            row=s.claim()
+            self.assertNotIn("Следующий срез",str(s.context(row["id"])))
+    def test_world_endpoint_is_read_only_authenticated(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s=Store(Path(folder)/"chat.sqlite3")
+            s.install_world_reference(world_fixture(),expected=None)
+            app=App(s,"fixture-password-123")
+            server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+            server.app=app;server.lan=False
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            c=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=5)
+            try:
+                c.request("GET","/api/world")
+                r=c.getresponse();self.assertEqual(r.status,401);r.read()
+                headers={"Content-Type":"application/json","Origin":"http://127.0.0.1:"+str(server.server_port)}
+                c.request("POST","/api/login",json.dumps({"password":"fixture-password-123"}),headers=headers)
+                r=c.getresponse();self.assertEqual(r.status,200);headers["Cookie"]=r.getheader("Set-Cookie").split(";")[0];r.read()
+                c.request("GET","/api/world",headers=headers)
+                r=c.getresponse();self.assertEqual(r.status,200);data=json.loads(r.read())
+                self.assertEqual(data["world"]["reference"],world_fixture())
+                c.request("POST","/api/world",json.dumps(world_fixture()),headers=headers)
+                r=c.getresponse();self.assertEqual(r.status,404);r.read()
+            finally:
+                c.close();server.shutdown();server.server_close();thread.join()
