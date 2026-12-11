@@ -307,12 +307,17 @@ class Store:
                 "revision":row["revision"] if row else 0,"canonical":False,
                 "automatic_director":False,"job":job,"worker":worker}
 
-    def native_base(self):
-        """Private local CLI only, never returned by HTTP."""
+    def native_previous(self):
+        """Private local review only; never exposed through the HTTP API."""
         with self.db() as c:
             if not self._native_enabled(c):raise Conflict("Native rehearsal not enabled")
             row=c.execute("SELECT private_json FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
-        return json.loads(row["private_json"])["pair"] if row else None
+        return json.loads(row["private_json"]) if row else None
+
+    def native_base(self):
+        """Private local CLI only, never returned by HTTP."""
+        previous=self.native_previous()
+        return previous["pair"] if previous else None
 
     def native_publish(self,request_id,bundle):
         from local_web.native_publication import prepare_publication,encode
@@ -330,8 +335,14 @@ class Store:
             self._check_job_bundle(c,request_id,bundle)
             base=c.execute("SELECT private_json FROM native_publications WHERE pair_digest=?",(request["base_pair"],)).fetchone()
             if bool(base)!=bool(request["base_pair"]):raise Conflict("Missing native base")
-            base=json.loads(base["private_json"])["pair"] if base else None
-        ready=prepare_publication(bundle,base=base,action=request["user_text"])
+            previous=json.loads(base["private_json"]) if base else None
+            base=previous["pair"] if previous else None
+        if previous is not None and "quality" in previous and "quality" not in bundle:
+            raise Conflict("Established quality chain cannot be downgraded")
+        if "quality" in bundle:
+            ready=prepare_publication(bundle,base=base,action=request["user_text"],previous=previous)
+        else:
+            ready=prepare_publication(bundle,base=base,action=request["user_text"])
         with self.db() as c:
             c.execute("BEGIN IMMEDIATE")
             prior=c.execute("SELECT revision,bundle_digest FROM native_publications WHERE request_id=?",(request_id,)).fetchone()
