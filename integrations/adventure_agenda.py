@@ -152,6 +152,13 @@ def discover(base,*,boundary,scope,factory=None):
                     options.append(_option("native_cast_proposal",{
                         "source_id":item["source_id"],"source_hash":item["source_hash"],
                         "preferred_name":item["name"]}))
+                # Grounded contested control, unilateral diplomatic stances,
+                # succession and agreements are individual choices in the
+                # ORIGINAL WARM StoryDirector. Offering one never forces it.
+                from integrations.adventure_political_initiative import opportunities as political_opportunities
+                for item in political_opportunities(sim,scope=scope):
+                    options.append(_option("native_political_initiative",{
+                        "actor":item["actor"],"offers_hash":item["offers_hash"]}))
                 # The original roster owns HOT/WARM activation and the
                 # native tick owns age. A local actor without an immediate
                 # personally salient cue must not starve remote citizens.
@@ -227,6 +234,7 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     from integrations.adventure_frontier_casting import discover as discover_frontier, stage as stage_frontier
     from integrations.adventure_world_clock import stage as stage_timed
     from integrations.adventure_journey_arrivals import stage as stage_journey
+    from integrations.adventure_political_initiative import stage as stage_politics
     from integrations.adventure_turn_review import advance_world_step,stage_autonomous
     from scripts.native_session_rehearsal import snapshot,close
     if scope!="synthetic" or not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>256:
@@ -269,6 +277,9 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
             minutes=args["minutes"],reviewer=reviewer,scope=scope,factory=factory)
     elif kind=="native_journey_arrival":
         result=stage_journey(base,actor=args["actor"],due=args["due"],
+            reviewer=reviewer,scope=scope,factory=factory)
+    elif kind=="native_political_initiative":
+        result=stage_politics(base,actor=args["actor"],offers_hash=args["offers_hash"],
             reviewer=reviewer,scope=scope,factory=factory)
     elif kind in ("local_initiative","remote_initiative"):
         session=_session(base,factory)
@@ -427,11 +438,12 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             approval_record=payload
         else:
             if kind in ("remote_initiative","native_timed_boundary",
-                        "native_journey_arrival") and decision["visible"]:
+                        "native_journey_arrival","native_political_initiative") and decision["visible"]:
                 raise ValueError("Remote NPC events do not directly become player knowledge")
             auto=(payload["packet"]["candidate"]
                   if kind in ("commander_initiative","regional_report_response",
-                              "native_timed_boundary","native_journey_arrival")
+                              "native_timed_boundary","native_journey_arrival",
+                              "native_political_initiative")
                   else payload["candidate"])
             world=auto["packet"]["world"]
             approved=approve_autonomous(auto,base=current,world_hash=world["sha256"],
@@ -456,7 +468,8 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             # The speculative step was not accepted into the chain.
             if kind in ("commander_initiative","local_initiative",
                         "remote_initiative","regional_report_response",
-                        "native_timed_boundary","native_journey_arrival"):
+                        "native_timed_boundary","native_journey_arrival",
+                        "native_political_initiative"):
                 count=len(approved["packet"]["visible"])
                 if count:
                     del visible[-count:]
