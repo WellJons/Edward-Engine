@@ -152,3 +152,19 @@ class Store:
         with self.db() as c:
             rows=c.execute(sql+" ORDER BY id DESC LIMIT ?",[*args,limit+1]).fetchall()
         return {"turns":[dict(r) for r in rows[:limit]],"has_more":len(rows)>limit}
+
+    def backup(self,destination):
+        """Consistent SQLite backup even while the HTTP server is running."""
+        target=Path(destination).resolve()
+        target.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        fd=os.open(target,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+        os.close(fd)
+        try:
+            with self.db() as source:
+                out=sqlite3.connect(target)
+                try: source.backup(out)
+                finally: out.close()
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+        return target
