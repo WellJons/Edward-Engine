@@ -1,0 +1,62 @@
+"""Single foreground launcher for the isolated native rehearsal site and worker."""
+import argparse
+import getpass
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from local_web.store import Store
+from local_web.server import process_lock
+from local_web.native_worker import policy,ROOT
+from scripts.native_session import worker_env
+
+def commands(a):
+    config=policy(python=a.concordia_python,model=a.model,embedding=a.embedding_model,bridge=a.astra_bridge)
+    server=[sys.executable,"-m","local_web.server","--data",str(a.data.resolve()),"--port",str(a.port)]
+    if a.lan:server.append("--lan")
+    worker=[sys.executable,"-m","local_web.native_worker","--data",str(a.data.resolve()),"--concordia-python",config["python"]]
+    if a.model:worker.extend(["--model",a.model,"--embedding-model",a.embedding_model])
+    else:worker.append("--fixture")
+    if a.astra_bridge:worker.extend(["--astra-bridge",config["bridge"]])
+    return server,worker
+
+def stop(children):
+    for child in children:
+        if child.poll() is None:child.terminate()
+    for child in children:
+        try:child.wait(timeout=10)
+        except subprocess.TimeoutExpired:child.kill();child.wait()
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--data",type=Path,default=Path.home()/".edward-rehearsal")
+    p.add_argument("--concordia-python",type=Path,required=True)
+    p.add_argument("--lan",action="store_true");p.add_argument("--port",type=int,default=8765)
+    mode=p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--fixture",action="store_true");mode.add_argument("--model")
+    p.add_argument("--embedding-model");p.add_argument("--astra-bridge",type=Path)
+    a=p.parse_args()
+    if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
+    if a.astra_bridge and a.astra_bridge.resolve().is_relative_to(ROOT):p.error("Keep bridge outside checkout")
+    if not a.concordia_python.is_file():p.error("Native Python interpreter not found")
+    if not 1024<=a.port<=65535:p.error("Invalid port")
+    try:server,worker=commands(a)
+    except ValueError as exc:p.error(str(exc))
+    password=os.environ.get("EDWARD_WEB_PASSWORD") or getpass.getpass("Пароль локального сайта (от 12 символов): ")
+    if len(password)<12:p.error("Password must contain at least 12 characters")
+    with process_lock(a.data/"launch.lock"):
+        store=Store(a.data/"chat.sqlite3");store.enable_native()
+        children=[]
+        try:
+            # Browser password is passed only to the server, not the native
+            # process or optional Astra provider.
+            children.append(subprocess.Popen(server,cwd=ROOT,env=worker_env(ROOT,{"EDWARD_WEB_PASSWORD":password})))
+            children.append(subprocess.Popen(worker,cwd=ROOT,env=worker_env(ROOT)))
+            while all(c.poll() is None for c in children):time.sleep(.5)
+            if any(c.poll() not in (None,0) for c in children):
+                raise SystemExit("Local rehearsal process stopped; inspect terminal. Saved history remains intact.")
+        except KeyboardInterrupt:pass
+        finally:stop(children)
+
+if __name__=="__main__":main()
