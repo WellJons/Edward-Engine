@@ -66,11 +66,12 @@ def main():
     q.add_argument("--inputs",required=True,type=Path);q.add_argument("--plan",required=True,type=Path)
     q.add_argument("--model",required=True)
     r=s.add_parser("repair");r.add_argument("--request",required=True)
+    e=s.add_parser("export");e.add_argument("--request",required=True);e.add_argument("--out",required=True,type=Path)
     w=s.add_parser("run");w.add_argument("--model",required=True)
     w.add_argument("--auto-repair",action="store_true");w.add_argument("--once",action="store_true")
     a=p.parse_args()
     root=Path(__file__).resolve().parents[1]
-    paths=[a.data]+[getattr(a,k) for k in ("inputs","plan") if hasattr(a,k)]
+    paths=[a.data]+[getattr(a,k) for k in ("inputs","plan","out") if hasattr(a,k)]
     if any(v.resolve().is_relative_to(root) for v in paths):p.error("Use private paths outside checkout")
     if not (a.data/"chat.sqlite3").is_file():p.error("Existing rehearsal database required")
     store=Store(a.data/"chat.sqlite3")
@@ -78,6 +79,16 @@ def main():
     queue=QualityQueue(store)
     if a.command=="repair":
         queue.request_repair(a.request);print("Repair queued; no world changes.");return
+    if a.command=="export":
+        import os
+        from local_web.jobs import sealed
+        row=queue.current()
+        if row is None or row["request_id"]!=a.request:raise Conflict("Exact pending review required")
+        raw=sealed(row).encode("utf-8")
+        a.out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        fd=os.open(a.out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,"wb") as file:file.write(raw)
+        print("Private critic attempt saved; no publication.");return
     profile=installed_profile(a.model,a.model)
     if a.command=="enqueue":
         print(json.dumps({"attempt":queue.enqueue(a.request,read_private(a.inputs),read_private(a.plan),profile)}))
