@@ -1,0 +1,291 @@
+"""One resuming synthetic native turn entry point: Adventure -> Talemate -> save.
+
+This is a usable diagnostic command, NOT yet the canonical Chronicles service.
+It deliberately reuses original Adventure player input and native Talemate
+Scene, plus existing director review; it does not create another game engine.
+
+Commands:
+  status --root DIR
+  propose --root DIR --request IDENT --action "..."
+  approve --root DIR --request IDENT --entry ID:SHA --evidence "..." --talemate-python PY
+  turn --root DIR --request IDENT --action "..." --fixture-review --talemate-python PY
+  verify --root DIR
+
+The fixture-review shortcut is only for the fixed, noncanonical fixture
+model. Real NPC/real model results need independent director approval.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import copy
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from core.turns import digest
+from core import native_session_store as store
+
+ROOT=Path(__file__).resolve().parents[1]
+DEFAULT_ROOT=ROOT/"external-runtime"/"native-continuous"
+
+
+def _pending(root,req):
+    p=store.read_pending(root,req,"candidate")
+    if p is None:
+        raise ValueError("No matching pending native turn; propose it first")
+    if (not isinstance(p,dict) or set(p)!={"base_commit","action_hash","candidate"}
+        or not isinstance(p["candidate"],dict) or
+        p["candidate"].get("sha256")!=digest(p["candidate"].get("packet"))):
+        raise ValueError("Invalid pending native candidate")
+    return p
+
+
+def _output_current(root,*,include_source=False):
+    head=store.current(root)
+    if head is None:
+        return {"scope":"synthetic","status":"new","revision":0,"commit":None,
+                "actor":"Diagnostic traveler","publication_allowed":False}
+    turns=head["pair"]["packet"]["turns"]
+    latest=turns[-1]["packet"]
+    result={"scope":"synthetic","status":"saved","revision":len(turns),
+            "commit":head["commit"],"world_sha256":head["pair"]["packet"]["world"]["sha256"],
+            "minute":latest["minute"],"actor":latest["viewer"],
+            "request":head["record"]["request_id"],
+            "publication_allowed":False}
+    if include_source:
+        result["history"]=[{"revision":t["packet"]["revision"],
+                            "action":t["packet"]["action"]["text"],
+                            "source":[{"kind":e["kind"],"text":e["text"]}
+                                      for e in t["packet"]["consequences"]]}
+                           for t in turns]
+    return result
+
+
+def propose(root,req,action):
+    """Run exactly one original native player turn on an uncommitted fork."""
+    from integrations.adventure_turn_review import validate_candidate
+    from scripts.native_turn import propose as native_propose
+    req=store.request_id(req)
+    if not isinstance(action,str) or not action.strip() or len(action)>16000:
+        raise ValueError("An exact explicit player action is required")
+    with store.locked(root) as directory:
+        old=store.lookup(directory,req)
+        if old is not None:
+            if old["record"]["action_hash"]!=digest(action):
+                raise ValueError("Request ID reused with another player action")
+            return {"status":"already_saved","request":req,"commit":old["commit"],
+                    "revision":old["record"]["revision"]}
+        pending=store.read_pending(directory,req,"candidate")
+        if pending is None:
+            # One pending player action per session; a conflicting outstanding
+            # proposal cannot be silently replaced or recomputed.
+            other=[p for p in (directory/"pending").glob("*.candidate.json")
+                   if p.name!=req+".candidate.json"]
+            if other:
+                raise ValueError("Another native turn awaits director review")
+            head=store.current(directory)
+            base=head["pair"] if head else None
+            before=head["commit"] if head else None
+            with contextlib.redirect_stdout(io.StringIO()):
+                candidate=native_propose(action,base=base)
+            validate_candidate(candidate,base)
+            pending={"base_commit":before,"action_hash":digest(action),
+                     "candidate":candidate}
+            store.write_pending(directory,req,"candidate",pending)
+        elif pending["action_hash"]!=digest(action):
+            raise ValueError("Pending request ID already bound to another action")
+        p=_pending(directory,req)
+        head=store.current(directory)
+        if (head["commit"] if head else None)!=p["base_commit"]:
+            raise ValueError("Pending candidate is no longer based on the saved HEAD")
+        cp=validate_candidate(p["candidate"],head["pair"] if head else None)
+        return {"status":"needs_director_review","scope":"synthetic",
+                "request":req,"base_commit":p["base_commit"],
+                "candidate_sha256":p["candidate"]["sha256"],
+                "world_sha256":cp["world"]["sha256"],"revision":cp["revision"],
+                "entries":[{"id":e["entry"]["id"],"kind":e["entry"]["kind"],
+                            "hash":e["hash"]} for e in cp["entries"]],
+                "publication_allowed":False}
+
+
+def _review_choice(p,*,items,evidence,fixture_review=False):
+    """Explicit source IDs or an intentionally limited, documented fixture gate."""
+    from integrations.adventure_turn_review import _native_ledger,model_profile
+    cp=p["candidate"]["packet"]
+    if fixture_review:
+        if items or evidence:
+            raise ValueError("Fixture review cannot be combined with manual review")
+        if model_profile(cp["world"]["packet"])!={"mode":"fixture"}:
+            raise ValueError("Fixture review is forbidden for real model output")
+        location=_native_ledger(cp["world"]["packet"])["player_location_id"]
+        chosen={e["entry"]["id"]:e["hash"] for e in cp["entries"]
+                if e["entry"]["kind"]=="scene_resolution"
+                and e["entry"]["location_id"]==location}
+        if len(chosen)!=1:
+            raise ValueError("Fixture-only shortcut requires exactly one local scene resolution")
+        evidence="DETERMINISTIC FICTIONAL FIXTURE ONLY. No independent semantic or canonical review."
+        return chosen,evidence
+    if not isinstance(evidence,str) or not evidence.strip() or len(evidence)>2000:
+        raise ValueError("Explicit independent director review evidence required")
+    if not items:
+        raise ValueError("Explicit reviewed source IDs and hashes required")
+    chosen={}
+    for item in items:
+        ident,sep,sha=item.partition(":")
+        if (not sep or not ident.isdecimal() or len(sha)!=64
+            or int(ident) in chosen or any(c not in "0123456789abcdef" for c in sha)):
+            raise ValueError("Use unique source ID:SHA256 entries")
+        chosen[int(ident)]=sha
+    return chosen,evidence
+
+
+def approve(root,req,*,items=(),evidence=None,fixture_review=False,talemate_python,
+            timeout=600):
+    """Two original runtimes finish one native source-and-scene commit.
+
+    First a sealed director approval is written; then independently running
+    Talemate stages the pair; finally Concordia restores it before HEAD
+    moves. Interruption at any stage leaves previous HEAD untouched.
+    """
+    from integrations.adventure_turn_review import (
+        approve as native_approve,validate_approval,validate_candidate)
+    from integrations.adventure_checkpoint import restore
+    from scripts.native_session_rehearsal import close,factory,snapshot
+    req=store.request_id(req)
+    if type(timeout) is not int or not 1<=timeout<=1800:
+        raise ValueError("Bounded native archive worker timeout required")
+    talemate_python=Path(talemate_python).resolve()
+    if not talemate_python.is_file():
+        raise FileNotFoundError("Pinned Talemate Python interpreter not installed")
+    with store.locked(root) as directory:
+        old=store.lookup(directory,req)
+        if old is not None:
+            return {"status":"already_saved","request":req,"commit":old["commit"],
+                    "revision":old["record"]["revision"]}
+        record=_pending(directory,req)
+        head=store.current(directory)
+        if (head["commit"] if head else None)!=record["base_commit"]:
+            raise ValueError("Original native world advanced since proposal")
+        base=head["pair"] if head else None
+        candidate=record["candidate"]
+        cp=validate_candidate(candidate,base)
+        reviewed,evidence_text=_review_choice(record,items=items,evidence=evidence,
+                                               fixture_review=fixture_review)
+        decision=native_approve(candidate,base=base,world_hash=cp["world"]["sha256"],
+            reviewed_hashes=reviewed,evidence=evidence_text,scope="synthetic")
+        saved_approval=store.read_pending(directory,req,"approval")
+        if saved_approval is not None and saved_approval!=decision:
+            raise ValueError("A different independent approval was previously staged")
+        if saved_approval is None:
+            store.write_pending(directory,req,"approval",decision)
+        validate_approval(candidate,decision,base)
+        pair_path=store.pending_path(directory,req,"pair")
+        if not pair_path.is_file():
+            from scripts.native_session import worker_env
+            command=[str(talemate_python),"-m","scripts.native_archive_worker",
+                "--candidate",str(store.pending_path(directory,req,"candidate"))]
+            # Worker accepts actual candidate envelope, not the metadata
+            # around it; pass the separate immutable sealed candidate file.
+            pure_candidate=directory/"pending"/(req+".sealed-candidate.json")
+            if pure_candidate.is_file():
+                if json.loads(pure_candidate.read_text(encoding="utf-8"))!=candidate:
+                    raise ValueError("Changed sealed candidate awaiting Talemate")
+            else:
+                store._atomic_json(pure_candidate,candidate,immutable=True)
+            command[-1]=str(pure_candidate)
+            command.extend(["--approval",str(store.pending_path(directory,req,"approval")),
+                            "--out",str(pair_path)])
+            if base is not None:
+                command.extend(["--base",str(directory/"pairs"/(base["sha256"]+".json"))])
+            subprocess.run(command,cwd=ROOT/"vendor"/"talemate",
+                env=worker_env(ROOT),check=True,timeout=timeout)
+        pair=json.loads(pair_path.read_text(encoding="utf-8"))
+        # True independent upstream Adventure restore must succeed before
+        # this checkpoint becomes authoritative.
+        restored=restore(copy.deepcopy(pair["packet"]["world"]),
+                         factory=lambda:factory([]),scope="synthetic")
+        try:
+            if snapshot(restored)!=pair["packet"]["world"]:
+                raise ValueError("Restored Adventure does not match Talemate-paired world")
+        finally:
+            close(restored)
+        committed=store.commit(directory,req=req,action_hash=record["action_hash"],
+            approval=decision,pair=pair,base_commit=record["base_commit"])
+        current=store.current(directory)
+        return {"status":"saved","scope":"synthetic","request":req,
+                "commit":committed,"revision":current["record"]["revision"],
+                "world_sha256":pair["packet"]["world"]["sha256"],
+                "pair_sha256":pair["sha256"],
+                "publication_allowed":False}
+
+
+def verify(root):
+    """Read the real saved Adventure, restore it, then confirm paired bytes."""
+    from integrations.adventure_checkpoint import restore
+    from scripts.native_session_rehearsal import close,factory,snapshot
+    with store.locked(root) as directory:
+        state=store.current(directory)
+        if state is None:
+            raise ValueError("No committed native world yet")
+        sim=restore(copy.deepcopy(state["pair"]["packet"]["world"]),
+                    factory=lambda:factory([]),scope="synthetic")
+        try:
+            same=snapshot(sim)==state["pair"]["packet"]["world"]
+        finally:
+            close(sim)
+        if not same:
+            raise ValueError("Native Adventure restore changed committed state")
+        return {"status":"verified_restored_pair","scope":"synthetic",
+                "revision":state["record"]["revision"],"commit":state["commit"],
+                "publication_allowed":False}
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root",type=Path,default=DEFAULT_ROOT)
+    sub=parser.add_subparsers(dest="command",required=True)
+    sub.add_parser("status")
+    sub.add_parser("history")
+    sub.add_parser("verify")
+    p=sub.add_parser("propose")
+    p.add_argument("--request",required=True)
+    p.add_argument("--action",required=True)
+    a=sub.add_parser("approve")
+    a.add_argument("--request",required=True)
+    a.add_argument("--entry",action="append",default=[])
+    a.add_argument("--evidence")
+    a.add_argument("--fixture-review",action="store_true")
+    a.add_argument("--talemate-python",type=Path,required=True)
+    a.add_argument("--timeout",type=int,default=600)
+    t=sub.add_parser("turn")
+    t.add_argument("--request",required=True)
+    t.add_argument("--action",required=True)
+    t.add_argument("--fixture-review",action="store_true",required=True)
+    t.add_argument("--talemate-python",type=Path,required=True)
+    t.add_argument("--timeout",type=int,default=600)
+    args=parser.parse_args()
+    if args.command=="status":
+        report=_output_current(args.root)
+    elif args.command=="history":
+        report=_output_current(args.root,include_source=True)
+    elif args.command=="verify":
+        report=verify(args.root)
+    elif args.command=="propose":
+        report=propose(args.root,args.request,args.action)
+    elif args.command=="approve":
+        report=approve(args.root,args.request,items=args.entry,evidence=args.evidence,
+            fixture_review=args.fixture_review,talemate_python=args.talemate_python,
+            timeout=args.timeout)
+    else:
+        propose(args.root,args.request,args.action)
+        report=approve(args.root,args.request,fixture_review=True,
+            talemate_python=args.talemate_python,timeout=args.timeout)
+    print(json.dumps(report,ensure_ascii=False,sort_keys=True,indent=2))
+
+
+if __name__=="__main__":
+    main()
