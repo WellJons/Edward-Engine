@@ -29,6 +29,7 @@ function showLogin(){
   if($("bookmarks-dialog").open)$("bookmarks-dialog").close();
   noteDrafts.chronicles=noteDrafts.sandbox=null;overview=null;
   if(typeof resetWorld==="function")resetWorld();
+  if(typeof stopAmbient==="function")stopAmbient();
   $("note-text").value="";
   $("app").hidden=true; $("login").hidden=false;
 }
