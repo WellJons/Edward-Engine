@@ -1,4 +1,5 @@
 """Persistent single-player conversations. SQLite is the chat journal, not canon."""
+import os
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -19,7 +20,13 @@ def message(value):
 class Store:
     def __init__(self,path):
         self.path=Path(path).resolve()
-        self.path.parent.mkdir(parents=True,exist_ok=True)
+        self.path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        try:
+            fd=os.open(self.path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+        except FileExistsError:
+            pass
+        else:
+            os.close(fd)
         with self.db() as c:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript("""
