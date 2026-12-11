@@ -186,16 +186,18 @@ def _local_requirements():
     uv_path()
 
 
-def preflight_local():
+def preflight_local(*, concordia=None, talemate=None):
     """Check exact original sources and BOTH existing Python environments.
 
     No installation, model calls, session changes or canonical access.
     The import checks are necessary, not a full native or model smoke test.
     """
     check_adventure()
+    concordia = Path(concordia).absolute() if concordia is not None else concordia_python()
+    talemate = Path(talemate).absolute() if talemate is not None else talemate_python()
     probes = (
-        (concordia_python(), "import sys; assert sys.version_info[:2] == (3, 12); import ollama; from examples.adventure.adventure_prefab import AdventureSimulation; print('Concordia Adventure + Ollama imported')"),
-        (talemate_python(), "import sys; assert sys.version_info[:2] == (3, 12); from talemate.tale_mate import Scene; print('Talemate Scene imported')"),
+        (concordia, "import sys; assert sys.version_info[:2] == (3, 12); import ollama; from examples.adventure.adventure_prefab import AdventureSimulation; print('Concordia Adventure + Ollama imported')"),
+        (talemate, "import sys; assert sys.version_info[:2] == (3, 12); from talemate.tale_mate import Scene; print('Talemate Scene imported')"),
     )
     # Also supports the documented direct invocation: python scripts/external_engines.py.
     if str(ROOT) not in sys.path:
@@ -204,7 +206,7 @@ def preflight_local():
     for py, probe in probes:
         if not py.is_file():
             raise SystemExit(f"Missing environment: {py}; run setup-local")
-        pythonpath = os.pathsep.join(map(str, (ROOT, ROOT / "vendor/concordia"))) if py == concordia_python() else str(ROOT)
+        pythonpath = os.pathsep.join(map(str, (ROOT, ROOT / "vendor/concordia"))) if py == concordia else str(ROOT)
         subprocess.run([str(py), "-c", probe], cwd=ROOT, env=worker_env(pythonpath),
                        check=True, timeout=120)
     print("Original engine sources and isolated environments verified. No model or canon qualified.")
