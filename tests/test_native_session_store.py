@@ -50,6 +50,41 @@ class NativePrivateStoreTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 s._atomic_json(arbitrary,{"private":"original"},immutable=True)
 
+    def test_crash_after_immutable_pair_does_not_move_authoritative_head(self):
+        def saved(revision,previous=None):
+            pair={"packet":{"turns":[{"packet":{"revision":i,
+                    "action":{"text":"Action "+str(i)}}}
+                for i in range(1,revision+1)],
+                "world":{"sha256":str(revision)*64}},
+                "sha256":digest({"revision":revision})}
+            action=pair["packet"]["turns"][-1]
+            data={"base":previous,"world":pair["packet"]["world"]["sha256"],
+                  "turn":action}
+            return pair,{"packet":data,"sha256":digest(data)}
+        first,approval1=saved(1)
+        second,approval2=saved(2,first["sha256"])
+        with patch("integrations.adventure_talemate_checkpoint.validate_session",
+                   side_effect=lambda pair:pair["packet"]):
+            with s.locked(self.root) as root:
+                original=s.commit(root,req="original",action_hash=digest("Action 1"),
+                    approval=approval1,pair=first,base_commit=None)
+                real_replace=s.os.replace
+                def break_before_pointer(src,dst):
+                    if str(dst).endswith("HEAD.json"):
+                        raise RuntimeError("Simulated OS power cut before atomic HEAD")
+                    return real_replace(src,dst)
+                with patch.object(s.os,"replace",side_effect=break_before_pointer):
+                    with self.assertRaises(RuntimeError):
+                        s.commit(root,req="next",action_hash=digest("Action 2"),
+                            approval=approval2,pair=second,base_commit=original)
+                self.assertEqual(original,s.current(root)["commit"])
+                retried=s.commit(root,req="next",action_hash=digest("Action 2"),
+                    approval=approval2,pair=second,base_commit=original)
+                self.assertEqual(2,s.current(root)["record"]["revision"])
+                self.assertNotEqual(original,retried)
+                self.assertEqual(original,s.lookup(root,"original")["commit"])
+                self.assertEqual(retried,s.lookup(root,"next")["commit"])
+
     def test_single_atomic_head_points_to_immutable_validated_pair(self):
         pair={"packet":{"turns":[{"packet":{"action":{"text":"Look"},
                  "revision":1}}]},
