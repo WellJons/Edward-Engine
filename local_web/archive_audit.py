@@ -13,7 +13,7 @@ import sqlite3
 from hashlib import sha256
 from local_web.store import Store
 from local_web.native_publication import prepare_publication
-from integrations.adventure_talemate_checkpoint import MAX_SESSION_TURNS,NATIVE_JOURNAL_LIMIT,native_journal
+from integrations.adventure_talemate_checkpoint import MAX_SESSION_TURNS,NATIVE_JOURNAL_LIMIT,native_journal,segment_turns
 
 ROOT=Path(__file__).resolve().parents[1]
 MAX_BUNDLE_BYTES=64*1024*1024
@@ -87,9 +87,12 @@ def audit(path):
                 or p["base_pair"]!=(head["pair_digest"] if head else None)
                 or p["base_world"]!=(head["world_digest"] if head else None)):
                 raise ValueError("Pending action belongs to a stale base")
-        journal_count=0;minute=None
+        journal_count=0;minute=None;active_turn_count=0;segment_number=0
         if previous:
-            world,log=native_journal(previous["pair"]["packet"]["world"])
+            data=previous["pair"]["packet"]
+            active_turn_count=len(segment_turns(data["turns"],data.get("segment")))
+            segment_number=(revision-1)//MAX_SESSION_TURNS+1
+            world,log=native_journal(data["world"])
             journal_count=len(log);minute=world["minute"]
         return {"schema":1,"scope":"synthetic","status":"integrity_verified",
             "canonical":False,"semantic_quality_verified":False,"revision":revision,
@@ -97,7 +100,9 @@ def audit(path):
             "pending_action":bool(pending),"ready_for_stopped_migration":not pending,
             "minute":minute,"head_pair":head["pair_digest"] if head else None,
             "capacity":{"session_turn_limit":MAX_SESSION_TURNS,
-                "remaining_diagnostic_turns":max(0,MAX_SESSION_TURNS-revision),
+                "remaining_diagnostic_turns":max(0,MAX_SESSION_TURNS-active_turn_count),
+                "active_segment":segment_number,"active_segment_turns":active_turn_count,
+                "automatic_segment_rollover":True,
                 "native_journal_entries":journal_count,"retained_journal_limit":NATIVE_JOURNAL_LIMIT,
                 "largest_bundle_bytes":largest,"total_private_bundle_bytes":total,
                 "bundle_limit_bytes":MAX_BUNDLE_BYTES}}
