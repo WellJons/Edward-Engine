@@ -53,7 +53,7 @@ def propose(context,*,model,history=None):
         "Never invent events, character states or facts. Labels guide style only. "
         "Use neutral if unsure. No free text, no narration, no approval.",
         {"context_hash":context["hash"],"current":p["turn"],"prior":prior,
-         "prior_truncated":(prior["selected_sources"]<prior["total_sources"] if history is not None else len(p["prior"])>3),"allowed_modes":sorted(MODES),
+         "prior_truncated":(prior.get("represented_sources",prior["selected_sources"])<prior["total_sources"] if history is not None else len(p["prior"])>3),"allowed_modes":sorted(MODES),
          "allowed_emphasis":list(EMPHASIS)})
     if "history" in plan:raise ValueError("Model cannot select or replace native history receipt")
     if history is not None:plan["history"]=history
@@ -155,13 +155,15 @@ def tick(store,profile,*,model_factory,history_selector=None):
     except Conflict:return "changed"
 
 
-def history_config(python,embedding=None):
+def history_config(python,embedding=None,*,layered=False):
     from pathlib import Path
     path=Path(python).absolute()
     if not path.is_file():raise ValueError("Native Talemate interpreter required")
     if embedding is not None and (not isinstance(embedding,str) or not embedding.strip() or len(embedding)>200):
         raise ValueError("Invalid local history embedding")
-    return {"python":str(path),"embedding":embedding}
+    config={"python":str(path),"embedding":embedding}
+    if layered:config["layered"]=True
+    return config
 
 
 def _history_config(c):
@@ -173,7 +175,7 @@ def require_history(plan,config):
     if config is None:
         if "history" in plan:raise Conflict("Native history not configured for this timeline")
         return
-    method="talemate-perspective-recall-v1" if config["embedding"] else "talemate-perspective-v1"
+    method="talemate-"+("layered" if config.get("layered") else "perspective")+("-recall" if config["embedding"] else "")+"-v1"
     if not isinstance(plan.get("history"),dict) or plan["history"]["packet"]["method"]!=method:
         raise Conflict("Exact configured native history selection required")
 
@@ -192,7 +194,7 @@ def configure_history(store,config):
         c.execute("INSERT INTO settings(key,value) VALUES('native_history_config',?)",(sealed(config),))
 
 
-def select_history(context,config,*,timeout=180):
+def select_history(context,config,*,timeout=180,summaries=None):
     import os
     from pathlib import Path
     import tempfile
@@ -200,14 +202,21 @@ def select_history(context,config,*,timeout=180):
     from scripts.native_session import worker_env
     from integrations.adventure_history_selection import validate as validate_history
     root=Path(__file__).resolve().parents[1]
+    if bool(config.get("layered"))!=(summaries is not None):raise Conflict("Exact configured summary catalog required")
     with tempfile.TemporaryDirectory(prefix="edward-history-worker-") as directory:
         folder=Path(directory);inp=folder/"input.json";out=folder/"receipt.json"
         inp.write_text(sealed(context),encoding="utf-8")
         args=[config["python"],"-m","scripts.native_history_selection","--input",str(inp),"--out",str(out)]
         if config["embedding"]:args.extend(["--embedding-model",config["embedding"]])
+        if summaries is not None:
+            catalog=folder/"summaries.json";catalog.write_text(sealed(summaries),encoding="utf-8")
+            args.extend(["--summaries",str(catalog)])
         subprocess.run(args,cwd=root,env=worker_env(root),stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,check=True,timeout=timeout)
         if out.stat().st_size>1024*1024:raise ValueError("History receipt too large")
         result=json.loads(out.read_text(encoding="utf-8"))
     validate_history(context,result)
+    require_history({"history":result},config)
+    if summaries is not None and result["packet"]["summary_catalog"]!=summaries:
+        raise ValueError("Native worker changed reviewed summary catalog")
     return result
