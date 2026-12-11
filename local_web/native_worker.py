@@ -1,0 +1,124 @@
+"""Local persistent worker for synthetic native rehearsal.
+
+No automatic approval, no canonical writes, no external provider by default.
+Run beside the web server; SQLite retains private artifacts and exact stages.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+from core.turns import digest
+from local_web.store import Store,Conflict
+from local_web.jobs import Jobs,sealed
+from local_web.server import process_lock
+
+ROOT=Path(__file__).resolve().parents[1]
+def policy(*,python,model=None,embedding=None,bridge=None):
+    if (model is None)!=(embedding is None):raise ValueError("Configure both model and embedding, or neither")
+    if any(v is not None and (not isinstance(v,str) or not v.strip() or len(v)>200) for v in (model,embedding)):
+        raise ValueError("Invalid model configuration")
+    return {"schema":1,"scope":"synthetic","python":str(Path(python).resolve()),
+        "model":model,"embedding":embedding,"narrator":"astra" if bridge else "source_only",
+        "bridge":str(Path(bridge).resolve()) if bridge else None}
+
+def propose_local(row,base,config,*,timeout=300):
+    from scripts.native_session import worker_env
+    from integrations.adventure_turn_review import validate_candidate
+    root=Path(config["python"])
+    if not root.is_file():raise ValueError("Native Python interpreter not found")
+    with tempfile.TemporaryDirectory(prefix="edward-web-proposal-") as directory:
+        folder=Path(directory);inp=folder/"input.json";out=folder/"candidate.json"
+        inp.write_text(sealed({"action":row["user_text"],"base":base,
+            "model":config["model"],"embedding_model":config["embedding"]}),encoding="utf-8")
+        env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))
+        subprocess.run([str(root),"-m","local_web.native_worker_child","--input",str(inp),"--out",str(out)],
+            cwd=ROOT,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=timeout)
+        if out.stat().st_size>64*1024*1024:raise ValueError("Native output too large")
+        candidate=json.loads(out.read_text(encoding="utf-8"))
+    p=validate_candidate(candidate,base)
+    if p["action"]!=row["user_text"]:raise ValueError("Native proposal action changed")
+    return candidate
+
+def narrative_local(row,base,config):
+    from integrations.adventure_narrative_context import export_context
+    context=export_context(row["candidate"],row["approval"],base=base)
+    if config["narrator"]=="astra":
+        from local_web.astra_narrator import draft_from_context
+        return draft_from_context(context,bridge=config["bridge"])
+    p=context["packet"];t=p["turn"]["packet"]
+    return {"scope":"synthetic","run_id":t["run_id"],"revision":t["revision"],
+        "context_hash":p["turn"]["hash"],"player_action":t["action"]["text"],
+        "history_hash":digest(p["prior"]),
+        "blocks":[{"id":e["id"],"kind":e["kind"],"text":e["text"],"verbatim":e["kind"]=="npc_resolution"} for e in t["consequences"]],
+        "status":"needs_review","world_changed":False,"history_committed":False}
+
+def step(store,config,*,timeout=300):
+    """Advance at most one expensive stage, with durable before/after state."""
+    from providers.astra.client import ProviderPending
+    jobs=Jobs(store);row=jobs.current()
+    if row is None:return "idle"
+    req=row["request_id"];stage=row["stage"]
+    if row["policy"] is not None and row["policy"]!=config:return "configuration_mismatch"
+    try:
+        if stage is None or stage=="retry_proposal":
+            if stage is None:
+                if not jobs.begin(req,config):return "changed"
+            elif not jobs.consume_retry(req):return "changed"
+            try:
+                candidate=propose_local(row,store.native_base(),config,timeout=timeout)
+            except Exception:
+                jobs.move(req,"proposing","failed",error_code="proposal_failed")
+                return "failed"
+            jobs.move(req,"proposing","world_review",artifact=candidate)
+            return "world_review"
+        if stage=="proposing":
+            # A prior process disappeared after marking the expensive step.
+            # Do not silently run it again; operator may explicitly retry.
+            jobs.move(req,"proposing","failed",error_code="proposal_interrupted")
+            return "failed"
+        if stage in ("approved","drafting"):
+            if stage=="approved":jobs.move(req,"approved","drafting")
+            try:
+                draft=narrative_local(row,store.native_base(),config)
+            except ProviderPending:return "drafting"
+            except Exception:
+                jobs.move(req,"drafting","failed",error_code="draft_failed")
+                return "failed"
+            jobs.move(req,"drafting","narrative_review",artifact=draft)
+            return "narrative_review"
+        return stage
+    except Conflict:
+        # A browser cancelled the request or the trusted operator advanced it.
+        # The disposable result must never attach to a new human action.
+        return "changed"
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--data",type=Path,default=Path.home()/".edward-local")
+    p.add_argument("--concordia-python",type=Path,required=True)
+    mode=p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--fixture",action="store_true");mode.add_argument("--model")
+    p.add_argument("--embedding-model");p.add_argument("--astra-bridge",type=Path)
+    p.add_argument("--timeout",type=int,default=300);p.add_argument("--once",action="store_true")
+    a=p.parse_args()
+    if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
+    if a.astra_bridge and a.astra_bridge.resolve().is_relative_to(ROOT):p.error("Keep bridge outside checkout")
+    if not a.concordia_python.is_file():p.error("Native Python interpreter not found")
+    if not 1<=a.timeout<=1800:p.error("Invalid timeout")
+    try:config=policy(python=a.concordia_python,model=a.model,embedding=a.embedding_model,bridge=a.astra_bridge)
+    except ValueError as exc:p.error(str(exc))
+    if a.astra_bridge:print("Astra synthetic narrator: shared context, possible credit use. Disable tools in separate test chat.",flush=True)
+    with process_lock(a.data/"native-worker.lock"):
+        store=Store(a.data/"chat.sqlite3")
+        if store.native_status()["mode"]!="native_rehearsal":p.error("Enable native rehearsal first")
+        last=None
+        while True:
+            status=step(store,config,timeout=a.timeout)
+            if status!=last:print(status,flush=True);last=status
+            if a.once:return
+            time.sleep(1)
+
+if __name__=="__main__":main()
