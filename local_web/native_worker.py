@@ -21,7 +21,7 @@ def policy(*,python,model=None,embedding=None,bridge=None):
     if (model is None)!=(embedding is None):raise ValueError("Configure both model and embedding, or neither")
     if any(v is not None and (not isinstance(v,str) or not v.strip() or len(v)>200) for v in (model,embedding)):
         raise ValueError("Invalid model configuration")
-    return {"schema":1,"scope":"synthetic","python":str(Path(python).resolve()),
+    return {"schema":1,"scope":"synthetic","python":str(Path(python).absolute()),
         "model":model,"embedding":embedding,"narrator":"astra" if bridge else "source_only",
         "bridge":str(Path(bridge).resolve()) if bridge else None}
 
