@@ -38,7 +38,7 @@ class LocalStoreTests(unittest.TestCase):
         self.assertEqual(len(set(ids)),125)
         self.assertEqual(len(new.export("chronicles")),125)
         backup=self.path.with_name("backup.sqlite3")
-        self.assertEqual(new.backup(backup),backup)
+        self.assertTrue(new.backup(backup).samefile(backup))
         self.assertEqual(Store(backup).export("chronicles"),new.export("chronicles"))
         with self.assertRaises(FileExistsError): new.backup(backup)
         self.assertEqual(new.page("sandbox")["turns"],[])
