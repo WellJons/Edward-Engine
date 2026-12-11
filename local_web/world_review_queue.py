@@ -34,7 +34,10 @@ def require_approval(c,request,candidate,approval):
     required=c.execute("SELECT 1 FROM settings WHERE key='world_review_required' AND value='1'").fetchone()
     r=c.execute("SELECT stage,report FROM native_world_reviews WHERE request_id=? AND candidate_hash=?",
         (request,candidate["sha256"])).fetchone()
-    if not required and r is None:return
+    if not required and r is None:
+        from local_web.delegated_world import PREFIX
+        if approval.get("packet",{}).get("evidence","").startswith(PREFIX):raise Conflict("Missing primary world review")
+        return
     if r is None or r["stage"]!="passed":raise Conflict("World critic has not passed this candidate")
     report=json.loads(r["report"]);p=report["packet"]
     selected=[{"id":e["id"],"hash":digest(e)} for e in approval["packet"]["turn"]["packet"]["consequences"]]

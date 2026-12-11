@@ -29,7 +29,7 @@ class CoverageRequired(ValueError):pass
 def changes(before,after):
     result=[]
     def walk(a,b,path):
-        if type(a)==type(b) and a==b:return
+        if type(a)==type(b) and canonical_json(a)==canonical_json(b):return
         if isinstance(a,dict) and isinstance(b,dict):
             for key in sorted(set(a)|set(b)):
                 if key in a and key in b:walk(a[key],b[key],path+[key])
@@ -112,18 +112,29 @@ def assess(m,model):
 def label(primary_hash,report_hash):
     return PREFIX+primary_hash+" / "+report_hash+"; explicit rehearsal opt-in, not human attestation."
 
+def public_status(c):
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_world_delegations'").fetchone():return None
+    job=pending(c)
+    if not job:return None
+    candidate=json.loads(job["candidate"])
+    if not isinstance(candidate,dict) or not isinstance(candidate.get("sha256"),str):return None
+    row=c.execute("SELECT stage FROM native_world_delegations WHERE request_id=? AND candidate_hash=?",(job["request_id"],candidate["sha256"])).fetchone()
+    return dict(row) if row else None
+
 def require_approval(c,request,candidate,approval,primary):
     e=approval["packet"]["evidence"]
     if not e.startswith(PREFIX):return
     if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_world_delegations'").fetchone():raise Conflict("Missing delegated world proof")
     row=c.execute("SELECT * FROM native_world_delegations WHERE request_id=? AND candidate_hash=?",(request,candidate["sha256"])).fetchone()
     if row is None or row["stage"]!="passed":raise Conflict("Missing passed delegated world proof")
+    first=c.execute("SELECT profile FROM native_world_reviews WHERE request_id=? AND candidate_hash=?",(request,candidate["sha256"])).fetchone()
+    if first is None or profile(json.loads(first["profile"]))["model_digest"]==profile(json.loads(row["profile"]))["model_digest"]:raise Conflict("Independent world critic artifact required")
     report=json.loads(row["report"]);p=report["packet"]
     if (digest(p)!=report["hash"] or e!=label(primary["hash"],report["hash"])
         or row["primary_hash"]!=primary["hash"] or p["material_hash"]!=row["material_hash"]
         or p["candidate"]!=candidate["sha256"] or p["visible"]!=primary["packet"]["visible"]
         or p["boundary"]!=approval["packet"]["turn"]["packet"].get("boundary")
-        or p["profile"]!=json.loads(row["profile"])):
+        or p["profile"]!=json.loads(row["profile"]) or p["response"]["material_hash"]!=row["material_hash"]):
         raise Conflict("Changed delegated world proof")
 
 def tick(store,second,*,model_factory):

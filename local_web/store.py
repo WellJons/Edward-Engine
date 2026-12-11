@@ -158,6 +158,8 @@ class Store:
                 result["director"]["source_direction_job"]=public_status(c)
                 from local_web.delegated_review import public_status as delegated_status
                 result["director"]["delegated_review_job"]=delegated_status(c)
+                from local_web.delegated_world import public_status as world_delegate_status
+                result["director"]["delegated_world_job"]=world_delegate_status(c)
                 world=c.execute("SELECT digest,body FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
                 result["world_digest"]=world["digest"] if world else None
                 if result["world_digest"]!=known_world or not world:
@@ -404,9 +406,11 @@ class Store:
             source_direction_job=public_status(c)
             from local_web.delegated_review import public_status as delegated_status
             delegated_review_job=delegated_status(c)
+            from local_web.delegated_world import public_status as world_delegate_status
+            delegated_world_job=world_delegate_status(c)
         return {"mode":"native_rehearsal" if enabled else "draft_queue",
                 "revision":row["revision"] if row else 0,"canonical":False,
-                "automatic_director":False,"job":job,"worker":worker,"quality_required":quality,"quality_job":quality_job,"planner_job":planner_job,"world_review_job":world_review_job,"source_direction_job":source_direction_job,"delegated_review_job":delegated_review_job}
+                "automatic_director":False,"job":job,"worker":worker,"quality_required":quality,"quality_job":quality_job,"planner_job":planner_job,"world_review_job":world_review_job,"source_direction_job":source_direction_job,"delegated_review_job":delegated_review_job,"delegated_world_job":delegated_world_job}
 
     def native_previous(self):
         """Private local review only; never exposed through the HTTP API."""
