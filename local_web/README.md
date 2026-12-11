@@ -1577,3 +1577,16 @@ draft a bounded adapter/test pair and stage it in a detached worktree;
 optional fixed offline unit testing, no live installation or writes
 to the running source or canon. Native qualification/promotion/rollback
 still required. Docker is optional, not a launch dependency.
+
+
+### 0.23 — precise NPC council restore regression
+
+The intermittent development gate failed again with changed field
+last_winning_voice (48820625670). Original NpcSubMindComponent.set_state
+may recompute dominance after restoring the native council. 8f938002
+reconciles the exact saved ledger/council winner only after both native
+copies and all other restored voice state agree, via the original
+WorldLedger.update_npc_sub_minds. The entire NPC record and council
+component must still match. No relaxed identity rule. f30b118/657374b
+reproduce the late setter and reject mismatched saved copies. Final
+native qualification pending; see DEVELOPMENT_LOG.md.
