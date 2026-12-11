@@ -52,6 +52,8 @@ class Store:
             CREATE INDEX IF NOT EXISTS channel_history ON turns(channel,id);
             CREATE UNIQUE INDEX IF NOT EXISTS one_active_turn ON turns(channel) WHERE status IN ('queued','running');
             """)
+            from local_web.archive_storage import DDL
+            c.executescript(DDL)
     @contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=10)
@@ -363,15 +365,18 @@ class Store:
         """Private local review only; never exposed through the HTTP API."""
         with self.db() as c:
             if not self._native_enabled(c):raise Conflict("Native rehearsal not enabled")
-            row=c.execute("SELECT private_json FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
-        return json.loads(row["private_json"]) if row else None
+            from local_web.archive_storage import unpack
+            c.execute("BEGIN")
+            row=c.execute("SELECT private_json,bundle_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+            return unpack(c,row["private_json"],row["bundle_digest"]) if row else None
 
     def native_history(self):
         """Director-only immutable publication history; no HTTP projection."""
         with self.db() as c:
             if not self._native_enabled(c):raise Conflict("Native rehearsal not enabled")
-            rows=c.execute("SELECT private_json FROM native_publications ORDER BY revision").fetchall()
-        return [json.loads(r["private_json"]) for r in rows]
+            from local_web.archive_storage import unpack
+            c.execute("BEGIN")
+            return [unpack(c,r["private_json"],r["bundle_digest"]) for r in c.execute("SELECT private_json,bundle_digest FROM native_publications ORDER BY revision")]
 
     def iter_native_history(self,*,expected_head):
         """Stream validated archive rows at one snapshot; do not load N full saves.
@@ -380,7 +385,7 @@ class Store:
         the read transaction; abort rather than combine two revisions.
         Publication and semantic validators remain in the caller.
         """
-        from hashlib import sha256
+        from local_web.archive_storage import unpack
         with self.db() as c:
             c.execute("BEGIN")
             if not self._native_enabled(c):raise Conflict("Native rehearsal not enabled")
@@ -388,10 +393,7 @@ class Store:
             if (head["pair_digest"] if head else None)!=expected_head:
                 raise Conflict("Native archive head changed before memory retrieval")
             for row in c.execute("SELECT private_json,bundle_digest FROM native_publications ORDER BY revision"):
-                raw=row["private_json"]
-                if sha256(raw.encode("utf-8")).hexdigest()!=row["bundle_digest"]:
-                    raise ValueError("Archived publication digest mismatch")
-                yield json.loads(raw)
+                yield unpack(c,row["private_json"],row["bundle_digest"])
 
     def native_base(self):
         """Private local CLI only, never returned by HTTP."""
@@ -400,6 +402,7 @@ class Store:
 
     def native_publish(self,request_id,bundle):
         from local_web.native_publication import prepare_publication,encode
+        from local_web.archive_storage import pack,unpack
         from hashlib import sha256
         # Idempotent exact replay, including after server crash. The public
         # status never includes hashes or private payloads.
@@ -413,9 +416,9 @@ class Store:
             if not request or request["status"]!="queued":raise Conflict("No exact pending native request")
             if self._quality_required(c) and "quality" not in bundle:raise Conflict("Saga quality receipt required")
             self._check_job_bundle(c,request_id,bundle)
-            base=c.execute("SELECT private_json FROM native_publications WHERE pair_digest=?",(request["base_pair"],)).fetchone()
+            base=c.execute("SELECT private_json,bundle_digest FROM native_publications WHERE pair_digest=?",(request["base_pair"],)).fetchone()
             if bool(base)!=bool(request["base_pair"]):raise Conflict("Missing native base")
-            previous=json.loads(base["private_json"]) if base else None
+            previous=unpack(c,base["private_json"],base["bundle_digest"]) if base else None
             base=previous["pair"] if previous else None
         if previous is not None and "quality" in previous and "quality" not in bundle:
             raise Conflict("Established quality chain cannot be downgraded")
@@ -445,7 +448,8 @@ class Store:
                 (ready["reply"],stamp,request_id,request["user_text"]))
             if cur.rowcount!=1:raise Conflict("Native request no longer pending")
             c.execute("INSERT INTO world_reference VALUES(?,?,?,?)",(ref["revision"],ready["world"]["digest"],json.dumps(ref,ensure_ascii=False),stamp))
-            c.execute("INSERT INTO native_publications VALUES(?,?,?,?,?,?,?)",(ready["revision"],request_id,ready["pair_digest"],ready["bundle_digest"],ready["world"]["digest"],ready["private_json"],stamp))
+            stored=pack(c,ready["private_json"],ready["bundle_digest"])
+            c.execute("INSERT INTO native_publications VALUES(?,?,?,?,?,?,?)",(ready["revision"],request_id,ready["pair_digest"],ready["bundle_digest"],ready["world"]["digest"],stored,stamp))
         return {"revision":ready["revision"],"canonical":False}
 
     @staticmethod
