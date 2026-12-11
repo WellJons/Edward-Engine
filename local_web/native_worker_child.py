@@ -2,7 +2,7 @@
 import argparse
 import json
 from pathlib import Path
-from scripts.native_turn import propose,write_new
+from scripts.native_turn import propose,propose_world,write_new
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -10,7 +10,10 @@ def main():
     a=p.parse_args()
     request=json.loads(a.input.read_text(encoding="utf-8"))
     if set(request)!={"action","base","model","embedding_model"}:raise ValueError("Invalid local proposal input")
-    result=propose(request["action"],base=request["base"],model_name=request["model"],embedding_model=request["embedding_model"])
+    if request["action"] is None:
+        if request["model"] is not None or request["embedding_model"] is not None:raise ValueError("World-only proposal requires fixture profile")
+        result=propose_world(base=request["base"])
+    else:result=propose(request["action"],base=request["base"],model_name=request["model"],embedding_model=request["embedding_model"])
     write_new(a.out,result)
 
 if __name__=="__main__":main()
