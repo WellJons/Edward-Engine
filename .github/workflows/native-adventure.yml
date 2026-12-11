@@ -220,6 +220,7 @@ jobs:
           python -m unittest discover -s tests -p test_adventure_regional_response_native.py -v
           python -m unittest discover -s tests -p test_adventure_world_initiative_native.py -v
           python -m unittest discover -s tests -p test_adventure_political_initiative_native.py -v
+          python -m unittest discover -s tests -p test_adventure_macro_treaty_native.py -v
           python -m unittest discover -s tests -p test_adventure_offscreen_development_native.py -v
           python -m unittest discover -s tests -p test_adventure_world_clock_native.py -v
           python -m unittest discover -s tests -p test_adventure_journey_arrivals_native.py -v
