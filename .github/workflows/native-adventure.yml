@@ -7,6 +7,7 @@ on:
       - 'integrations/engine_capabilities.py'
       - 'tests/test_adventure_*.py'
       - 'tests/test_native_turn_review.py'
+      - 'tests/test_native_world_prelude*.py'
       - 'scripts/native_*.py'
       - 'patches/concordia-*.patch'
       - 'vendor/concordia'
