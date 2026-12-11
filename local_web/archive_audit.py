@@ -12,7 +12,7 @@ from pathlib import Path
 import sqlite3
 from hashlib import sha256
 from local_web.store import Store
-from local_web.archive_storage import unpack,audit_index,FORMAT,encode,pack,DDL,source
+from local_web.archive_storage import unpack,audit_index,FORMAT,encode,pack,DDL,source,index_quality,quality_proof
 from local_web.native_publication import prepare_publication
 from integrations.adventure_talemate_checkpoint import MAX_SESSION_TURNS,NATIVE_JOURNAL_LIMIT,native_journal,segment_turns
 
@@ -43,7 +43,8 @@ def audit(path):
             raise ValueError("Archive contains broken references")
         if not Store._native_enabled(c):raise ValueError("Expected native rehearsal archive")
         quality=Store._quality_required(c)
-        previous=None;head=None;revision=0;largest=0;total=0;stored_bytes=0;normalized=0
+        previous=None;head=None;revision=0;largest=0;total=0;stored_bytes=0;normalized=0;quality_rows=0
+        has_quality_index=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_archive_quality'").fetchone() is not None
         # The stored chat, reviewed source, paired world, atlas and quality
         # receipts must all agree. No model is asked to interpret the past.
         rows=c.execute("""SELECT p.*,t.channel,t.user_text,t.reply,t.status,
@@ -71,6 +72,12 @@ def audit(path):
                 or r["ref_body"] is None or json.loads(r["ref_body"])!=ready["world"]["reference"]):
                 raise ValueError("Published chat, checkpoint or public reference differs at revision "+str(revision))
             Store._check_job_bundle(c,r["request_id"],bundle)
+            if has_quality_index:
+                proof=c.execute("SELECT * FROM native_archive_quality WHERE revision=?",(revision,)).fetchone()
+                if proof is not None:
+                    if tuple(proof)!=quality_proof(bundle,revision,r["pair_digest"],r["bundle_digest"]):
+                        raise ValueError("Quality index differs from original publication")
+                    quality_rows+=1
             previous=bundle;head={"pair_digest":r["pair_digest"],"world_digest":r["world_digest"]}
         if c.execute("SELECT COUNT(*) FROM world_reference").fetchone()[0]!=revision:
             raise ValueError("Unexpected public reference history")
@@ -100,6 +107,8 @@ def audit(path):
             raise ValueError("Normalized source index differs from global head")
         if not normalized and index["indexed_turns"]:
             raise ValueError("Unexpected source index without normalized publications")
+        if has_quality_index and c.execute("SELECT COUNT(*) FROM native_archive_quality").fetchone()[0]!=quality_rows:
+            raise ValueError("Unexpected quality proof outside publication chain")
         return {"schema":1,"scope":"synthetic","status":"integrity_verified",
             "canonical":False,"semantic_quality_verified":False,"revision":revision,
             "quality_required":quality,"pending_stage":pending[0]["stage"] if pending else None,
@@ -112,7 +121,7 @@ def audit(path):
                 "native_journal_entries":journal_count,"retained_journal_limit":NATIVE_JOURNAL_LIMIT,
                 "largest_bundle_bytes":largest,"total_private_bundle_bytes":total,
                 "bundle_limit_bytes":MAX_BUNDLE_BYTES},
-            "storage":{"normalized_publications":normalized,"manifest_bytes":stored_bytes,**index}}
+            "storage":{"normalized_publications":normalized,"manifest_bytes":stored_bytes,"indexed_quality_receipts":quality_rows,**index}}
 
 
 def verified_backup(source,destination):
@@ -151,11 +160,13 @@ def compact_backup(source_path,destination):
             c.executescript(DDL)
             c.execute("BEGIN IMMEDIATE")
             for revision in range(1,original["revision"]+1):
-                row=c.execute("SELECT private_json,bundle_digest FROM native_publications WHERE revision=?",(revision,)).fetchone()
+                row=c.execute("SELECT private_json,bundle_digest,pair_digest FROM native_publications WHERE revision=?",(revision,)).fetchone()
                 if row is None:raise ValueError("Missing publication during compaction")
-                if json.loads(row["private_json"]).get("format")==FORMAT:continue
-                raw=row["private_json"];stored=pack(c,raw,row["bundle_digest"])
-                c.execute("UPDATE native_publications SET private_json=? WHERE revision=?",(stored,revision))
+                bundle=unpack(c,row["private_json"],row["bundle_digest"])
+                if json.loads(row["private_json"]).get("format")!=FORMAT:
+                    raw=row["private_json"];stored=pack(c,raw,row["bundle_digest"])
+                    c.execute("UPDATE native_publications SET private_json=? WHERE revision=?",(stored,revision))
+                index_quality(c,bundle,revision,row["pair_digest"],row["bundle_digest"])
             c.commit()
             c.execute("VACUUM")
         result=audit(target)
