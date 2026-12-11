@@ -89,7 +89,17 @@ def impacts(session, *, scope, limit=4):
                 expected="traveling" if route.open else "blocked"
                 if trip["status"]!=expected:
                     raise ValueError("Native formation travel did not obey political order")
-                formations.append({"formation":trip["formation"],"status":trip["status"]})
+                # An aggregate formation carries original conserved stocks.
+                # A political border order cannot mint or destroy soldiers.
+                native_holdings=res.ledger.holdings(
+                    "formation-transit:"+trip["formation"])
+                if native_holdings!=trip["holdings"]:
+                    raise ValueError("Native formation personnel and supplies diverged")
+                formations.append({"formation":trip["formation"],
+                    "status":trip["status"],
+                    "personnel_fit":native_holdings.get("personnel_fit",0),
+                    "food":native_holdings.get("food",0),
+                    "equipment":native_holdings.get("equipment",0)})
             # These existing native links identify cargo that could be
             # dispatched only if this route is open. Do not invent a
             # shipment, food shortage, lost cargo or foregone revenue.
@@ -100,7 +110,11 @@ def impacts(session, *, scope, limit=4):
                 if (len(source)==3 and len(target)==3
                     and source[:2]==["site",origin]
                     and target[:2]==["site",destination]):
-                    linked.append({"name":link.name,"resource":link.resource})
+                    if link.source not in res.ledger.holders():
+                        raise ValueError("Native cargo link source no longer exists")
+                    linked.append({"name":link.name,"resource":link.resource,
+                        "source_stock":res.ledger.stock(link.source,link.resource),
+                        "dispatch_available":route.open})
             persons.sort(key=lambda i:i["actor"])
             formations.sort(key=lambda i:i["formation"])
             linked.sort(key=lambda i:i["name"])
