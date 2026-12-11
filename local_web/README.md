@@ -813,3 +813,91 @@ immutable bridge request при обновлении. Standalone benchmark вс�
 проверить ошибки и пригодность, после этого — проверяемая автономия,
 канон и установка. Не объявлять тестовую модель квалифицированной
 до просмотра отчётов и фактических выходов.
+
+
+## 0.13 — единая лаборатория моделей и приватное ревью (development)
+
+Все три CI 0.12 (668ab7ae) — success. Реальное качество моделей
+этим ещё не подтверждено.
+
+### Один запуск испытаний
+
+В среде Concordia с заранее установленными моделями:
+
+```powershell
+python -m scripts.saga_lab --out-dir "$HOME/edward-qualification/lab-1" --world-model "INSTALLED_WORLD_MODEL" --embedding-model "INSTALLED_EMBEDDING" --world-reviewer-model "INSTALLED_WORLD_REVIEWER" --planner-model "INSTALLED_PLANNER" --critic-model "INSTALLED_CRITIC" --preflight
+```
+
+Preflight только проверяет установленные артефакты и fingerprint, сообщает
+совпадение/различие digest между ролями. Не скачивает модели, не запускает
+генерацию, не создаёт отчёты. Удалите --preflight для фактического локального
+испытания. Одновременно не запускайте отдельный рабочий сайт с теми же
+моделями. Лаборатория выполняет последовательно:
+- 12 контрольных оценок production critic;
+- 6 планов source direction на утверждённых authored sources;
+- 4 реальные одноходовые симуляции Concordia на frontier fixture с
+  отдельным world reviewer;
+- опционально 6 Astra draft и последующая оценка critic. Astra требует
+  явных --astra-bridge с отдельным тестовым каталогом и --allow-credit-use.
+  Ни канон, ни live DB не открываются.
+
+В каталог вне checkout сохраняются immutable manifest (fingerprint
+моделей, fixture и хеши выбранных файлов диагностического кода), отдельные
+записи этапов и summary-*.json. Ошибки, пропуски и незавершённые вызовы
+видны в отчёте. Повторный запуск с тем же каталогом сохраняет результаты
+и не повторяет прерванный локальный вызов. Для нового независимого
+испытания или изменённого кода/модели нужен новый каталог. Файловый мост
+Astra использует один неизменяемый запрос на тот же source+plan+prompt;
+новый lab-каталог сам по себе не означает новый ответ Astra. В отчёте
+отмечается initial_bridge_state и independent_new_request. Pending
+останавливает последующие Astra submissions до следующего явного
+запуска. elapsed_since_first_poll не является точным временем инференса.
+Разные model digests сами по себе не доказывают независимость суждений.
+Все результаты остаются qualified=false до содержательной проверки.
+
+При нестандартном loopback OLLAMA_HOST из окружения рабочие дочерние
+процессы теперь сохраняют тот же проверенный адрес; remote endpoint
+отклоняется, unrelated environment не наследуется.
+
+### Один приватный пакет для проверки текущего хода
+
+В новой strict quality репетиции с world/planner/critic workers:
+
+```powershell
+python -m local_web.review_console --data "$HOME/.edward-directed" status
+```
+
+```powershell
+python -m local_web.review_console --data "$HOME/.edward-directed" export --request "UUID" --out "$HOME/review-world.json"
+```
+
+В зависимости от текущего gate экспортируется точная world proposal
+(полный candidate и base, coverage), planning proposal (personal evidence
+и draft) либо passed narrative proposal (brief, draft, report и plan).
+Пакет приватный, никогда не доступен через browser. Проверить его
+содержательно. Если есть пропущенные части мира, открыть полный
+candidate и base. Не утверждать только на основании model pass.
+
+```powershell
+python -m local_web.review_console --data "$HOME/.edward-directed" accept --file "$HOME/review-world.json" --attest-reviewed --evidence "ACTUAL_REVIEW_PERFORMED"
+```
+
+Для planning gate добавить --critic-model с установленной моделью.
+Для final narrative gate выполнить ту же команду в исходном окружении
+Talemate, которое требуется существующему native_quality publish;
+CLI Scene runtime пока не квалифицирован на пользовательском ПК.
+Каждый переход требует нового соответствующего export и осознанной
+аттестации. Консоль проверяет идентичность пакета с текущим состоянием,
+дополнительно привязывает candidate/report/brief/draft hashes при
+acceptance, повторно использует существующие native validators и
+не превращает модельный verdict в доверенную публикацию без проверки.
+Отказ, repair/retry и ручная корректировка остаются прежними путями.
+Это сокращение технической ручной работы, не автоматический режиссёр.
+
+CI: 0.13 lab regressions a9c8e3f2 — Engine success; усиление привязки
+acceptance b953a237 — Engine/browser/native success. Расширенный
+native smoke и review_console regressions запущены; последний
+результат проверять перед продолжением. Следующая точка —
+реальные измерения и содержательная проверка результатов, затем
+автономное решение и перенос канона. На ПК пользователя ничего
+не запускалось.
