@@ -52,6 +52,8 @@ def _plan(context,repair=None,source_plan=None,style_version=1):
         "они будут вставлены отдельно. Верни строго JSON {\"blocks\":[{\"id\":1,\"text\":\"текст\"}]}, "
         "ровно по одному блоку для каждого rewrite_only_ids в указанном порядке.\n"
         +json.dumps(payload,ensure_ascii=False,separators=(",",":")))
+    if t["action"] is None:
+        prompt+="\nЭто самостоятельное событие мира. chosen_action=null: Эд не выбирал действия, не описывай его выдуманную реакцию или реплику. Остановись на последнем подтверждённом событии."
     if source_plan is not None:
         from local_web.source_direction import narrator_hints
         prompt+="\nРедакторские акценты относятся только к проверенным источникам, не являются новыми фактами:\n"+json.dumps(narrator_hints(context,source_plan),ensure_ascii=False,separators=(",",":"))
