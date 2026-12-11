@@ -4,7 +4,7 @@ Review native journal and authoritative domain deltas, not the narrator's
 rendering. A model proposal never approves the whole native checkpoint:
 unprojected agent components and first-turn baseline require trusted review.
 """
-from core.turns import digest
+from core.turns import digest,canonical_json
 from integrations.adventure_turn_review import validate_candidate,_native_ledger
 from integrations.adventure_talemate_checkpoint import native_journal,validate_session,match_journal_extension
 from integrations.adventure_talemate_scene import _entry
@@ -62,13 +62,41 @@ def evidence(candidate,base):
     return {"packet":packet,"hash":digest(packet)}
 
 
+def projection(material):
+    """Bound the model input without cutting event text or claiming full review.
+
+    The complete evidence remains reproducible locally. Oversized sections
+    are explicitly listed with their digests, not summarized by a model.
+    The trusted reviewer still needs the entire candidate. A missing field
+    cannot be cited as if the model saw its contents.
+    """
+    p=material["packet"]
+    projected={k:v for k,v in p.items() if k!="sections"}
+    projected["sections"]={}
+    projected["omitted_sections"]={}
+    # Reserve space for the rules, full journal, visibility sources and
+    # coverage metadata. Never silently truncate those event sources.
+    for key,value in sorted(p["sections"].items(),
+            key=lambda item:(not item[0].startswith(("ledger.player","checkpoint.physical","checkpoint.resources")),item[0])):
+        raw=canonical_json(value)
+        if len(raw)<=16000:
+            projected["sections"][key]=value
+            if len(canonical_json(projected))<=100000:continue
+            del projected["sections"][key]
+        projected["omitted_sections"][key]={"hash":digest(value),"characters":len(raw)}
+    if len(canonical_json(projected))>110000:
+        raise ValueError("World journal and coverage exceed local review budget")
+    return projected
+
+
 def validate_report(material,response):
     p=material["packet"]
     if digest(p)!=material["hash"]:raise ValueError("Changed world review material")
     if (not isinstance(response,dict) or set(response)!={"evidence_hash","criteria","visibility"}
         or response["evidence_hash"]!=material["hash"]):
         raise ValueError("World review belongs to another candidate")
-    refs={"journal:"+str(e["id"]) for e in p["journal"]}|set(p["sections"])|{"action","boundary","coverage"}
+    projected=projection(material)
+    refs={"journal:"+str(e["id"]) for e in p["journal"]}|set(projected["sections"])|{"action","boundary","coverage"}
     criteria=response["criteria"]
     if not isinstance(criteria,dict) or set(criteria)!=set(RULES):
         raise ValueError("All world criteria require explicit judgment")
@@ -99,7 +127,8 @@ def validate_report(material,response):
         if item["verdict"]=="uncertain":uncertain=True
     if seen!=set(selectable):raise ValueError("Omitted visibility judgment")
     packet={"scope":"synthetic","candidate_hash":p["candidate_hash"],"world_hash":p["world_hash"],
-        "base":p["base"],"evidence_hash":material["hash"],"response":response,
+        "base":p["base"],"evidence_hash":material["hash"],"projection_hash":digest(projected),
+        "omitted_sections":list(projected["omitted_sections"]),"response":response,
         "visible":sorted(visible,key=lambda x:x["id"]),"failed":sorted(failed),
         "status":"world_pass_proposal" if not failed and not uncertain and visible else "world_rejected",
         "publication_allowed":False,"world_changed":False,"requires_full_trusted_review":True}
@@ -109,11 +138,12 @@ def validate_report(material,response):
 def assess(candidate,base,*,model):
     from local_web.native_planner import model_json
     material=evidence(candidate,base)
+    projected=projection(material)
     response=model_json(model,
         "You are a separate LOCAL private reviewer of a speculative fantasy world turn, before narration. "
         "Check each rule against actual native journal and before/after state. NPC knowledge is not global truth. "
         "Do not infer perception from co-location, invent facts, or correct the world. "
-        "Report uncertain when evidence is insufficient. Agent internals and older history are NOT fully projected. "
+        "Report uncertain when evidence is insufficient. Agent internals, older history and explicitly omitted_sections are NOT fully projected. Do not cite omitted section contents. "
         "This is an advisory review of the supplied projection, never full checkpoint approval. "
         "Return exactly evidence_hash, criteria, visibility. Copy evidence_hash. "
         "criteria: each rule key maps to {verdict:pass/fail/uncertain,reason:15+ characters,refs:[exact evidence refs]}. "
@@ -121,5 +151,5 @@ def assess(candidate,base,*,model):
         "visibility: one {id,hash,verdict:visible/private/uncertain,reason,refs} per selectable entry. "
         "Include journal:ID in each item's refs. A location match or journal kind does not prove visibility. "
         "No narration, no approval, no tools. ",
-        {"evidence_hash":material["hash"],"evidence":material["packet"],"rules":RULES})
+        {"evidence_hash":material["hash"],"evidence":projected,"rules":RULES})
     return validate_report(material,response)
