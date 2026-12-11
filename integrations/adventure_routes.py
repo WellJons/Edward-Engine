@@ -139,7 +139,12 @@ class RouteBinding:
         if delta.get("new_exits"):
             raise RouteViolation("Unreviewed map change")
         facts=delta.get("world_facts")
-        if isinstance(facts,Mapping) and any(str(k).strip().casefold().startswith(("edward.offscreen.","edward.military.","edward.psychology.","edward.civilian.","edward.successor.")) for k in facts):
+        # All edward.* facts belong to authoritative integration receipts,
+        # not to a model-generated native action delta. This also protects
+        # macro treaty history, personal origins and regional crisis states
+        # added after the original political guard was introduced.
+        if isinstance(facts,Mapping) and any(
+                str(k).strip().casefold().startswith("edward.") for k in facts):
             raise RouteViolation("Reserved authority and causal facts require reviewed resolution")
         if self.physical is not None and delta.get("player_status"):
             raise RouteViolation("Physical state requires separately reviewed evidence")
