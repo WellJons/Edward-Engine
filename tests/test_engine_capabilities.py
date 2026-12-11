@@ -8,8 +8,8 @@ from providers.astra.client import ProviderPending
 class EngineCapabilityTests(unittest.TestCase):
     def test_exact_pinned_catalog_and_candidates(self):
         c=catalog()["packet"]
-        self.assertEqual(len(c["capabilities"]),20)
-        self.assertEqual(len({r["id"] for r in c["capabilities"]}),20)
+        self.assertEqual(len(c["capabilities"]),21)
+        self.assertEqual(len({r["id"] for r in c["capabilities"]}),21)
         self.assertTrue(all(r["adapter"] is None for r in c["capabilities"] if r["state"]=="candidate"))
         self.assertEqual(len(c["engines"]),2)
 
@@ -33,6 +33,18 @@ class EngineCapabilityTests(unittest.TestCase):
             self.assertEqual(r["status"],"existing_adapter")
             self.assertEqual(r["capability"]["adapter"],module)
             self.assertFalse(r["live_enabled"])
+
+    def test_native_character_creation_reuses_both_original_engines(self):
+        for ident, module in (
+            ("character-creator", "integrations.adventure_talemate_debut"),
+            ("frontier-resident", "integrations.adventure_frontier_casting"),
+        ):
+            brief=request("npc_creation",scope="synthetic")
+            result=resolve(brief,{"request_hash":brief["hash"],"choice":ident,
+                "reason":"The original native character mechanism is already adapted."})["packet"]
+            self.assertEqual("existing_adapter",result["status"])
+            self.assertEqual(module,result["capability"]["adapter"])
+            self.assertFalse(result["live_enabled"])
 
     def test_existing_adapter_is_selected_without_hot_activation(self):
         b=request("npc_memory",scope="synthetic")
