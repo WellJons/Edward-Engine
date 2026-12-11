@@ -371,7 +371,9 @@ function updateDirectorProgress(){
   const label={queued:"Запрос в очереди",proposing:"Расчёт мира",retry_proposal:"Повтор расчёта ожидает запуска",world_review:"Нужна проверка последствий",approved:"Мир проверен",drafting:"Подготовка повествования",narrative_review:d.quality_required?"Содержательная проверка сцены":"Нужна проверка текста и публикация",failed:"Обработка остановлена"}[stage]||"Ожидание";
   const detail={proposal_failed:"Расчёт не завершён",proposal_interrupted:"Расчёт прерван при перезапуске",draft_failed:"Черновик не получен",worker_configuration:"Конфигурация изменилась"}[job?.error_code];
   const health=d.worker?.state==="configuration_mismatch"?" · Конфигурация обработчика отличается":!d.worker?.online?" · Обработчик вне сети":"";
-  $("director-stage").textContent=label+(detail?" · "+detail:"")+health;
+  const quality=d.quality_job;
+  const qualityLabel=quality&&stage==="narrative_review"?({queued:"Критик в очереди",assessing:"Независимая проверка",rejected:"Сцена отклонена",repair_pending:"Исправление повествования",repaired:"Черновик исправлен, нужна повторная проверка",passed:"Критик завершил проверку; требуется утверждение",failed:"Проверка остановлена"}[quality.stage]||"Проверка") +" · попытка "+quality.attempt+"/3":null;
+  $("director-stage").textContent=(qualityLabel||label)+(detail?" · "+detail:"")+health;
   const phase={queued:-1,proposing:0,retry_proposal:0,world_review:1,approved:1,drafting:2,narrative_review:3,failed:-1}[stage]??-1;
   document.querySelectorAll(".director-steps span").forEach((node,i)=>{
     node.dataset.state=stage==="failed"?"stopped":i<phase?"done":i===phase?"active":"waiting";
