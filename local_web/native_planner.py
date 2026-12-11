@@ -5,7 +5,7 @@ from core.direction import validate_direction
 from core.continuity import validate_continuity
 from local_web.jobs import Jobs
 from local_web.store import Conflict
-from local_web.director_evidence import inventory,validate_inputs
+from local_web.director_evidence import inventory,validate_inputs,project_for_planner,validate_projected_inputs
 from local_web.native_quality import build_brief
 from integrations.adventure_narrative_context import export_context
 
@@ -41,7 +41,7 @@ def model_json(model,instruction,material):
 
 def propose(store,request,*,model):
     row,context,world,previous,evidence=snapshot(store,request)
-    p=evidence["packet"];draft=row["draft"]
+    p=project_for_planner(evidence);draft=row["draft"]
     inputs=model_json(model,
         "You are a private story director preparing a REVIEW PROPOSAL, not canon. "
         "Return exactly evidence_hash, witnesses, motifs. Copy evidence_hash. "
@@ -52,12 +52,13 @@ def propose(store,request,*,model):
         "prior source; fields actor, source_id (string), phenomenon, channel, lasting_change, visible_cue, boundary. "
         "Do not invent personal perception, voice, emotion or a relationship. Keep unknowns explicit. "
         "Motifs: array of {id,setup_event,payoff_event}; use prior and current event IDs only if payoff is earned. "
-        "Previously paid motifs need not recur. Do not select motives merely because a character is nearby.",
+        "Previously paid motifs need not recur. Do not select motives merely because a character is nearby. "
+        "History coverage is explicit; omitted history is unavailable, not nonexistent. Use only included source IDs.",
         {"evidence_hash":evidence["hash"],"evidence":p,"draft":draft})
     if set(inputs)!={"evidence_hash","witnesses","motifs"} or inputs.pop("evidence_hash")!=evidence["hash"]:
         raise ValueError("Planner inputs belong to another evidence inventory")
     if previous is None:inputs.update(previous_pressure=None,recent_modes=[])
-    validate_inputs(inputs,evidence)
+    validate_projected_inputs(inputs,evidence,p)
     brief=build_brief(context,world,inputs,previous=previous)
     plan=model_json(model,
         "Prepare a dramatic plan for the actual draft, not a new story. Return exactly brief_hash, draft_hash, direction, continuity. "
@@ -81,7 +82,7 @@ def propose(store,request,*,model):
     fresh=snapshot(store,request)
     if fresh[0]!=row or fresh[-1]!=evidence:raise Conflict("Scene changed during planning")
     packet={"scope":"synthetic","request":request,"evidence_hash":evidence["hash"],
-        "brief_hash":brief["hash"],"draft_hash":digest(draft),"inputs":inputs,"plan":plan,
+        "brief_hash":brief["hash"],"draft_hash":digest(draft),"projection_hash":digest(p),"inputs":inputs,"plan":plan,
         "status":"plan_proposal","publication_allowed":False,"world_changed":False}
     return {"packet":packet,"hash":digest(packet)}
 
@@ -97,7 +98,9 @@ def accept(store,request,proposal,*,profile):
         or p["publication_allowed"] is not False or p["world_changed"] is not False
         or p["evidence_hash"]!=evidence["hash"] or p["draft_hash"]!=digest(row["draft"])):
         raise Conflict("Planning proposal no longer matches pending scene")
-    inputs=validate_inputs(p["inputs"],evidence)
+    projection=project_for_planner(evidence)
+    if "projection_hash" in p and p["projection_hash"]!=digest(projection):raise ValueError("Changed planning history projection")
+    inputs=validate_projected_inputs(p["inputs"],evidence,projection) if "projection_hash" in p else validate_inputs(p["inputs"],evidence)
     if build_brief(context,world,inputs,previous=previous)["hash"]!=p["brief_hash"]:
         raise ValueError("Changed planning brief")
     return QualityQueue(store).enqueue(request,inputs,p["plan"],profile,
