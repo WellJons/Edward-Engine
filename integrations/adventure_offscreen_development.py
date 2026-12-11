@@ -1,0 +1,75 @@
+"""Offer personal Talemate progression from original resolved WARM outcomes.
+
+A remote intention is not a fact. Only a *fired* reviewed native warm storylet
+with its own offscreen_resolution record can be a personal experience. The
+original Talemate progression adapter proposes subjective changes afterward.
+No parallel psyche model, automatic conversion to beliefs or global gossip.
+"""
+from __future__ import annotations
+
+import json
+from core.turns import digest
+from integrations.adventure_talemate_scene import _entry
+
+
+def pending_sources(log, facts, actors, fired, *, limit=3):
+    """Pure bounded selection from original world receipts, newest first."""
+    if (type(limit) is not int or not 1<=limit<=8
+        or not isinstance(log,list) or not isinstance(facts,dict)
+        or not isinstance(actors,(set,frozenset))
+        or not isinstance(fired,dict)):
+        raise ValueError("Invalid native offscreen progression inputs")
+    processed=set()
+    for e in log:
+        if e.get("kind")=="psychology_review":
+            try:
+                r=json.loads(e["text"])
+            except (TypeError, ValueError, KeyError) as error:
+                raise ValueError("Invalid reviewed individual psychology record") from error
+            if (not isinstance(r,dict) or not isinstance(r.get("actor"),str)
+                or type(r.get("source_id")) is not int):
+                raise ValueError("Invalid reviewed individual psychology receipt")
+            processed.add((r["actor"],r["source_id"]))
+    options=[]
+    for e in reversed(log):
+        if e.get("kind")!="offscreen_resolution" or e.get("actor") not in actors:
+            continue
+        source=_entry(e)
+        try:
+            r=json.loads(source["text"])
+        except (ValueError,TypeError) as error:
+            raise ValueError("Malformed native offscreen resolution receipt") from error
+        if (not isinstance(r,dict) or not isinstance(r.get("beat"),str)
+            or not r["beat"].strip()
+            or type(r.get("minute")) is not int or r["minute"]<0
+            or not any(k in r and bool(r[k]) for k in (
+                "changes","transfer","shipment","political"))
+            or fired.get(r["beat"],0)<1):
+            raise ValueError("Personal source requires an actual resolved native storylet")
+        actor=source["actor"]
+        ident=source["id"]
+        key="edward.psychology.disposition."+digest({"actor":actor,"source":ident})
+        if key in facts or (actor,ident) in processed:
+            continue
+        options.append({"actor":actor,"source_id":ident,
+                        "source_hash":digest(source)})
+        if len(options)>=limit:
+            break
+    return options
+
+
+def opportunities(sim, *, scope, limit=3):
+    """Inspect actual original native roster and fire log, not planned beats."""
+    from examples.adventure.adventure_prefab import AdventureSimulation
+    from integrations.adventure_physical import deceased
+    if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
+        or sim.is_turn_busy() or type(limit) is not int or not 1<=limit<=8):
+        raise ValueError("Stopped synthetic native world required for offscreen development")
+    w=sim.ledger
+    with w.lock:
+        actors={r.name for r in w.all_npcs().values()
+            if r.name!=w.player_name and r.tier.value in ("hot","warm")
+            and not deceased(w,r.name)
+            and sim.roster.get_live_entity(r.name) is not None}
+        return pending_sources(w.get_narrative_log(),w.to_dict()["world_facts"],
+                               actors,w.story.fired,limit=limit)
