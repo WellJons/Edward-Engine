@@ -16,7 +16,7 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
     from talemate.knowledge.memory import audience_documents,audience_where
     from talemate.context import ActiveScene
     from talemate.util import count_tokens
-    from integrations.adventure_talemate_scene import checked_turn
+    from integrations.adventure_talemate_scene import checked_turn,action_text
     p=checked_turn(turn)
     viewer=p["viewer"]
     if scene.knowledge_eligibility!="perception" or set(scene.character_data)!={viewer}:
@@ -26,7 +26,7 @@ async def recall(scene,turn,*,workspace,embedding_function,max_tokens=768):
     if not scene.history:
         return []
     # Exact current reviewed cues; not a model's guesses or private world.
-    queries=list(dict.fromkeys([p["action"]["text"][:6000],
+    queries=list(dict.fromkeys([(action_text(p) or "")[:6000],
         *[e["text"][:6000] for e in p["consequences"][:3]]]))
     with chromadb.PersistentClient(path=str(workspace/"viewer-recall"),
             settings=Settings(anonymized_telemetry=False)) as db:

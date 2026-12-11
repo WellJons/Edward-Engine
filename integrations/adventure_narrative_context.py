@@ -29,9 +29,9 @@ def checked_context(envelope):
     p=envelope["packet"]
     if (not isinstance(p,dict) or set(p)!={"scope","turn","prior"}
         or p["scope"]!="synthetic" or not isinstance(p["prior"],list)
-        or len(p["prior"])>=MAX_SESSION_TURNS):
+        ):
         raise ValueError("Invalid bounded viewer narrative context")
-    _session_turns([*p["prior"],p["turn"]])
+    _session_turns([*p["prior"],p["turn"]],limit=None)
     return p
 
 
@@ -48,7 +48,7 @@ def populate_history(scene,prior):
     from talemate.knowledge.perspectives import set_source_perspectives
     if not prior:
         return
-    packets=_session_turns(prior)
+    packets=_session_turns(prior,limit=None)
     archive_reviewed_source(scene,prior[0],scope="synthetic")
     for i,p in enumerate(packets[1:],1):
         previous=packets[i-1]

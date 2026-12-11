@@ -11,9 +11,9 @@ import re
 from integrations.adventure_checkpoint import validate,_digest
 from integrations.adventure_talemate_checkpoint import (
     validate_session,_match_world,_match_session_world,archive_reviewed_source,
-    append_reviewed_source,pair_session_checkpoint,native_journal,match_journal_extension,MAX_SESSION_TURNS,
+    append_reviewed_source,pair_session_checkpoint,native_journal,match_journal_extension,MAX_SESSION_TURNS,next_segment,segment_turns,
 )
-from integrations.adventure_talemate_scene import _entry,_KINDS,_reviewed_log_turn
+from integrations.adventure_talemate_scene import _entry,_KINDS,_reviewed_log_turn,checked_turn
 from core.turns import digest
 
 RUN="integration-test-native-session"
@@ -43,7 +43,7 @@ def model_profile(world_packet):
     return p
 
 
-def stage(world,*,base,action,scope):
+def stage(world,*,base,action,scope,preparation=None):
     if scope!="synthetic" or not isinstance(action,str) or not action.strip() or len(action)>16000:
         raise ValueError("Expected explicit synthetic human action")
     previous=validate_session(base) if base is not None else None
@@ -51,8 +51,6 @@ def stage(world,*,base,action,scope):
     profile=model_profile(p)
     history=[t["packet"]["action"] for t in previous["turns"]] if previous else []
     revision=len(history)+1
-    if revision>MAX_SESSION_TURNS:
-        raise ValueError("Bounded diagnostic turn limit reached")
     if previous:
         old,old_log=ledger(previous["world"])
         if (p["player"]!=old["player"] or p["minute"]<old["minute"]
@@ -71,9 +69,15 @@ def stage(world,*,base,action,scope):
     choices=[_entry(e) for e in log if e["id"]>latest["id"] and e["kind"] in _KINDS]
     if not choices or len(choices)>32:
         raise ValueError("No bounded candidate consequences to review")
-    return _seal({"scope":scope,"base":base["sha256"] if base else None,
+    packet={"scope":scope,"base":base["sha256"] if base else None,
         "revision":revision,"world":world,"action":action,
-        "entries":[{"entry":e,"hash":digest(e)} for e in choices]})
+        "entries":[{"entry":e,"hash":digest(e)} for e in choices]}
+    if preparation is not None:
+        from integrations.adventure_preparation import verify_followup
+        if base is None:raise ValueError("Preparation requires an approved base")
+        verify_followup(base,preparation,world)
+        packet["preparation"]=preparation
+    return _seal(packet)
 
 
 def validate_candidate(candidate,base):
@@ -81,13 +85,14 @@ def validate_candidate(candidate,base):
         or _digest(candidate["packet"])!=candidate["sha256"]):
         raise ValueError("Candidate integrity mismatch")
     p=candidate["packet"]
-    expected=stage(p["world"],base=base,action=p["action"],scope=p["scope"])
+    expected=(stage_world_turn(p["world"],base=base,scope=p["scope"],preparation=p.get("preparation")) if p["action"] is None
+              else stage(p["world"],base=base,action=p["action"],scope=p["scope"],preparation=p.get("preparation")))
     if expected!=candidate:
         raise ValueError("Candidate does not match approved base or native journal")
     return p
 
 
-def approve(candidate,*,base,reviewed_hashes,world_hash,evidence,scope):
+def approve(candidate,*,base,reviewed_hashes,world_hash,evidence,scope,boundary=None):
     """Trusted director review; explicit entire world plus selected visible entries.
 
     The hash proves exact reviewed bytes, not semantic correctness. No claim
@@ -98,6 +103,14 @@ def approve(candidate,*,base,reviewed_hashes,world_hash,evidence,scope):
     p=validate_candidate(candidate,base)
     if world_hash!=p["world"]["sha256"]:
         raise ValueError("Entire candidate world must be explicitly reviewed")
+    if p["action"] is None:
+        raw=stage_autonomous(p["world"],base=base["packet"]["world"],scope=scope)
+        receipt=approve_autonomous(raw,base=base["packet"]["world"],world_hash=world_hash,
+            reviewed_hashes=reviewed_hashes,boundary=boundary,evidence=evidence,scope=scope)
+        turn=autonomous_source(raw,receipt,base=base,scope=scope)
+        return _seal({"scope":scope,"candidate":candidate["sha256"],"world":world_hash,
+                      "base":p["base"],"turn":turn,"evidence":evidence})
+    if boundary is not None:raise ValueError("Human turn cannot have an autonomous boundary")
     w,log=ledger(p["world"])
     a=[e for e in log if e["kind"]=="player_action"][-1]
     turn=_reviewed_log_turn(log,viewer=w["player"],minute=w["minute"],
@@ -105,7 +118,7 @@ def approve(candidate,*,base,reviewed_hashes,world_hash,evidence,scope):
         reviewed_hashes=reviewed_hashes,scope=scope)
     _match_world(p["world"],turn)
     previous=validate_session(base)["turns"] if base else []
-    _match_session_world(p["world"],[*previous,turn])
+    _match_session_world(p["world"],[*previous,turn],segmented=True)
     return _seal({"scope":scope,"candidate":candidate["sha256"],
                   "world":world_hash,"base":p["base"],"turn":turn,"evidence":evidence})
 
@@ -117,7 +130,7 @@ def validate_approval(candidate,approval,base):
     r=approval["packet"]
     selected={e["id"]:digest(e) for e in r["turn"]["packet"]["consequences"]}
     if approve(candidate,base=base,reviewed_hashes=selected,world_hash=r["world"],
-               evidence=r["evidence"],scope=r["scope"])!=approval:
+               evidence=r["evidence"],scope=r["scope"],boundary=r["turn"]["packet"].get("boundary"))!=approval:
         raise ValueError("Approval belongs to a different candidate")
     return r
 
@@ -131,15 +144,20 @@ def archive_candidate(scene,candidate,approval,*,base,scope):
     if scope!="synthetic":
         raise ValueError("Canonical archive not approved")
     r=validate_approval(candidate,approval,base)
-    w=candidate["packet"]["world"]
+    return _archive_turn(scene,candidate["packet"]["world"],r["turn"],base=base,scope=scope)
+
+
+def _archive_turn(scene,w,turn,*,base,scope):
     previous=validate_session(base)["turns"] if base else []
-    if previous:
+    segment,rollover=next_segment(base)
+    if previous and not rollover:
         if [m.id for m in scene.history]!=[m["id"] for m in base["packet"]["native_scene"]["history"]]:
             raise ValueError("Restored scene message identities differ from approved base")
-        append_reviewed_source(scene,previous,r["turn"],world_checkpoint=w,scope=scope)
+        active=segment_turns(previous,segment)
+        append_reviewed_source(scene,active,turn,world_checkpoint=w,scope=scope,all_turns=[*previous,turn] if segment else None)
     else:
-        archive_reviewed_source(scene,r["turn"],scope=scope)
-    return pair_session_checkpoint(w,[*previous,r["turn"]],scene,scope=scope)
+        archive_reviewed_source(scene,turn,scope=scope)
+    return pair_session_checkpoint(w,[*previous,turn],scene,scope=scope,segment=segment)
 
 
 def _native_ledger(packet):
@@ -368,3 +386,55 @@ def prepare_successor(world,*,successor,scope):
         "terminal_receipt":digest(death),"successor":successor,
         "successor_record":digest(npc),"successor_physical_profile":digest(physical),
         "minute":packet["minute"],"controller_migrated":False})
+
+
+def autonomous_source(candidate,approval,*,base,scope):
+    """Project one reviewed visible native world step into mixed source history.
+
+    Use the original autonomous validator, not a fictional human action.
+    Remote-only time passage and successor transitions need a distinct
+    archive contract; refuse them here rather than invent a visible event.
+    """
+    if scope!="synthetic" or base is None:raise ValueError("Approved synthetic base required")
+    old=validate_session(base)
+    previous=old["turns"][-1]["packet"]
+    if previous["action"] is None and previous["boundary"]!="continue_world":
+        raise ValueError("A player decision is due before another autonomous scene")
+    r=approval["packet"]
+    expected=approve_autonomous(candidate,base=old["world"],world_hash=r["world"],
+        reviewed_hashes={e["id"]:digest(e) for e in r["visible"]},boundary=r["boundary"],
+        evidence=r["evidence"],scope=scope)
+    if expected!=approval:raise ValueError("Changed autonomous approval")
+    if not r["visible"] or r["boundary"]=="successor_choice":
+        raise ValueError("No visible autonomous scene or successor transition")
+    p={"scope":scope,"run_id":old["turns"][-1]["packet"]["run_id"],"viewer":r["viewer"],
+        "minute":r["minute"],"revision":len(old["turns"])+1,"action":None,
+        "consequences":copy.deepcopy(r["visible"]),"boundary":r["boundary"]}
+    turn={"packet":p,"hash":digest(p)}
+    checked_turn(turn)
+    _match_session_world(candidate["packet"]["world"],[*old["turns"],turn],segmented=True)
+    return turn
+
+
+def archive_autonomous(scene,candidate,approval,*,base,scope):
+    turn=autonomous_source(candidate,approval,base=base,scope=scope)
+    return _archive_turn(scene,candidate["packet"]["world"],turn,base=base,scope=scope)
+
+
+def stage_world_turn(world,*,base,scope,preparation=None):
+    """Same publication candidate contract; null action is a typed world turn."""
+    if base is None or scope!="synthetic":raise ValueError("Approved synthetic base required")
+    old=validate_session(base)
+    last=old["turns"][-1]["packet"]
+    if last["action"] is None and last["boundary"]!="continue_world":
+        raise ValueError("Player decision is due")
+    raw=stage_autonomous(world,base=old["world"],scope=scope)["packet"]
+    if not raw["entries"]:raise ValueError("No visible native autonomous event to publish")
+    if _player_death(world["packet"]):raise ValueError("Successor transition needs specialized review")
+    packet={"scope":scope,"base":base["sha256"],"revision":len(old["turns"])+1,
+        "world":world,"action":None,"entries":raw["entries"]}
+    if preparation is not None:
+        from integrations.adventure_preparation import verify_followup
+        verify_followup(base,preparation,world)
+        packet["preparation"]=preparation
+    return _seal(packet)

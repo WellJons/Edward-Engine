@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 from core.turns import digest
+from integrations.adventure_talemate_scene import source_entries
 from core.direction import director_brief,validate_direction
 from core.continuity import continuity_brief,validate_continuity
 from integrations.adventure_narrative_context import checked_context
@@ -89,7 +90,7 @@ def prepare(context,*,witnesses,motifs,previous_pressure,recent_modes,turning_po
     c=checked_context(context)
     p=c["turn"]["packet"]
     earlier={str(e["id"]):e for t in c["prior"] for e in
-             [t["packet"]["action"],*t["packet"]["consequences"]]}
+             source_entries(t["packet"])}
     events=p["consequences"]
     if not isinstance(witnesses,list) or len(witnesses)>32 or not isinstance(motifs,list) or len(motifs)>32:
         raise ValueError("Explicit bounded witness and motif inputs required")
@@ -206,6 +207,9 @@ def review(context,brief,draft,*,direction,continuity,assessment,witness_perform
     if failed:
         return {"status":"rejected","failed":sorted(set(failed)),"draft_hash":digest(draft),
                 "brief_hash":brief["hash"],"world_changed":False}
+    turn=c["turn"]["packet"]
+    if turn["action"] is None and direction.get("stop_reason")!=("player_decision" if turn["boundary"]=="player_decision" else "natural_pause"):
+        raise ValueError("Narrative plan contradicts reviewed autonomous control boundary")
     directed=validate_direction(direction,b["direction"])
     prose="\n".join(x["text"] for x in draft["blocks"])
     performed=validate_continuity(continuity,b["continuity"],prose)
@@ -289,7 +293,7 @@ def propose_model_assessment(context,brief,draft,*,model,direction,continuity,sc
         evidence="Synthetic critic input validation only",scope=scope)
     validate_direction(direction,b["direction"])
     earlier={str(e["id"]):e for t in c["prior"] for e in
-             [t["packet"]["action"],*t["packet"]["consequences"]]}
+             source_entries(t["packet"])}
     needed={m["source_id"] for w in b["witnesses"] for m in w["presence_memory"]}
     needed.update(i for w in b["witnesses"] for i in w["personal_scenes"])
     needed.update(str(m["setup_event"]) for m in b["motifs"])

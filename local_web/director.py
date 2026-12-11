@@ -1,0 +1,127 @@
+"""Local operator interface for draft replies; never modifies canon."""
+import argparse
+import json
+from pathlib import Path
+from local_web.store import Store
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--data",type=Path,default=Path.home()/".edward-local")
+    sub=p.add_subparsers(dest="command",required=True)
+    sub.add_parser("pending")
+    sub.add_parser("native-enable")
+    sub.add_parser("native-status")
+    n=sub.add_parser("native-job-export");n.add_argument("--out",required=True,type=Path)
+    n=sub.add_parser("native-job-approve");n.add_argument("--request",required=True);n.add_argument("--world-hash",required=True);n.add_argument("--entry",action="append",required=True);n.add_argument("--evidence",required=True)
+    n=sub.add_parser("native-job-retry");n.add_argument("--request",required=True)
+    n=sub.add_parser("native-base");n.add_argument("--out",required=True,type=Path)
+    n=sub.add_parser("native-publish");n.add_argument("--request",required=True);n.add_argument("--file",required=True,type=Path)
+    n=sub.add_parser("native-astra-draft");n.add_argument("--request",required=True)
+    for key in ("candidate","approval","bridge","out"):n.add_argument("--"+key,required=True,type=Path)
+    sub.add_parser("world-status")
+    w=sub.add_parser("world-install");w.add_argument("--file",required=True,type=Path);w.add_argument("--expected",required=True,help="Current public reference digest, or none for first import")
+    b=sub.add_parser("backup"); b.add_argument("--out",type=Path,required=True)
+    r=sub.add_parser("reply")
+    r.add_argument("--request",required=True); r.add_argument("--file",type=Path,required=True)
+    a=p.parse_args()
+    if a.data.resolve().is_relative_to(Path(__file__).resolve().parents[1]): p.error("Data must be outside repository")
+    s=Store(a.data/"chat.sqlite3")
+    if a.command=="pending": print(json.dumps(s.page("chronicles")["active"],ensure_ascii=False))
+    elif a.command=="native-enable":
+        s.enable_native();print(json.dumps(s.native_status()))
+    elif a.command=="native-status":print(json.dumps(s.native_status()))
+    elif a.command=="native-job-export":
+        from local_web.jobs import Jobs,sealed
+        import os
+        if a.out.resolve().is_relative_to(Path(__file__).resolve().parents[1]):p.error("Use private output outside checkout")
+        job=Jobs(s).current()
+        if job is None:print("No pending native job.")
+        else:
+            raw=sealed(job).encode("utf-8")
+            a.out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+            fd=os.open(a.out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+            with os.fdopen(fd,"wb") as f:f.write(raw)
+            print("Private job exported.")
+    elif a.command=="native-job-approve":
+        from local_web.jobs import Jobs
+        from integrations.adventure_turn_review import approve
+        jobs=Jobs(s);row=jobs.current()
+        if not row or row["request_id"]!=a.request or row["stage"]!="world_review":p.error("Exact job awaiting world review required")
+        entries={}
+        for item in a.entry:
+            ident,sep,h=item.partition(":")
+            if not sep or not ident.isdecimal() or int(ident) in entries:p.error("Use unique ID:SHA256 entries")
+            entries[int(ident)]=h
+        receipt=approve(row["candidate"],base=s.native_base(),reviewed_hashes=entries,world_hash=a.world_hash,evidence=a.evidence,scope="synthetic")
+        jobs.approve(a.request,receipt)
+        print("World reviewed. Worker can prepare narrative draft.")
+    elif a.command=="native-job-retry":
+        from local_web.jobs import Jobs
+        Jobs(s).retry_proposal(a.request);print("Explicit local proposal retry queued.")
+    elif a.command=="native-base":
+        if a.out.resolve().is_relative_to(Path(__file__).resolve().parents[1]):p.error("Use private output outside repository")
+        base=s.native_base()
+        if base is None:print("No approved native base yet.")
+        else:
+            import os
+            raw=json.dumps(base,ensure_ascii=False,allow_nan=False).encode("utf-8")
+            a.out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+            fd=os.open(a.out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+            with os.fdopen(fd,"wb") as f:f.write(raw)
+            print("Private native base exported.")
+    elif a.command=="native-astra-draft":
+        root=Path(__file__).resolve().parents[1]
+        if any(v.resolve().is_relative_to(root) for v in (a.candidate,a.approval,a.bridge,a.out)) or a.out.exists():
+            p.error("Use private files/bridge and a new output outside the checkout")
+        base=s.native_base()
+        pending=s.page("chronicles")["active"]
+        if not pending or pending["request_id"]!=a.request or pending["status"]!="queued":p.error("Exact pending native request required")
+        candidate,approval=[json.loads(v.read_text(encoding="utf-8-sig")) for v in (a.candidate,a.approval)]
+        if candidate["packet"]["action"]!=pending["user_text"]:p.error("Candidate action differs from queued request")
+        if s.world_review_required():
+            from local_web.jobs import Jobs
+            row=Jobs(s).current()
+            if not row or row["request_id"]!=a.request or row["stage"] not in ("approved","drafting","narrative_review") or row["candidate"]!=candidate or row["approval"]!=approval:
+                p.error("Exact approved world job required before Astra")
+        from local_web.jobs import Jobs
+        job=Jobs(s).current()
+        exact=job and job["request_id"]==a.request and job["candidate"]==candidate and job["approval"]==approval
+        style=job["policy"].get("narrator_style",1) if exact and job["policy"] else 1
+        from local_web.astra_narrator import draft,draft_from_context
+        from local_web.source_direction import enabled,saved
+        from providers.astra.client import ProviderPending
+        try:
+            if enabled(s):
+                from local_web.jobs import Jobs
+                from integrations.adventure_narrative_context import export_context
+                row=Jobs(s).current()
+                if not row or row["request_id"]!=a.request or row["stage"] not in ("approved","drafting","narrative_review") or row["candidate"]!=candidate or row["approval"]!=approval:
+                    p.error("Exact approved source direction job required")
+                ctx=export_context(candidate,approval,base=base)
+                result=draft_from_context(ctx,bridge=a.bridge,source_plan=saved(s,a.request,ctx),style_version=style)
+            else:result=draft(candidate,approval,base=base,bridge=a.bridge,style_version=style)
+        except ProviderPending:
+            print("Astra request pending; repeat the same command to check, not resubmit.")
+            return
+        import os
+        a.out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        fd=os.open(a.out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,"w",encoding="utf-8") as f:json.dump(result,f,ensure_ascii=False,allow_nan=False)
+        print("Private narrative draft saved. Independent review required before publication.")
+    elif a.command=="native-publish":
+        if a.file.resolve().is_relative_to(Path(__file__).resolve().parents[1]):p.error("Use private reviewed bundle outside repository")
+        if a.file.stat().st_size>64*1024*1024:p.error("Bundle too large")
+        print(json.dumps(s.native_publish(a.request,json.loads(a.file.read_text(encoding="utf-8-sig")))))
+    elif a.command=="world-status":
+        world=s.world_reference()
+        print(json.dumps({"digest":world["digest"],"revision":world["reference"]["revision"]} if world else None))
+    elif a.command=="world-install":
+        if a.file.resolve().is_relative_to(Path(__file__).resolve().parents[1]):p.error("Use a reviewed private file outside repository")
+        world=s.install_world_reference(json.loads(a.file.read_text(encoding="utf-8-sig")),expected=None if a.expected=="none" else a.expected)
+        print(json.dumps({"digest":world["digest"],"revision":world["reference"]["revision"],"canonical":False}))
+    elif a.command=="backup":
+        if a.out.resolve().is_relative_to(Path(__file__).resolve().parents[1]): p.error("Backup must be outside repository")
+        print(s.backup(a.out))
+    else:
+        s.director_reply(a.request,a.file.read_text(encoding="utf-8-sig"))
+        print("Draft recorded; no canonical write.")
+if __name__=="__main__": main()

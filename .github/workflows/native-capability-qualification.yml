@@ -2,19 +2,37 @@ name: Optional native capability qualification
 on:
   workflow_dispatch:
   push:
-    branches: [integration/concordia-talemate]
+    branches: [main, feature/local-web]
     paths:
       - integrations/engine_capabilities.py
       - scripts/engine_capabilities.py
       - external-engines.lock.json
       - vendor/talemate
+      - vendor/concordia
       - .github/workflows/native-capability-qualification.yml
 permissions:
   contents: read
 jobs:
+  pinned-catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify every registered symbol in immutable upstream source
+        run: python -m scripts.engine_capabilities verify
   optional-talemate:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        feature: [character-progression, editor-checks, layered-history, audience-summaries, audience-index, native-rag, bounded-history, delivered-disclosure, scene-direction, state-reinforcement]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,9 +45,30 @@ jobs:
       - name: Install original pinned Talemate
         working-directory: vendor/talemate
         run: uv sync --locked --extra dev --python 3.12
-      - name: Qualify unused native character progression and editorial checks
+      - name: Qualify original capability independently
+        env:
+          FEATURE: ${{ matrix.feature }}
         run: |
-          python -m scripts.engine_capabilities qualify character-progression > "$RUNNER_TEMP/progression-capability.json"
-          python -m scripts.engine_capabilities qualify editor-checks > "$RUNNER_TEMP/editor-capability.json"
-          cat "$RUNNER_TEMP/progression-capability.json" "$RUNNER_TEMP/editor-capability.json"
-          python -c "import json,os,pathlib; p=pathlib.Path(os.environ['RUNNER_TEMP']); assert all(json.loads((p/(x+'-capability.json')).read_text())['packet']['status']=='upstream_tests_passed' for x in ('progression','editor'))"
+          python -m scripts.engine_capabilities qualify "$FEATURE" --timeout 300 > "$RUNNER_TEMP/capability.json"
+          cat "$RUNNER_TEMP/capability.json"
+          python -c "import json,os,pathlib; p=pathlib.Path(os.environ['RUNNER_TEMP']); assert json.loads((p/'capability.json').read_text())['packet']['status']=='upstream_tests_passed'"
+  optional-concordia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e ./vendor/concordia pytest pytest-xdist PyYAML
+      - name: Qualify original conditional storylets and geographic news
+        run: |
+          for feature in conditional-storylets local-news; do
+            python -m scripts.engine_capabilities qualify "$feature" --python "$(command -v python)" --timeout 300 > "$RUNNER_TEMP/$feature.json"
+            cat "$RUNNER_TEMP/$feature.json"
+          done
+          python -c "import json,os,pathlib; p=pathlib.Path(os.environ['RUNNER_TEMP']); assert all(json.loads((p/(x+'.json')).read_text())['packet']['status']=='upstream_tests_passed' for x in ('conditional-storylets','local-news'))"
+

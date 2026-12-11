@@ -1,0 +1,158 @@
+name: Native web publication
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, feature/local-web]
+    paths:
+      - 'local_web/native_*.py'
+      - 'local_web/quality_*.py'
+      - local_web/director_evidence.py
+      - local_web/planner_queue.py
+      - local_web/source_direction.py
+      - local_web/review_console.py
+      - scripts/native_session.py
+      - scripts/native_turn.py
+      - scripts/native_continuation_rehearsal.py
+      - scripts/native_mixed_restore.py
+      - tests/native_talemate_mixed_session.py
+      - tests/native_talemate_web_arcs.py
+      - tests/native_talemate_web_creator.py
+      - tests/native_talemate_web_development.py
+      - integrations/adventure_personal_followup.py
+      - scripts/native_development_followup.py
+      - integrations/adventure_talemate_creator.py
+      - integrations/adventure_preparation.py
+      - local_web/native_preparation.py
+      - scripts/native_creator_handoff.py
+      - local_web/native_arc_catalog.py
+      - integrations/adventure_talemate_arcs.py
+      - integrations/adventure_talemate_scene.py
+      - local_web/native_notice.py
+      - tests/native_talemate_web_notice.py
+      - integrations/adventure_talemate_knowledge.py
+      - integrations/adventure_agenda.py
+      - tests/test_native_continuation.py
+      - integrations/adventure_talemate_checkpoint.py
+      - integrations/adventure_turn_review.py
+      - integrations/adventure_narrative_context.py
+      - integrations/adventure_history_selection.py
+      - integrations/adventure_reviewed_summaries.py
+      - local_web/reviewed_summary_catalog.py
+      - tests/test_reviewed_summaries.py
+      - integrations/adventure_narrative_recall.py
+      - scripts/native_history_selection.py
+      - tests/test_native_history_selection.py
+      - local_web/archive_audit.py
+      - local_web/archive_storage.py
+      - tests/test_archive_storage.py
+      - tests/test_review_console.py
+      - 'local_web/world_review*.py'
+      - tests/test_world_review.py
+      - local_web/director.py
+      - tests/test_director_evidence.py
+      - local_web/astra_narrator.py
+      - local_web/launch.py
+      - 'integrations/adventure_scene_quality.py'
+      - 'core/direction.py'
+      - 'core/continuity.py'
+      - local_web/jobs.py
+      - local_web/store.py
+      - tests/native_talemate_session.py
+      - '.github/workflows/native-web-publication.yml'
+permissions:
+  contents: read
+jobs:
+  native-web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+      - name: Prepare pinned native Adventure
+        run: |
+          python scripts/external_engines.py prepare-adventure
+          python scripts/external_engines.py check-adventure
+          python -m pip install -e ./vendor/concordia PyYAML
+      - name: Record independent native Python path
+        run: echo "EDWARD_WEB_CONCORDIA_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+      - name: Actual two-turn native fixture
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_session_rehearsal --out "${{ runner.temp }}/turns.json"
+      - name: Install original pinned Talemate
+        working-directory: vendor/talemate
+        run: uv sync --locked --extra dev --python 3.12
+      - name: Native joint archive, approved prose and SQLite web publication
+        working-directory: vendor/talemate
+        env:
+          EDWARD_NATIVE_SESSION: "${{ runner.temp }}/turns.json"
+          EDWARD_TEST_WEB_PUBLICATION: '1'
+          EDWARD_SESSION_OUTPUT: "${{ runner.temp }}/paired.json"
+          EDWARD_CONTINUATION_DB: "${{ runner.temp }}/continuation.sqlite3"
+        run: |
+          cp ../../tests/native_talemate_scene.py tests/prompts/test_edward_native_scene.py
+          cp ../../tests/native_talemate_session.py tests/prompts/test_edward_native_session.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_native_session.py -k two_native_turns_and_cumulative_restore
+      - name: Resume approved native world independently
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_session_restore --input "${{ runner.temp }}/paired.json" --receipt "${{ runner.temp }}/receipt.json"
+      - name: Native world-only continuation from the actual published SQLite head
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_continuation_rehearsal --db "${{ runner.temp }}/continuation.sqlite3" --notice-out "${{ runner.temp }}/web-notice.json" --continuation-out "${{ runner.temp }}/reviewed-continuation.json"
+      - name: Recipient-only delivery from web continuation in original Talemate
+        working-directory: vendor/talemate
+        env:
+          EDWARD_WEB_NOTICE: "${{ runner.temp }}/web-notice.json"
+          EDWARD_SESSION_OUTPUT: "${{ runner.temp }}/paired.json"
+        run: |
+          cp ../../tests/native_talemate_web_notice.py tests/prompts/test_edward_web_notice.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_web_notice.py
+      - name: Native mixed source archive with real NPC-only episodes
+        working-directory: vendor/talemate
+        env:
+          EDWARD_SESSION_OUTPUT: "${{ runner.temp }}/paired.json"
+          EDWARD_CONTINUATION_OUT: "${{ runner.temp }}/reviewed-continuation.json"
+          EDWARD_CONTINUATION_DB: "${{ runner.temp }}/continuation.sqlite3"
+          EDWARD_MIXED_PAIR: "${{ runner.temp }}/mixed-pair.json"
+          EDWARD_DEVELOPMENT_PAIR: "${{ runner.temp }}/development-pair.json"
+        run: |
+          cp ../../tests/native_talemate_mixed_session.py tests/prompts/test_edward_mixed_session.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_mixed_session.py
+      - name: Resume actual human action from mixed native archive
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_mixed_restore --input "${{ runner.temp }}/mixed-pair.json" --out "${{ runner.temp }}/mixed-next.json"
+      - name: Native private conditional arc ledger and replay
+        working-directory: vendor/talemate
+        env:
+          EDWARD_CONTINUATION_DB: "${{ runner.temp }}/continuation.sqlite3"
+        run: |
+          cp ../../tests/native_talemate_web_arcs.py tests/prompts/test_edward_web_arcs.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_web_arcs.py
+      - name: Native unified character creation on reviewed source
+        working-directory: vendor/talemate
+        env:
+          EDWARD_SESSION_OUTPUT: "${{ runner.temp }}/paired.json"
+          EDWARD_CREATOR_OUT: "${{ runner.temp }}/creator-proposal.json"
+        run: |
+          cp ../../tests/native_talemate_web_creator.py tests/prompts/test_edward_web_creator.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_web_creator.py
+      - name: Restore private native NPC candidate and formative memory
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_creator_handoff --pair "${{ runner.temp }}/paired.json" --input "${{ runner.temp }}/creator-proposal.json" --out "${{ runner.temp }}/creator-world.json"
+      - name: Native private development from a reviewed autonomous episode
+        working-directory: vendor/talemate
+        env:
+          EDWARD_DEVELOPMENT_PAIR: "${{ runner.temp }}/development-pair.json"
+          EDWARD_DEVELOPMENT_OUT: "${{ runner.temp }}/development-proposal.json"
+        run: |
+          cp ../../tests/native_talemate_web_development.py tests/prompts/test_edward_web_development.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_web_development.py
+      - name: Native next world candidate retains personal development
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_development_followup --pair "${{ runner.temp }}/development-pair.json" --input "${{ runner.temp }}/development-proposal.json" --out "${{ runner.temp }}/development-followup.json"
+      - name: Prepared native character retained through ordinary strict web continuation
+        working-directory: vendor/talemate
+        env:
+          EDWARD_CONTINUATION_DB: "${{ runner.temp }}/continuation.sqlite3"
+          EDWARD_PREPARED_CREATOR: "${{ runner.temp }}/creator-proposal.json"
+        run: |
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_mixed_session.py -k typed_world_command_publication

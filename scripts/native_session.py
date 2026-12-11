@@ -27,6 +27,12 @@ ALLOWED_ENV={"PATH","SYSTEMROOT","WINDIR","COMSPEC","TEMP","TMP","TMPDIR",
 def worker_env(pythonpath,extra=None):
     env={k:v for k,v in os.environ.items() if k.upper() in ALLOWED_ENV}
     env.update(PYTHONUTF8="1",PYTHONHASHSEED="0",PYTHONPATH=str(pythonpath))
+    # Keep a deliberately configured loopback Ollama endpoint consistent
+    # between diagnostics and child workers. Never inherit remote URLs,
+    # credentials or unrelated environment variables.
+    if "OLLAMA_HOST" in os.environ:
+        from integrations.concordia_local import local_endpoint
+        env["OLLAMA_HOST"]=local_endpoint()
     if extra:
         env.update(extra)
     return env

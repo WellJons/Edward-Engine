@@ -101,6 +101,12 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     receipt=review_draft(second,draft,reviewed_hash=digest(draft),
                          evidence="fixture:reviewed exact prose",scope="synthetic")
     assert approved_readout(pair,receipt)["player_action"]==p["action"]["text"]
+    if os.getenv("EDWARD_TEST_WEB_PUBLICATION")=="1":
+        from local_web.native_smoke import verify_two_turn_publication
+        verify_two_turn_publication(first_candidate,first_approval,first_pair,candidate,approval,pair,receipt)
+    if os.getenv("EDWARD_WEB_CONCORDIA_PYTHON"):
+        from local_web.native_smoke import verify_worker_pipeline
+        await verify_worker_pipeline(persistence_scene_factory,os.environ["EDWARD_WEB_CONCORDIA_PYTHON"])
     with pytest.raises(ValueError):
         approved_readout(first_pair,receipt)
     context=export_context(candidate,approval,base=first_pair)
@@ -286,6 +292,61 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     assert any(s["entry_id"]==target["id"] for s in draft2["recalled_sources"]), (target,draft2["recalled_sources"])
     assert seen and all("The gate has a brass hinge." in prompt for prompt in seen)
     assert all("PRIVATE_ARCHIVE_FILLER" not in prompt and "REMOTE_PRIVATE_SESSION_478" not in prompt for prompt in seen)
+    # The same native selection now serves the source-only Astra route.
+    from integrations.adventure_history_selection import select,material,validate as validate_history
+    import tempfile
+    from local_web.astra_narrator import _plan
+    from local_web.source_direction import validate as validate_direction
+    with tempfile.TemporaryDirectory() as work:
+        native_scene=persistence_scene_factory()
+        native_scene.character_data={}
+        native_scene.project_name="diagnostic_selection"
+        selection=await select(context2,scene=native_scene,workspace=Path(work),
+                               embedding_function=CueEmbedding(),budget=2048)
+        m=material(context2,selection)
+        assert any(e["id"]==target["id"] for e in m["recalled"])
+        assert m["selected_sources"]<m["total_sources"]
+        assert target["id"] not in [e["id"] for e in m["recent"]]
+        plan={"context_hash":context2["hash"],"mode":"investigation",
+              "beats":[{"id":e["id"],"emphasis":"sensory"} for e in current["packet"]["consequences"]],
+              "history":selection}
+        assert validate_direction(context2,plan)==plan
+        prompt=_plan(context2,source_plan=plan,style_version=2)[-1]
+        assert target["text"] in prompt and "REMOTE_PRIVATE_SESSION_478" not in prompt
+        assert _plan(context2,source_plan=json.loads(json.dumps(plan)),style_version=2)[-1]==prompt
+        bad=copy.deepcopy(selection);bad["packet"]["recalled"][0]["hash"]="0"*64
+        bad["hash"]=digest(bad["packet"])
+        with pytest.raises(ValueError):validate_history(context2,bad)
+    # Reviewed summaries are not model-generated facts. Reuse the original
+    # native two-level audience graph and history selection on exact spans.
+    from integrations.adventure_reviewed_summaries import reviewed,validate as validate_catalog
+    from integrations.adventure_history_selection import select,material
+    kw={"reviewer":"fixture director","reason":"Fixture reviewed every exact source within the span.","attest":True}
+    left=reviewed(context2,1,12,text="The gate has a brass hinge. Routine weather and supply accounts.",**kw)
+    right=reviewed(context2,13,24,text="Routine weather and supply accounts were checked repeatedly.",**kw)
+    top=reviewed(context2,1,24,text="The gate has a brass hinge; routine accounts followed.",children=[left["hash"],right["hash"]],**kw)
+    catalog=[left,right,top]
+    assert len(validate_catalog(context2,catalog))==3
+    with tempfile.TemporaryDirectory() as work:
+        native_scene=persistence_scene_factory()
+        native_scene.character_data={}
+        native_scene.project_name="diagnostic_summary_selection"
+        selection=await select(context2,scene=native_scene,workspace=Path(work),
+                               summaries=catalog,budget=1800)
+        m=material(context2,selection)
+        assert selection["packet"]["method"]=="talemate-layered-v1"
+        assert selection["packet"]["summaries"],selection["packet"]
+        assert any(s["first"]==1 for s in m["summaries"])
+        assert any(e["id"]==prior[-1]["packet"]["consequences"][0]["id"] for e in m["recent"])
+        assert m["summaries"][0]["text"] in (left["packet"]["text"],top["packet"]["text"])
+        native_scene.character_data["Uninformed"]=Character(name="Uninformed")
+        ref=source_reference(native_scene,"summary","edward-reviewed-"+top["hash"],layer=1)
+        assert select_character_view(native_scene,ref,"Uninformed").status!="ready"
+        assert "PRIVATE_ARCHIVE_FILLER" not in json.dumps(m)
+        forged=copy.deepcopy(catalog);forged[0]["packet"]["viewer"]="Uninformed"
+        forged[0]["hash"]=digest(forged[0]["packet"])
+        with pytest.raises(ValueError):validate_catalog(context2,forged)
+        with pytest.raises(ValueError):validate_catalog(context2,[left,top])
     # Exercise the actual local embedding adapter, mocking only Ollama's
     # network boundary. Repeated inputs must not cause another inference.
     import ollama
@@ -313,6 +374,42 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     backend.digest="b"*64
     with pytest.raises(ValueError,match="artifact changed"):
         embed([texts[0]])
+    # Force rollover at one turn using the actual saved native worlds and
+    # original Talemate loader. No fabricated source or world snapshot.
+    with monkeypatch.context() as m:
+        import integrations.adventure_talemate_checkpoint as checkpoint
+        m.setattr(checkpoint,"MAX_SESSION_TURNS",1)
+        segment,rollover=checkpoint.next_segment(first_pair)
+        assert rollover and segment["previous_pair"]==first_pair["sha256"]
+        fresh_segment=persistence_scene_factory()
+        fresh_segment.knowledge_eligibility="perception"
+        fresh_segment.name="Segment 2"
+        fresh_segment.project_name="diagnostic_segment"
+        fresh_segment.character_data={viewer:Character(name=viewer,is_player=True)}
+        segmented=archive_candidate(fresh_segment,candidate,approval,base=first_pair,scope="synthetic")
+        assert segmented["packet"]["schema"]==3
+        assert segmented["packet"]["segment"]==segment
+        assert segmented["packet"]["turns"]==[first,second]
+        assert segmented["packet"]["world"]==pair["packet"]["world"]
+        assert len(segmented["packet"]["native_scene"]["history"])==1+len(second["packet"]["consequences"])
+        assert checkpoint.validate_segment_extension(segmented,first_pair)==segmented["packet"]
+        assert first_pair==first_before
+        restored_segment=persistence_scene_factory()
+        await restore_native_session(segmented,scene=restored_segment,scope="synthetic")
+        assert restored_segment.ts==second["packet"]["minute"]*60
+        assert [x.id for x in restored_segment.history]==[x.id for x in fresh_segment.history]
+        assert readout(segmented,context,brief,quality)["quality_reviewed"]
+        changed=copy.deepcopy(segmented);changed["packet"]["segment"]["previous_pair"]="a"*64
+        changed["sha256"]=_digest(changed["packet"])
+        with pytest.raises(ValueError):
+            checkpoint.validate_segment_extension(changed,first_pair)
+        changed=copy.deepcopy(segmented);changed["packet"]["segment"]["prefix_hash"]="a"*64
+        changed["sha256"]=_digest(changed["packet"])
+        with pytest.raises(ValueError):
+            validate_session(changed)
+        if os.getenv("EDWARD_TEST_WEB_PUBLICATION")=="1":
+            from local_web.native_smoke import verify_segment_publication
+            verify_segment_publication(first_candidate,first_approval,first_pair,candidate,approval,segmented)
     if os.getenv("EDWARD_SESSION_OUTPUT"):
         Path(os.environ["EDWARD_SESSION_OUTPUT"]).write_text(json.dumps(pair,allow_nan=False),encoding="utf-8")
 
@@ -389,3 +486,4 @@ async def test_native_narrator_retains_preceding_same_scene_without_future_leak(
     assert "Earlier in this same scene" in seen[1]
     assert "Earlier in this same scene" not in seen[0]
     assert p["action"]["text"] not in seen[1]
+
