@@ -11,11 +11,12 @@ from local_web.world import packet as world_packet
 def encode(value):
     return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False)
 
-def prepare_publication(bundle,*,base,action):
+def prepare_publication(bundle,*,base,action,previous=None):
     from integrations.adventure_turn_review import validate_approval
     from integrations.adventure_talemate_checkpoint import validate_session
     from integrations.adventure_talemate_scene import approved_readout
-    if not isinstance(bundle,dict) or set(bundle)!={"candidate","approval","pair","narrative","reference"}:
+    required={"candidate","approval","pair","narrative","reference"}
+    if not isinstance(bundle,dict) or not required<=set(bundle) or set(bundle)-required-{"quality"}:
         raise ValueError("Exact reviewed native publication bundle required")
     # All source material stays local, including private scene/agent memory.
     raw=encode(bundle)
@@ -29,7 +30,15 @@ def prepare_publication(bundle,*,base,action):
         or data["turns"]!=[*old,checked["turn"]]
         or candidate["packet"]["action"]!=action):
         raise ValueError("Native publication does not match the exact queued action and prior save")
-    readout=approved_readout(pair,bundle["narrative"])
+    if previous is not None and "quality" in previous and "quality" not in bundle:
+        raise ValueError("Cannot downgrade established saga quality chain")
+    if "quality" in bundle:
+        from local_web.native_quality import validate_quality
+        if previous is not None and previous["pair"]!=base:
+            raise ValueError("Quality predecessor differs from native base")
+        readout=validate_quality(bundle,base=base,previous=previous)
+    else:
+        readout=approved_readout(pair,bundle["narrative"])
     if readout["player_action"]!=action or readout["scope"]!="synthetic":
         raise ValueError("Narrative readout differs from queued human action")
     ref=bundle["reference"]
