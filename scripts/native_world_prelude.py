@@ -22,7 +22,7 @@ KIND="remote_initiative"
 
 
 def _file(root,req,kind):
-    if kind not in ("world-candidate","world-approval"):
+    if kind not in ("world-candidate","world-approval","world-rejection"):
         raise ValueError("Invalid native world stage")
     return store._safe_root(root)/"pending"/(store.request_id(req)+"."+kind+".json")
 
@@ -106,11 +106,24 @@ def _verify(root,req,*,required):
     head=_head(root)
     raw=_read(root,req,"world-candidate")
     approval=_read(root,req,"world-approval")
+    rejection=_read(root,req,"world-rejection")
     if raw is None:
-        if required or approval is not None:
+        if required or approval is not None or rejection is not None:
             raise ValueError("No matching remote world stage")
         return None
     staged=_candidate(raw,head,req)
+    if rejection is not None:
+        packet={"schema":1,"scope":"synthetic","request":req,
+                "candidate_hash":raw["sha256"],"base_commit":head["commit"],
+                "decision":"reject","evidence":rejection.get("evidence")}
+        if (approval is not None or not isinstance(rejection,dict)
+            or set(rejection)!=set(packet)|{"sha256"}
+            or any(rejection.get(k)!=v for k,v in packet.items())
+            or rejection.get("sha256")!=digest(packet)):
+            raise ValueError("Changed or conflicting autonomous world rejection")
+        if required:
+            raise ValueError("Independently rejected remote step cannot be approved")
+        return None
     if approval is None:
         # Never quietly ignore a previously staged autonomous event and
         # replay the next human turn against the earlier world. A pending
@@ -166,6 +179,8 @@ def stage(root,req,choice,*,reviewer):
             raise ValueError("Request already committed")
         if store.read_pending(directory,req,"candidate") is not None:
             raise ValueError("Human turn already proposed for this request")
+        if _read(directory,req,"world-rejection") is not None:
+            raise ValueError("This remote request was already independently rejected")
         prior=_read(directory,req,"world-candidate")
         if prior is not None:
             if prior["choice"]!=choice:
@@ -238,6 +253,8 @@ def review(root,req,*,world_hash,evidence):
         raw=_read(directory,req,"world-candidate")
         if raw is None:
             raise ValueError("Remote world stage must precede review")
+        if _read(directory,req,"world-rejection") is not None:
+            raise ValueError("Rejected remote world cannot be approved later")
         staged=_candidate(raw,head,req)
         if staged["packet"]["world"]["sha256"]!=world_hash:
             raise ValueError("Reviewed world differs from native remote candidate")
@@ -257,4 +274,37 @@ def review(root,req,*,world_hash,evidence):
         _verify(directory,req,required=True)
         return {"scope":"synthetic","status":"reviewed_remote_world_ready",
                 "request":req,"world_sha256":world_hash,
+                "publication_allowed":False}
+
+def reject(root,req,*,evidence):
+    """Independently reject a staged NPC step; next real Ed action uses HEAD.
+
+    Rejection is an immutable causally bound decision, not a deletion of
+    historical evidence. No world mutation and no Astra notification.
+    """
+    req=store.request_id(req)
+    if not isinstance(evidence,str) or not 25<=len(evidence.strip())<=2000:
+        raise ValueError("Independent reason for rejecting the exact native result required")
+    with store.locked(root) as directory:
+        head,_=_old_world(directory)
+        raw=_read(directory,req,"world-candidate")
+        if raw is None:
+            raise ValueError("No staged NPC step to reject")
+        _candidate(raw,head,req)
+        if _read(directory,req,"world-approval") is not None:
+            raise ValueError("Cannot reject an already approved NPC step")
+        packet={"schema":1,"scope":"synthetic","request":req,
+                "candidate_hash":raw["sha256"],"base_commit":head["commit"],
+                "decision":"reject","evidence":evidence}
+        record={**packet,"sha256":digest(packet)}
+        prior=_read(directory,req,"world-rejection")
+        if prior is not None and prior!=record:
+            raise ValueError("Cannot silently change an independently rejected NPC step")
+        if prior is None:
+            store._atomic_json(_file(directory,req,"world-rejection"),
+                               record,immutable=True)
+        if verified(directory,req) is not None:
+            raise ValueError("Rejected remote step unexpectedly changes player world")
+        return {"scope":"synthetic","status":"remote_world_rejected",
+                "request":req,"candidate_hash":raw["sha256"],
                 "publication_allowed":False}
