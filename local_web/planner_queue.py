@@ -1,7 +1,8 @@
 """Durable opt-in local planner; one automatic proposal per exact draft.
 
-Plans remain proposals until trusted acceptance. No automatic world or
-narrative approval. Interrupted inference is never silently repeated.
+Plans remain proposals until trusted acceptance or explicit synthetic
+opt-in to validated critic enqueue. No automatic world or narrative
+approval. Interrupted inference is never silently repeated.
 """
 import json
 from core.turns import digest
@@ -73,7 +74,7 @@ class PlannerQueue:
             if cur.rowcount!=1:raise Conflict("Planner task already completed")
 
 
-def tick(store,profile,*,model_factory,history_selector=None):
+def tick(store,profile,*,model_factory,history_selector=None,auto_plan_profile=None):
     from local_web.native_planner import propose
     from local_web.quality_queue import QualityQueue
     if not store.quality_required():raise Conflict("Strict quality rehearsal required")
@@ -92,6 +93,14 @@ def tick(store,profile,*,model_factory,history_selector=None):
             if old["stage"]=="planning":
                 queue.finish(req,h,"failed")
                 return "failed"
+            if old["stage"]=="ready" and auto_plan_profile is not None:
+                # Explicit synthetic opt-in: the exact validated plan can
+                # enter the separate critic queue, but cannot approve prose.
+                from local_web.native_planner import accept
+                try:accept(store,req,old["proposal"],profile=auto_plan_profile)
+                except Conflict:raise
+                except (ValueError,TypeError,KeyError):return "plan_review_required"
+                return "critic_queued"
             return old["stage"]
         if not queue.begin(req,h,profile):return "changed"
         try:
@@ -115,6 +124,7 @@ def main():
     p.add_argument("--data",type=Path,required=True)
     p.add_argument("--model",required=True)
     p.add_argument("--once",action="store_true")
+    p.add_argument("--auto-plan-critic",help="Explicit synthetic opt-in: enqueue structurally validated plans for this installed critic")
     p.add_argument("--history-python",type=Path)
     p.add_argument("--history-embedding")
     p.add_argument("--history-layered",action="store_true")
@@ -134,6 +144,7 @@ def main():
         return select_history(ctx,config,summaries=catalog)
     selector=select_configured if config else None
     profile=installed_profile(args.model,args.model)
+    auto_plan_profile=installed_profile(args.auto_plan_critic,args.auto_plan_critic) if args.auto_plan_critic else None
     from concordia.contrib.language_models.ollama.ollama_model import OllamaLanguageModel
     import ollama
     class Planner:
@@ -147,7 +158,7 @@ def main():
     with process_lock(args.data/"planner-worker.lock"):
         last=None
         while True:
-            status=tick(store,profile,model_factory=Planner,history_selector=selector)
+            status=tick(store,profile,model_factory=Planner,history_selector=selector,auto_plan_profile=auto_plan_profile)
             if status!=last:print(status,flush=True);last=status
             if args.once:return
             time.sleep(1)
