@@ -100,6 +100,8 @@ def saved(store,request,context):
     if row["context_hash"]!=context["hash"]:raise Conflict("Source direction belongs to another context")
     plan=validate(context,json.loads(row["plan"]))
     require_history(plan,config)
+    with store.db() as c:
+        require_catalog(c,plan)
     return plan
 
 def ready(c,request,approval):
@@ -108,7 +110,9 @@ def ready(c,request,approval):
     row=_row(c,request)
     if not row or row["stage"]!="ready" or row["approval_hash"]!=approval["sha256"]:
         raise Conflict("Exact source direction required before drafting")
-    require_history(json.loads(row["plan"]),_history_config(c))
+    plan=json.loads(row["plan"])
+    require_history(plan,_history_config(c))
+    require_catalog(c,plan)
 
 def tick(store,profile,*,model_factory,history_selector=None):
     job=Jobs(store).current()
@@ -147,6 +151,7 @@ def tick(store,profile,*,model_factory,history_selector=None):
             pending=_job(c)
             if not pending or pending["request_id"]!=req or pending["approval"]!=sealed(job["approval"]):
                 raise Conflict("Approved source changed during planning")
+            if stage=="ready":require_catalog(c,plan,exact=True)
             cur=c.execute("""UPDATE native_source_directions SET stage=?,plan=?,updated_at=?
                 WHERE request_id=? AND context_hash=? AND stage='planning'""",
                 (stage,sealed(plan) if plan is not None else None,now(),req,h))
@@ -178,6 +183,16 @@ def require_history(plan,config):
     method="talemate-"+("layered" if config.get("layered") else "perspective")+("-recall" if config["embedding"] else "")+"-v1"
     if not isinstance(plan.get("history"),dict) or plan["history"]["packet"]["method"]!=method:
         raise Conflict("Exact configured native history selection required")
+
+
+def require_catalog(c,plan,*,exact=False):
+    """Bind all selected summary receipts to the trusted append-only catalog."""
+    receipt=plan.get("history",{}).get("packet",{})
+    if "summary_catalog" not in receipt:return
+    from local_web.reviewed_summary_catalog import records
+    current=records(c);used=receipt["summary_catalog"]
+    if not isinstance(used,list) or (current if exact else current[:len(used)])!=used:
+        raise Conflict("Native history receipt differs from reviewed catalog")
 
 
 def configure_history(store,config):
