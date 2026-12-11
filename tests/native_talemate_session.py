@@ -292,6 +292,31 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     assert any(s["entry_id"]==target["id"] for s in draft2["recalled_sources"]), (target,draft2["recalled_sources"])
     assert seen and all("The gate has a brass hinge." in prompt for prompt in seen)
     assert all("PRIVATE_ARCHIVE_FILLER" not in prompt and "REMOTE_PRIVATE_SESSION_478" not in prompt for prompt in seen)
+    # The same native selection now serves the source-only Astra route.
+    from integrations.adventure_history_selection import select,material,validate as validate_history
+    import tempfile
+    from local_web.astra_narrator import _plan
+    from local_web.source_direction import validate as validate_direction
+    with tempfile.TemporaryDirectory() as work:
+        native_scene=persistence_scene_factory()
+        native_scene.character_data={}
+        native_scene.project_name="diagnostic_selection"
+        selection=await select(context2,scene=native_scene,workspace=Path(work),
+                               embedding_function=CueEmbedding(),budget=2048)
+        m=material(context2,selection)
+        assert any(e["id"]==target["id"] for e in m["recalled"])
+        assert m["selected_sources"]<m["total_sources"]
+        assert target["id"] not in [e["id"] for e in m["recent"]]
+        plan={"context_hash":context2["hash"],"mode":"investigation",
+              "beats":[{"id":e["id"],"emphasis":"sensory"} for e in current["packet"]["consequences"]],
+              "history":selection}
+        assert validate_direction(context2,plan)==plan
+        prompt=_plan(context2,source_plan=plan,style_version=2)[-1]
+        assert target["text"] in prompt and "REMOTE_PRIVATE_SESSION_478" not in prompt
+        assert _plan(context2,source_plan=json.loads(json.dumps(plan)),style_version=2)[-1]==prompt
+        bad=copy.deepcopy(selection);bad["packet"]["recalled"][0]["hash"]="0"*64
+        bad["hash"]=digest(bad["packet"])
+        with pytest.raises(ValueError):validate_history(context2,bad)
     # Exercise the actual local embedding adapter, mocking only Ollama's
     # network boundary. Repeated inputs must not cause another inference.
     import ollama
