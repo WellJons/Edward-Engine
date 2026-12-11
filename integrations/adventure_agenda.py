@@ -159,6 +159,20 @@ def discover(base,*,boundary,scope,factory=None):
                 for item in political_opportunities(sim,scope=scope):
                     options.append(_option("native_political_initiative",{
                         "actor":item["actor"],"offers_hash":item["offers_hash"]}))
+                # Actual local market choices: only original native
+                # transfers and shipments with present stock/route capacity.
+                # Independent actor may still refuse the proposed exchange.
+                from integrations.adventure_economic_initiative import opportunities as economic_opportunities
+                for item in economic_opportunities(sim,scope=scope):
+                    options.append(_option("native_economic_initiative",{
+                        "actor":item["actor"],"offers_hash":item["offers_hash"]}))
+                # Real political road closures have already paused native
+                # travelers and formation routes. Review their material
+                # effects without inventing lost cargo or casualties.
+                from integrations.adventure_political_fallout import impacts as route_impacts
+                for event in route_impacts(session,scope=scope):
+                    options.append(_option("native_road_impact_review",{
+                        "source_id":event["source_id"],"source_hash":event["source_hash"]}))
                 # The original roster owns HOT/WARM activation and the
                 # native tick owns age. A local actor without an immediate
                 # personally salient cue must not starve remote citizens.
@@ -221,7 +235,8 @@ def discover(base,*,boundary,scope,factory=None):
                 # a large backlog of private receipts. The native actor
                 # still chooses their own action, not the agenda ranking.
                 protected={"local_initiative","remote_initiative",
-                           "native_political_initiative","native_journey_arrival"}
+                           "native_political_initiative","native_economic_initiative",
+                           "native_journey_arrival"}
                 options=options[:15]+[x for x in options[15:]
                     if x["kind"] in protected][:16]
                 options=list({x["id"]:x for x in options}.values())
@@ -250,6 +265,8 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     from integrations.adventure_world_clock import stage as stage_timed
     from integrations.adventure_journey_arrivals import stage as stage_journey
     from integrations.adventure_political_initiative import stage as stage_politics
+    from integrations.adventure_economic_initiative import stage as stage_economy
+    from integrations.adventure_political_fallout import stage as stage_fallout
     from integrations.adventure_turn_review import advance_world_step,stage_autonomous
     from scripts.native_session_rehearsal import snapshot,close
     if scope!="synthetic" or not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>256:
@@ -307,6 +324,12 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     elif kind=="native_political_initiative":
         result=stage_politics(base,actor=args["actor"],offers_hash=args["offers_hash"],
             reviewer=reviewer,scope=scope,factory=factory)
+    elif kind=="native_economic_initiative":
+        result=stage_economy(base,actor=args["actor"],offers_hash=args["offers_hash"],
+            reviewer=reviewer,scope=scope,factory=factory)
+    elif kind=="native_road_impact_review":
+        result=stage_fallout(base,source_id=args["source_id"],
+            source_hash=args["source_hash"],reviewer=reviewer,scope=scope,factory=factory)
     elif kind in ("local_initiative","remote_initiative"):
         session=_session(base,factory)
         try:
@@ -457,7 +480,8 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
         elif d!="accept":
             raise ValueError("No-development decision requires a personal opportunity")
         elif kind in ("formation_arrival","regional_crisis_review",
-                       "native_macro_treaty_review","frontier_expansion"):
+                       "native_macro_treaty_review","frontier_expansion",
+                       "native_road_impact_review"):
             if decision["visible"]:
                 raise ValueError("Private offscreen review cannot assert player observations")
             world=payload["packet"]["world"]
@@ -465,12 +489,13 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             approval_record=payload
         else:
             if kind in ("remote_initiative","native_timed_boundary",
-                        "native_journey_arrival","native_political_initiative") and decision["visible"]:
+                        "native_journey_arrival","native_political_initiative",
+                        "native_economic_initiative") and decision["visible"]:
                 raise ValueError("Remote NPC events do not directly become player knowledge")
             auto=(payload["packet"]["candidate"]
                   if kind in ("commander_initiative","regional_report_response",
                               "native_timed_boundary","native_journey_arrival",
-                              "native_political_initiative")
+                              "native_political_initiative","native_economic_initiative")
                   else payload["candidate"])
             world=auto["packet"]["world"]
             approved=approve_autonomous(auto,base=current,world_hash=world["sha256"],
@@ -496,7 +521,7 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             if kind in ("commander_initiative","local_initiative",
                         "remote_initiative","regional_report_response",
                         "native_timed_boundary","native_journey_arrival",
-                        "native_political_initiative"):
+                        "native_political_initiative","native_economic_initiative"):
                 count=len(approved["packet"]["visible"])
                 if count:
                     del visible[-count:]
