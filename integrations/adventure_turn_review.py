@@ -11,7 +11,7 @@ import re
 from integrations.adventure_checkpoint import validate,_digest
 from integrations.adventure_talemate_checkpoint import (
     validate_session,_match_world,_match_session_world,archive_reviewed_source,
-    append_reviewed_source,pair_session_checkpoint,native_journal,match_journal_extension,MAX_SESSION_TURNS,
+    append_reviewed_source,pair_session_checkpoint,native_journal,match_journal_extension,MAX_SESSION_TURNS,next_segment,segment_turns,
 )
 from integrations.adventure_talemate_scene import _entry,_KINDS,_reviewed_log_turn
 from core.turns import digest
@@ -51,8 +51,6 @@ def stage(world,*,base,action,scope):
     profile=model_profile(p)
     history=[t["packet"]["action"] for t in previous["turns"]] if previous else []
     revision=len(history)+1
-    if revision>MAX_SESSION_TURNS:
-        raise ValueError("Bounded diagnostic turn limit reached")
     if previous:
         old,old_log=ledger(previous["world"])
         if (p["player"]!=old["player"] or p["minute"]<old["minute"]
@@ -105,7 +103,7 @@ def approve(candidate,*,base,reviewed_hashes,world_hash,evidence,scope):
         reviewed_hashes=reviewed_hashes,scope=scope)
     _match_world(p["world"],turn)
     previous=validate_session(base)["turns"] if base else []
-    _match_session_world(p["world"],[*previous,turn])
+    _match_session_world(p["world"],[*previous,turn],segmented=True)
     return _seal({"scope":scope,"candidate":candidate["sha256"],
                   "world":world_hash,"base":p["base"],"turn":turn,"evidence":evidence})
 
@@ -133,13 +131,15 @@ def archive_candidate(scene,candidate,approval,*,base,scope):
     r=validate_approval(candidate,approval,base)
     w=candidate["packet"]["world"]
     previous=validate_session(base)["turns"] if base else []
-    if previous:
+    segment,rollover=next_segment(base)
+    if previous and not rollover:
         if [m.id for m in scene.history]!=[m["id"] for m in base["packet"]["native_scene"]["history"]]:
             raise ValueError("Restored scene message identities differ from approved base")
-        append_reviewed_source(scene,previous,r["turn"],world_checkpoint=w,scope=scope)
+        active=segment_turns(previous,segment)
+        append_reviewed_source(scene,active,r["turn"],world_checkpoint=w,scope=scope,all_turns=[*previous,r["turn"]] if segment else None)
     else:
         archive_reviewed_source(scene,r["turn"],scope=scope)
-    return pair_session_checkpoint(w,[*previous,r["turn"]],scene,scope=scope)
+    return pair_session_checkpoint(w,[*previous,r["turn"]],scene,scope=scope,segment=segment)
 
 
 def _native_ledger(packet):
