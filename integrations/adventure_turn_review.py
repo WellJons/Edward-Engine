@@ -79,13 +79,14 @@ def validate_candidate(candidate,base):
         or _digest(candidate["packet"])!=candidate["sha256"]):
         raise ValueError("Candidate integrity mismatch")
     p=candidate["packet"]
-    expected=stage(p["world"],base=base,action=p["action"],scope=p["scope"])
+    expected=(stage_world_turn(p["world"],base=base,scope=p["scope"]) if p["action"] is None
+              else stage(p["world"],base=base,action=p["action"],scope=p["scope"]))
     if expected!=candidate:
         raise ValueError("Candidate does not match approved base or native journal")
     return p
 
 
-def approve(candidate,*,base,reviewed_hashes,world_hash,evidence,scope):
+def approve(candidate,*,base,reviewed_hashes,world_hash,evidence,scope,boundary=None):
     """Trusted director review; explicit entire world plus selected visible entries.
 
     The hash proves exact reviewed bytes, not semantic correctness. No claim
@@ -96,6 +97,14 @@ def approve(candidate,*,base,reviewed_hashes,world_hash,evidence,scope):
     p=validate_candidate(candidate,base)
     if world_hash!=p["world"]["sha256"]:
         raise ValueError("Entire candidate world must be explicitly reviewed")
+    if p["action"] is None:
+        raw=stage_autonomous(p["world"],base=base["packet"]["world"],scope=scope)
+        receipt=approve_autonomous(raw,base=base["packet"]["world"],world_hash=world_hash,
+            reviewed_hashes=reviewed_hashes,boundary=boundary,evidence=evidence,scope=scope)
+        turn=autonomous_source(raw,receipt,base=base,scope=scope)
+        return _seal({"scope":scope,"candidate":candidate["sha256"],"world":world_hash,
+                      "base":p["base"],"turn":turn,"evidence":evidence})
+    if boundary is not None:raise ValueError("Human turn cannot have an autonomous boundary")
     w,log=ledger(p["world"])
     a=[e for e in log if e["kind"]=="player_action"][-1]
     turn=_reviewed_log_turn(log,viewer=w["player"],minute=w["minute"],
@@ -115,7 +124,7 @@ def validate_approval(candidate,approval,base):
     r=approval["packet"]
     selected={e["id"]:digest(e) for e in r["turn"]["packet"]["consequences"]}
     if approve(candidate,base=base,reviewed_hashes=selected,world_hash=r["world"],
-               evidence=r["evidence"],scope=r["scope"])!=approval:
+               evidence=r["evidence"],scope=r["scope"],boundary=r["turn"]["packet"].get("boundary"))!=approval:
         raise ValueError("Approval belongs to a different candidate")
     return r
 
@@ -389,3 +398,17 @@ def autonomous_source(candidate,approval,*,base,scope):
 def archive_autonomous(scene,candidate,approval,*,base,scope):
     turn=autonomous_source(candidate,approval,base=base,scope=scope)
     return _archive_turn(scene,candidate["packet"]["world"],turn,base=base,scope=scope)
+
+
+def stage_world_turn(world,*,base,scope):
+    """Same publication candidate contract; null action is a typed world turn."""
+    if base is None or scope!="synthetic":raise ValueError("Approved synthetic base required")
+    old=validate_session(base)
+    last=old["turns"][-1]["packet"]
+    if last["action"] is None and last["boundary"]!="continue_world":
+        raise ValueError("Player decision is due")
+    raw=stage_autonomous(world,base=old["world"],scope=scope)["packet"]
+    if not raw["entries"]:raise ValueError("No visible native autonomous event to publish")
+    if _player_death(world["packet"]):raise ValueError("Successor transition needs specialized review")
+    return _seal({"scope":scope,"base":base["sha256"],"revision":len(old["turns"])+1,
+        "world":world,"action":None,"entries":raw["entries"]})
