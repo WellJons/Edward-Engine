@@ -94,6 +94,7 @@ class Store:
                 head=c.execute("SELECT revision FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
                 result["director"]={"mode":"native_rehearsal" if self._native_enabled(c) else "draft_queue",
                     "revision":head["revision"] if head else 0,"canonical":False,"automatic_director":False}
+                result["director"]["quality_required"]=self._quality_required(c)
                 from local_web.jobs import public_job,public_worker
                 result["director"]["job"]=public_job(c)
                 result["director"]["worker"]=public_worker(c)
@@ -319,10 +320,10 @@ class Store:
             enabled=self._native_enabled(c)
             row=c.execute("SELECT revision FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
             from local_web.jobs import public_job,public_worker
-            job=public_job(c);worker=public_worker(c)
+            job=public_job(c);worker=public_worker(c);quality=self._quality_required(c)
         return {"mode":"native_rehearsal" if enabled else "draft_queue",
                 "revision":row["revision"] if row else 0,"canonical":False,
-                "automatic_director":False,"job":job,"worker":worker}
+                "automatic_director":False,"job":job,"worker":worker,"quality_required":quality}
 
     def native_previous(self):
         """Private local review only; never exposed through the HTTP API."""
