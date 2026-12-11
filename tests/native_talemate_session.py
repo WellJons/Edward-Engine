@@ -66,6 +66,22 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     assert resumed.ts==second["packet"]["minute"]*60
     assert len([m for m in resumed.history if isinstance(m,TimePassageMessage)])==1
     assert pair==pair_session_checkpoint(data["world"],data["turns"],resumed,scope="synthetic")
+    # Production fast-play uses a plain Scene, not persistence_scene_factory
+    # (which silently bootstraps a mock agent stack).
+    from talemate.tale_mate import Scene
+    from talemate import instance
+    from integrations.adventure_talemate_checkpoint import restore_source_archive
+    from unittest.mock import patch
+    plain=Scene()
+    with patch.object(instance,"get_agent",side_effect=AssertionError("Archive must not require agents")):
+        restore_source_archive(first_pair,scene=plain,scope="synthetic")
+        plain_pair=archive_candidate(plain,candidate,approval,base=first_pair,scope="synthetic")
+        assert validate_session(plain_pair)["turns"]==data["turns"]
+        assert [m.id for m in plain.history[:len(old_ids)]]==old_ids
+        assert plain.ts==resumed.ts
+        reloaded=Scene()
+        restore_source_archive(plain_pair,scene=reloaded,scope="synthetic")
+        assert [m.id for m in reloaded.history]==[m.id for m in plain.history]
     native=pair["packet"]["native_scene"]
     assert "REMOTE_PRIVATE_SESSION_478" not in json.dumps(native)
     assert "UNREVIEWED_MOVEMENT_478" not in json.dumps(native)

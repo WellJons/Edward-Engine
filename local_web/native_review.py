@@ -77,7 +77,8 @@ async def publish_exact(store,request,*,scene_factory):
     the stale result. No intermediate state becomes visible.
     """
     from integrations.adventure_turn_review import archive_candidate
-    from integrations.adventure_talemate_checkpoint import restore_native_session,next_segment
+    from integrations.adventure_talemate_checkpoint import restore_native_session,restore_source_archive,next_segment
+    from local_web.fast_play import EVIDENCE
     from talemate.character import Character
     jobs=Jobs(store);row=jobs.current()
     if not row or row["request_id"]!=request:
@@ -93,6 +94,8 @@ async def publish_exact(store,request,*,scene_factory):
         scene.name="Exact-source web rehearsal"
         scene.project_name="exact_source_web_rehearsal"
         scene.character_data={viewer:Character(name=viewer,is_player=True)}
+    elif row["approval"]["packet"]["evidence"]==EVIDENCE:
+        restore_source_archive(base,scene=scene,scope="synthetic")
     else:
         await restore_native_session(base,scene=scene,scope="synthetic")
     pair=archive_candidate(scene,row["candidate"],row["approval"],base=base,scope="synthetic")

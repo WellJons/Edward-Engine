@@ -354,6 +354,54 @@ def validate_session(pair):
     return data
 
 
+def restore_source_archive(pair,*,scene,scope):
+    """Restore the narrow synthetic source archive, not a live Talemate game.
+
+    Original Talemate message loader preserves IDs and perspective records.
+    No vector database, agent stack, client, or side-effectful scene loader
+    is needed to append exact source messages. Full scene restore remains
+    available separately for fully initialized native runtimes.
+    """
+    if scope!="synthetic":
+        raise ValueError("Canonical archive restore not approved")
+    from talemate.tale_mate import Scene
+    from talemate.character import Character
+    from talemate.load import _load_history,load_scene_perspectives
+    from talemate.knowledge.perspectives import validate_saved_knowledge,bind_perspective_sources
+    data=validate_session(pair)
+    saved=data["native_scene"]
+    if not isinstance(scene,Scene) or scene.history or scene.shared_context or scene.character_data:
+        raise ValueError("Expected empty source archive scene")
+    if saved.get("active_characters") or saved.get("intro_knowledge") or saved.get("intro") or saved.get("description"):
+        raise ValueError("Active Talemate scenes require the full native loader")
+    knowledge=validate_saved_knowledge(saved)
+    if knowledge and knowledge.disclosures:
+        raise ValueError("Disclosures require the full native loader")
+    scene.knowledge_eligibility="perception"
+    scene._agent_settings_opted_out=True
+    scene.name=saved["name"]
+    scene.project_name=saved["project_name"]
+    scene.id=saved["id"]
+    scene.memory_id=saved["memory_id"]
+    scene.memory_session_id=saved.get("memory_session_id")
+    scene.saved_memory_session_id=saved.get("saved_memory_session_id")
+    scene.character_data={name:Character(**copy.deepcopy(character))
+                          for name,character in saved["character_data"].items()}
+    scene.perspectives=load_scene_perspectives(saved)
+    scene.history=_load_history(copy.deepcopy(saved["history"]))
+    scene.knowledge=knowledge
+    scene.start_ts=saved["start_ts"]
+    scene.fix_time()
+    bind_perspective_sources(scene)
+    active=segment_turns(data["turns"],data.get("segment"))
+    restored=json.loads(scene.json)
+    _check_session_scene(restored,active,first_revision=active[0]["packet"]["revision"])
+    validate_saved_knowledge(restored)
+    if restored["history"]!=saved["history"] or restored["knowledge"]!=saved["knowledge"]:
+        raise ValueError("Source archive restore changed message or knowledge records")
+    return scene
+
+
 async def restore_native_session(pair,*,scene,scope):
     """Original Talemate loader; restore the corresponding world separately."""
     if scope!="synthetic":
