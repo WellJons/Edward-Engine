@@ -129,7 +129,14 @@ async def propose(world, brief, *, scene, scope):
                  "example_dialogue"], name="", content=content, content_role="text",
         unified=True, consolidate=["name", "description", "attributes",
                                    "dialogue_instructions", "example_dialogue"],
-        fill_misses=True, max_attributes=10, max_examples=3)
+        fill_misses=True, max_attributes=10, max_examples=3,
+        attribute_instructions=[
+            {"attribute": "goal", "instructions": "A specific feasible personal objective, not the player's goal."},
+            {"attribute": "memory_1", "instructions": "One first-person formative memory; do not establish another NPC's secrets."},
+            {"attribute": "memory_2", "instructions": "A different personal memory that affects this person's behavior."},
+            {"attribute": "secret", "instructions": "Private concern, not proof of unknown world history."},
+            {"attribute": "wound", "instructions": "A concrete fear or failure that can shape future choices."},
+        ])
     result = await creator.generate_character_aspects(request)
     native = _validated_native(result)
     if native["name"].casefold() in {n.casefold() for n in p["existing_names"]}:
