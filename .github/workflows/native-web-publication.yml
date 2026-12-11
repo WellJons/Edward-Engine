@@ -5,6 +5,12 @@ on:
     branches: [feature/local-web]
     paths:
       - 'local_web/native_*.py'
+      - 'local_web/quality_*.py'
+      - local_web/astra_narrator.py
+      - local_web/launch.py
+      - 'integrations/adventure_scene_quality.py'
+      - 'core/direction.py'
+      - 'core/continuity.py'
       - local_web/jobs.py
       - local_web/store.py
       - tests/native_talemate_session.py
