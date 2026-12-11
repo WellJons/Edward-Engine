@@ -5,6 +5,7 @@ this is not a proof of model-server isolation and is synthetic-only.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from urllib.parse import urlparse
@@ -55,6 +56,63 @@ def installed_profile(model_name,embedding_model,*,client=None):
             "embedding_digest":digests[names[1]]}
 
 
+# The pinned original OllamaLanguageModel ignores max_tokens and can retry
+# a choice 20 times. Keep native Adventure/NPC components and the upstream
+# model interface; bound the transport for interactive local NPC decisions.
+NPC_TOKEN_LIMIT = 1024
+CHOICE_ATTEMPTS = 3
+
+def _prompt(model_name,system,prompt):
+    text=f"{system}\n\n{prompt}"
+    # Older Qwen3 templates may ignore the API think flag. Also supply the
+    # documented soft switch. Actual template behavior still needs a probe.
+    if _tag(model_name).rsplit("/",1)[-1].lower().startswith("qwen3:"):
+        text+="\n/no_think"
+    return text
+
+def _generate(client,model_name,system,prompt,*,options,format=None):
+    kw={"model":model_name,"prompt":_prompt(model_name,system,prompt),
+        "options":options,"keep_alive":"10m","stream":False,"think":False}
+    if format is not None:kw["format"]=format
+    return client.generate(**kw)
+
+def _text(client,model_name,system,prompt,*,max_tokens,terminators,temperature,top_p,top_k,seed):
+    if type(max_tokens) is not int or max_tokens<1:raise ValueError("Positive NPC token budget required")
+    options={"num_predict":min(max_tokens,NPC_TOKEN_LIMIT),"stop":list(terminators),
+             "temperature":temperature,"top_p":top_p,"top_k":top_k}
+    if seed is not None:options["seed"]=seed
+    row=_generate(client,model_name,system,prompt,options=options)
+    result=row["response"]
+    if not isinstance(result,str) or not result.strip():raise ValueError("Empty native model response")
+    # Don't pass an explicit, incomplete reasoning block as NPC speech.
+    if "<think>" in result:
+        if result.count("<think>")!=1 or result.count("</think>")!=1 or not result.lstrip().startswith("<think>"):
+            raise ValueError("Incomplete native model reasoning")
+        result=result.split("</think>",1)[1].strip()
+        if not result:raise ValueError("No native model answer after reasoning")
+    return result
+
+def _choice(client,model_name,system,prompt,responses,*,seed):
+    choices=list(responses)
+    if not choices or any(not isinstance(v,str) or not v for v in choices):raise ValueError("Expected native choices")
+    schema={"type":"object","properties":{"choice":{"type":"integer","enum":list(range(len(choices)))}},
+            "required":["choice"],"additionalProperties":False}
+    instruction=prompt+"\nChoose exactly one supplied option. Return JSON with its zero-based integer choice only.\n"+json.dumps(
+        [{"choice":i,"option":v} for i,v in enumerate(choices)],ensure_ascii=False)
+    for i in range(CHOICE_ATTEMPTS):
+        options={"num_predict":64,"temperature":0.0 if i==0 else 0.1,"stop":[]}
+        if seed is not None:options["seed"]=seed+i
+        row=_generate(client,model_name,system,instruction,options=options,format=schema)
+        try:
+            answer=json.loads(row["response"])
+        except (ValueError,TypeError):continue
+        if isinstance(answer,dict) and set(answer)=={"choice"} and type(answer["choice"]) is int and 0<=answer["choice"]<len(choices):
+            index=answer["choice"]
+            return index,choices[index],{"attempts":i+1}
+    from concordia.language_model.language_model import InvalidResponseError
+    raise InvalidResponseError("Native choice failed after bounded attempts; no fallback action chosen")
+
+
 def factories(model_name, embedding_model):
     model_name,embedding_model=_tag(model_name),_tag(embedding_model)
     endpoint=local_endpoint()
@@ -62,10 +120,24 @@ def factories(model_name, embedding_model):
     import numpy as np
     import ollama
 
+    class InteractiveOllama(OllamaLanguageModel):
+        def sample_text(self,prompt,*,max_tokens=5000,terminators=(),temperature=0.5,
+                        top_p=0.95,top_k=64,timeout=-1,seed=None):
+            # Client-level deadline remains 120 seconds per request.
+            result=_text(self._client,self._model_name,self._system_message,prompt,
+                max_tokens=max_tokens,terminators=[*self._terminators,*terminators],
+                temperature=temperature,top_p=top_p,top_k=top_k,seed=seed)
+            if self._measurements is not None:
+                self._measurements.publish_datum(self._channel,{"raw_text_length":len(result)})
+            return result
+        def sample_choice(self,prompt,responses,*,seed=None):
+            result=_choice(self._client,self._model_name,self._system_message,prompt,responses,seed=seed)
+            if self._measurements is not None:
+                self._measurements.publish_datum(self._channel,{"choices_calls":result[2]["attempts"]-1})
+            return result
+
     def model_factory(actor):
-        model=OllamaLanguageModel(model_name)
-        # The pinned native wrapper defaults to ollama.Client() and ignores
-        # per-call timeout. Bind both clients to the same validated endpoint.
+        model=InteractiveOllama(model_name)
         model._client=ollama.Client(host=endpoint,timeout=120)
         return model
 
