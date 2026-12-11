@@ -22,7 +22,7 @@ EMPHASIS={
 
 def validate(context,plan):
     p=checked_context(context)
-    if (not isinstance(plan,dict) or set(plan)!={"context_hash","mode","beats"}
+    if (not isinstance(plan,dict) or set(plan)-{"history"}!={"context_hash","mode","beats"}
         or plan["context_hash"]!=context["hash"] or plan["mode"] not in MODES
         or not isinstance(plan["beats"],list)):
         raise ValueError("Invalid source-only direction")
@@ -32,22 +32,31 @@ def validate(context,plan):
         if (not isinstance(b,dict) or set(b)!={"id","emphasis"} or type(b["id"]) is not int
             or b["id"]!=i or not isinstance(b["emphasis"],str) or b["emphasis"] not in EMPHASIS):
             raise ValueError("Unknown, reordered or unsafe editorial beat")
+    if "history" in plan:
+        from integrations.adventure_history_selection import validate as validate_history
+        validate_history(context,plan["history"])
     return plan
 
-def propose(context,*,model):
+def propose(context,*,model,history=None):
     from local_web.native_planner import model_json
     p=checked_context(context)
     # Exact visible source only. No private quality brief, world state or
     # future events. Keep older history bounded with explicit coverage.
+    prior=p["prior"][-3:]
+    if history is not None:
+        from integrations.adventure_history_selection import material
+        prior=material(context,history)
     plan=model_json(model,
         "Plan editorial emphasis BEFORE prose. Return exactly context_hash, mode, beats. "
         "Copy the hash. Choose mode from allowed_modes. Each beat is exactly "
         "{id,emphasis}, one for every current event in order. Choose emphasis from allowed_emphasis. "
         "Never invent events, character states or facts. Labels guide style only. "
         "Use neutral if unsure. No free text, no narration, no approval.",
-        {"context_hash":context["hash"],"current":p["turn"],"prior":p["prior"][-3:],
+        {"context_hash":context["hash"],"current":p["turn"],"prior":prior,
          "prior_truncated":len(p["prior"])>3,"allowed_modes":sorted(MODES),
          "allowed_emphasis":list(EMPHASIS)})
+    if "history" in plan:raise ValueError("Model cannot select or replace native history receipt")
+    if history is not None:plan["history"]=history
     return validate(context,plan)
 
 def narrator_hints(context,plan):
@@ -97,7 +106,7 @@ def ready(c,request,approval):
     if not row or row["stage"]!="ready" or row["approval_hash"]!=approval["sha256"]:
         raise Conflict("Exact source direction required before drafting")
 
-def tick(store,profile,*,model_factory):
+def tick(store,profile,*,model_factory,history_selector=None):
     job=Jobs(store).current()
     if not job or job["stage"]!="approved":return "idle"
     req=job["request_id"]
@@ -121,7 +130,8 @@ def tick(store,profile,*,model_factory):
                 (request_id,context_hash,approval_hash,profile,stage,updated_at)
                 VALUES(?,?,?,?,'planning',?)""",(req,h,ah,sealed(profile),now()))
         try:
-            plan=propose(ctx,model=model_factory())
+            history=history_selector(ctx) if history_selector is not None else None
+            plan=propose(ctx,model=model_factory(),history=history) if history is not None else propose(ctx,model=model_factory())
             stage="ready"
         except Exception:
             plan=None;stage="failed"
@@ -136,3 +146,47 @@ def tick(store,profile,*,model_factory):
             if cur.rowcount!=1:raise Conflict("Source direction already completed")
         return stage
     except Conflict:return "changed"
+
+
+def history_config(python,embedding=None):
+    from pathlib import Path
+    path=Path(python).resolve()
+    if not path.is_file():raise ValueError("Native Talemate interpreter required")
+    if embedding is not None and (not isinstance(embedding,str) or not embedding.strip() or len(embedding)>200):
+        raise ValueError("Invalid local history embedding")
+    return {"python":str(path),"embedding":embedding}
+
+
+def configure_history(store,config):
+    """Persistent explicit opt-in, never silently change prompt policy."""
+    with store.db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT value FROM settings WHERE key='native_history_config'").fetchone()
+        if row:
+            if json.loads(row["value"])!=config:raise Conflict("Timeline requires original native history configuration")
+            return
+        if config is None:return
+        if not required(c) or c.execute("SELECT 1 FROM turns WHERE channel='chronicles' LIMIT 1").fetchone():
+            raise Conflict("Native history requires a fresh strict source-direction timeline")
+        c.execute("INSERT INTO settings(key,value) VALUES('native_history_config',?)",(sealed(config),))
+
+
+def select_history(context,config,*,timeout=180):
+    import os
+    from pathlib import Path
+    import tempfile
+    import subprocess
+    from scripts.native_session import worker_env
+    from integrations.adventure_history_selection import validate as validate_history
+    root=Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory(prefix="edward-history-worker-") as directory:
+        folder=Path(directory);inp=folder/"input.json";out=folder/"receipt.json"
+        inp.write_text(sealed(context),encoding="utf-8")
+        args=[config["python"],"-m","scripts.native_history_selection","--input",str(inp),"--out",str(out)]
+        if config["embedding"]:args.extend(["--embedding-model",config["embedding"]])
+        subprocess.run(args,cwd=root,env=worker_env(root),stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,check=True,timeout=timeout)
+        if out.stat().st_size>1024*1024:raise ValueError("History receipt too large")
+        result=json.loads(out.read_text(encoding="utf-8"))
+    validate_history(context,result)
+    return result
