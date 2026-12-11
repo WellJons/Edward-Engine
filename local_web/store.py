@@ -337,6 +337,13 @@ class Store:
             row=c.execute("SELECT private_json FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
         return json.loads(row["private_json"]) if row else None
 
+    def native_history(self):
+        """Director-only immutable publication history; no HTTP projection."""
+        with self.db() as c:
+            if not self._native_enabled(c):raise Conflict("Native rehearsal not enabled")
+            rows=c.execute("SELECT private_json FROM native_publications ORDER BY revision").fetchall()
+        return [json.loads(r["private_json"]) for r in rows]
+
     def native_base(self):
         """Private local CLI only, never returned by HTTP."""
         previous=self.native_previous()
