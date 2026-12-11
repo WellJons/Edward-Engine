@@ -17,6 +17,9 @@ on:
       - tests/native_talemate_mixed_session.py
       - tests/native_talemate_web_arcs.py
       - tests/native_talemate_web_creator.py
+      - tests/native_talemate_web_development.py
+      - integrations/adventure_personal_followup.py
+      - scripts/native_development_followup.py
       - integrations/adventure_talemate_creator.py
       - scripts/native_creator_handoff.py
       - local_web/native_arc_catalog.py
@@ -111,6 +114,7 @@ jobs:
           EDWARD_CONTINUATION_OUT: "${{ runner.temp }}/reviewed-continuation.json"
           EDWARD_CONTINUATION_DB: "${{ runner.temp }}/continuation.sqlite3"
           EDWARD_MIXED_PAIR: "${{ runner.temp }}/mixed-pair.json"
+          EDWARD_DEVELOPMENT_PAIR: "${{ runner.temp }}/development-pair.json"
         run: |
           cp ../../tests/native_talemate_mixed_session.py tests/prompts/test_edward_mixed_session.py
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_mixed_session.py
@@ -133,3 +137,13 @@ jobs:
           PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_web_creator.py
       - name: Restore private native NPC candidate and formative memory
         run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_creator_handoff --pair "${{ runner.temp }}/paired.json" --input "${{ runner.temp }}/creator-proposal.json" --out "${{ runner.temp }}/creator-world.json"
+      - name: Native private development from a reviewed autonomous episode
+        working-directory: vendor/talemate
+        env:
+          EDWARD_DEVELOPMENT_PAIR: "${{ runner.temp }}/development-pair.json"
+          EDWARD_DEVELOPMENT_OUT: "${{ runner.temp }}/development-proposal.json"
+        run: |
+          cp ../../tests/native_talemate_web_development.py tests/prompts/test_edward_web_development.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_web_development.py
+      - name: Native next world candidate retains personal development
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_development_followup --pair "${{ runner.temp }}/development-pair.json" --input "${{ runner.temp }}/development-proposal.json" --out "${{ runner.temp }}/development-followup.json"
