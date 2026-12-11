@@ -72,6 +72,18 @@ def _same_native_checkpoint(actual, sealed):
         raise ValueError("Invalid source-bound native world checkpoint")
     canonical["packet"].pop("diagnostic_model_mode",None)
     canonical["packet"].pop("diagnostic_model_profile",None)
+    from integrations.adventure_macro import compare_saved_macro
+    expected_macro=canonical["packet"].get("macro")
+    actual_macro=actual.get("packet",{}).get("macro")
+    if not isinstance(expected_macro,dict) or not isinstance(actual_macro,dict):
+        return False
+    if compare_saved_macro(expected_macro,actual_macro) is not None:
+        return False
+    # Deep Time's own checkpoint counter and UI component_info change
+    # during serialization and are deliberately ignored by its *existing*
+    # fully stateful comparator. Every other original world field remains
+    # byte-for-byte identical; never suppress a changed economic/world fact.
+    canonical["packet"]["macro"]=copy.deepcopy(actual_macro)
     canonical["sha256"]=_digest(canonical["packet"])
     return actual==canonical
 
@@ -260,6 +272,13 @@ def approve(root,req,*,items=(),evidence=None,fixture_review=False,talemate_pyth
                 normalized=copy.deepcopy(pair["packet"]["world"])
                 normalized["packet"].pop("diagnostic_model_mode",None)
                 normalized["packet"].pop("diagnostic_model_profile",None)
+                normalized["sha256"]=_digest(normalized["packet"])
+                from integrations.adventure_macro import compare_saved_macro
+                macro_diff=compare_saved_macro(
+                    normalized["packet"]["macro"],actual["packet"]["macro"])
+                if macro_diff:
+                    raise ValueError("Original native macro restore differs at "+macro_diff)
+                normalized["packet"]["macro"]=copy.deepcopy(actual["packet"]["macro"])
                 normalized["sha256"]=_digest(normalized["packet"])
                 raise ValueError("Restored original Adventure differs at "+
                                  str(_first_mismatch(actual,normalized)))
