@@ -31,13 +31,18 @@ def simulate(bridge):
         if not isinstance(prompt,str) or not prompt.strip():
             raise ValueError("Empty Astra fixture input")
         view=json.loads(prompt.rsplit("\n",1)[-1])
-        if (set(view)!={"scope","pair_sha256","turn_hash","revision","viewer",
-                       "minute","player_action","consequences","recent_history",
-                       "earlier_witnessed_encounters","dramatic_direction"}
+        required={"scope","pair_sha256","turn_hash","revision","viewer",
+                  "minute","player_action","consequences","recent_history",
+                  "earlier_witnessed_encounters","dramatic_direction"}
+        if (not isinstance(view,dict)
+            or not required<=set(view) or set(view)-required-{"style_feedback"}
             or view["scope"]!="synthetic"
             or not isinstance(view["consequences"],list)
             or not view["consequences"]):
             raise ValueError("Astra fixture received unexpected private world content")
+        if "style_feedback" in view:
+            from providers.astra.style_feedback import validated_profile
+            validated_profile(view["style_feedback"])
         for secret in ("native_scene","world_facts","npc_private","faction_secret",
                        "private_goals","hidden_dossier"):
             if secret in prompt:
