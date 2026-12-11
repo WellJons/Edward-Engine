@@ -1,0 +1,102 @@
+"""Validated dramatic beats, player-observed memory and plot boundaries."""
+import copy
+import unittest
+from unittest.mock import patch
+
+from core.turns import digest
+from providers.astra.native_storycraft import direction,older_visible_echoes
+from providers.astra.native_scene import public_view,prompt,request_id
+
+
+def event(ident,kind,actor,text):
+    return {"id":ident,"kind":kind,"actor":actor,"location_id":"gate",
+            "clock":"evening","tick":ident,"text":text}
+
+
+def long_session():
+    turns=[]
+    for revision in range(1,7):
+        first=revision*10
+        npc="Oren" if revision in (1,2,6) else "Mera"
+        p={"scope":"synthetic","run_id":"integration-test-astra-history",
+           "viewer":"Ed","minute":revision*10,"revision":revision,
+           "action":event(first,"player_action","Ed chooses "+str(revision)),
+           "consequences":[event(first+1,"scene_resolution","guard",
+                                  "The watch gate changed during turn "+str(revision)),
+                           event(first+2,"npc_resolution",npc,
+                                 "Oren explicitly warned Ed about the ferry" if npc=="Oren"
+                                 else "Mera spoke about the garden")]}
+        turns.append({"packet":p,"hash":digest(p)})
+    return {"packet":{"turns":turns,
+                       "world":{"hidden":"SECRET_THOUGHTS_NOT_FOR_ASTRA"},
+                       "native_scene":{"shared_context":"NPC_PRIVATE_MEMORY"}},
+            "sha256":"a"*64}
+
+
+class StorycraftTests(unittest.TestCase):
+    def setUp(self):
+        self.pair=long_session()
+        self.valid=patch("integrations.adventure_talemate_checkpoint.validate_session",
+                         side_effect=lambda pair:pair["packet"])
+        self.valid.start()
+        self.addCleanup(self.valid.stop)
+
+    def test_story_plan_is_original_validated_direction_only(self):
+        view=public_view(self.pair)
+        plan=view["dramatic_direction"]
+        self.assertEqual("relationship",plan["mode"])
+        self.assertEqual("player_decision",plan["stop_reason"])
+        self.assertEqual("delivery_only_not_authority",plan["role"])
+        self.assertTrue(plan["requires_independent_review"])
+        self.assertEqual([61,62],[e["source_id"] for e in plan["beats"]])
+        self.assertTrue(all(len(e["source_hash"])==64 for e in plan["beats"]))
+        self.assertTrue(plan["repetition_warning"])
+        self.assertEqual(plan,direction(view))
+        self.assertEqual("quiet",direction({
+            **view,
+            "consequences":[{"id":44,"kind":"scene_resolution","actor":"guard",
+                             "text":"The gate is still."}]
+        })["mode"])
+
+    def test_distant_approved_npc_remembered_but_secret_truth_not_transmitted(self):
+        view=public_view(self.pair)
+        old=view["earlier_witnessed_encounters"]
+        self.assertEqual([1,2],[e["revision"] for e in old])
+        self.assertTrue(all(e["actor"]=="Oren" for e in old))
+        self.assertTrue(all("Oren explicitly warned" in e["text"] for e in old))
+        prompt_text=prompt(self.pair)
+        self.assertIn("Oren explicitly warned",prompt_text)
+        self.assertIn("прежние подтверждённые",prompt_text)
+        for hidden in ("SECRET_THOUGHTS_NOT_FOR_ASTRA","NPC_PRIVATE_MEMORY",
+                       "hidden","shared_context"):
+            self.assertNotIn(hidden,prompt_text)
+
+    def test_only_actual_witnesses_are_remembered_and_history_immutable(self):
+        before=copy.deepcopy(self.pair)
+        view=public_view(self.pair)
+        self.assertEqual(before,self.pair)
+        other=copy.deepcopy(self.pair)
+        other["packet"]["turns"][0]["packet"]["consequences"][-1]["actor"]="Nobody"
+        other["packet"]["turns"][0]["hash"]=digest(other["packet"]["turns"][0]["packet"])
+        self.assertEqual([2],[e["revision"] for e in public_view(other)[
+            "earlier_witnessed_encounters"]])
+        tampered=copy.deepcopy(self.pair)
+        tampered["packet"]["turns"][0]["packet"]["viewer"]="OtherPlayer"
+        tampered["packet"]["turns"][0]["hash"]=digest(tampered["packet"]["turns"][0]["packet"])
+        with self.assertRaises(ValueError):
+            older_visible_echoes(tampered["packet"]["turns"],
+                                  tampered["packet"]["turns"][-1]["packet"])
+
+    def test_prompt_promotes_emergent_consequence_not_forced_drama(self):
+        text=prompt(self.pair)
+        self.assertIn("не пытайся каждый раз",text)
+        self.assertIn("не выдумывай",text)
+        self.assertIn("реальном выборе Эда",text)
+        self.assertIn("дословно",text)
+        self.assertNotIn("SECRET_THOUGHTS_NOT_FOR_ASTRA",text)
+        self.assertTrue(request_id(self.pair).startswith("as-scene-"))
+        self.assertEqual(request_id(self.pair),request_id(self.pair))
+
+
+if __name__=="__main__":
+    unittest.main()
