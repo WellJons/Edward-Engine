@@ -103,6 +103,7 @@ jobs:
         env:
           EDWARD_SESSION_OUTPUT: "${{ runner.temp }}/paired.json"
           EDWARD_CONTINUATION_OUT: "${{ runner.temp }}/reviewed-continuation.json"
+          EDWARD_CONTINUATION_DB: "${{ runner.temp }}/continuation.sqlite3"
           EDWARD_MIXED_PAIR: "${{ runner.temp }}/mixed-pair.json"
         run: |
           cp ../../tests/native_talemate_mixed_session.py tests/prompts/test_edward_mixed_session.py
