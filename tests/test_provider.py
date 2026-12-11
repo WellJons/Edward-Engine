@@ -1,5 +1,6 @@
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -19,6 +20,26 @@ class ProviderTests(unittest.TestCase):
     def complete(self,text='{"ok":true}',ident='request-one'):
         path=self.root/'outbox'/'request-one.json'
         path.write_text(json.dumps({'id':ident,'status':'success','text':text}),encoding='utf-8')
+
+    def test_bridge_health_detects_offline_ready_stale_and_error(self):
+        self.assertEqual('offline',self.client.bridge_health()['status'])
+        ready=self.root/'ready.json'
+        ready.write_text(json.dumps({'status':'ready','version':'0.2.0',
+            'time':time.time(),'pid':12345}),encoding='utf-8')
+        health=self.client.bridge_health()
+        self.assertEqual('connected',health['status'])
+        self.assertFalse(health['isolated_context'])
+        ready.write_text(json.dumps({'status':'ready','version':'0.2.0',
+            'time':time.time()-500,'pid':12345}),encoding='utf-8')
+        self.assertEqual('stale',self.client.bridge_health()['status'])
+        ready.write_text(json.dumps({'status':'error','time':time.time(),'pid':12345}),
+                         encoding='utf-8')
+        self.assertEqual('error',self.client.bridge_health()['status'])
+        ready.write_text('broken',encoding='utf-8')
+        with self.assertRaises(ProviderError):
+            self.client.bridge_health()
+        with self.assertRaises(ProviderError):
+            self.client.bridge_health(max_age_seconds=0)
 
     def test_submit_once(self):
         self.assertEqual('queued',self.submit())
