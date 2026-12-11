@@ -88,3 +88,23 @@ Docker НЕ является обязательной зависимостью �
 конкретного адаптера в существующий capability router, native tests, контроль
 версии и безопасное переключение между сценами, rollback. Не создавать
 новый каталог и не включать необязательные upstream features, которые не прошли CI.
+
+
+## 0.24 — seal the candidate as an exact Git commit
+
+After the existing offline unit-process qualification, `seal-draft` prepares
+an inert local Git commit from the exact base and two draft files using a
+temporary index, not the running checkout. It checks the unit receipt hash,
+draft/base, exit status, exact parent and file contents. No hooks, branch
+switch, remote push or live activation. The commit is unreferenced until
+explicitly retained; the returned hash is not a permanent branch.
+A successful unit-process receipt (even with a valid hash) is not authenticated
+proof of execution or native compatibility. Before adoption, trusted review and
+original-engine tests must examine the precise candidate commit; promotion and
+rollback are still separate remaining work.
+
+```powershell
+py -3.12 -m scripts.engine_capabilities seal-draft --file "C:\EdwardDirector\technical\draft.json" --unit-report "C:\EdwardDirector\technical\unit-report.json" --out "C:\EdwardDirector\technical\candidate-commit.json"
+```
+
+See DEVELOPMENT_LOG.md for exact CI. No real generated-code native tests run yet.
