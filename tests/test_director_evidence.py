@@ -53,3 +53,31 @@ class EvidenceTests(unittest.TestCase):
             bad=copy.deepcopy(valid);bad["witnesses"][0][field]=value
             with self.assertRaises(ValueError):validate_inputs(bad,result)
         with self.assertRaises(ValueError):validate_inputs({"witnesses":[],"motifs":[]},result)
+
+
+class PlannerQueueTests(unittest.TestCase):
+    def test_interrupted_planner_stops_without_another_inference(self):
+        import tempfile
+        import uuid
+        from pathlib import Path
+        from local_web.store import Store
+        from local_web.jobs import Jobs
+        from local_web.planner_queue import PlannerQueue,tick
+        with tempfile.TemporaryDirectory() as folder:
+            store=Store(Path(folder)/"quality.sqlite3")
+            store.enable_native();store.enable_quality()
+            req=str(uuid.uuid4());store.send("chronicles",req,"Chosen action")
+            jobs=Jobs(store);jobs.begin(req,{"fixture":True})
+            jobs.move(req,"proposing","world_review",artifact={"fixture":"candidate"})
+            jobs.move(req,"world_review","approved",artifact={"fixture":"approval"})
+            jobs.move(req,"approved","drafting")
+            draft={"blocks":[{"text":"The gate is shut."}]}
+            jobs.move(req,"drafting","narrative_review",artifact=draft)
+            profile={"fixture":"planner"}
+            self.assertTrue(PlannerQueue(store).begin(req,digest(draft),profile))
+            restored=Store(store.path)
+            def forbidden():raise AssertionError("Interrupted plan was repeated")
+            self.assertEqual(tick(restored,profile,model_factory=forbidden),"failed")
+            self.assertEqual(tick(restored,profile,model_factory=forbidden),"failed")
+            self.assertEqual(restored.native_status()["planner_job"],{"stage":"failed"})
+            self.assertIsNone(restored.native_base())
