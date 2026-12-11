@@ -153,6 +153,12 @@ def verify_quality_publication(first_bundle,second_bundle):
     with tempfile.TemporaryDirectory() as folder:
         path=Path(folder)/"quality.sqlite3"
         store=Store(path);store.enable_native();store.enable_quality()
+        import sys
+        from local_web.source_direction import enable,configure_history,history_config,select_history,tick as source_tick,saved
+        from local_web import reviewed_summary_catalog as catalog
+        enable(store)
+        config=history_config(sys.executable,layered=True)
+        configure_history(store,config)
         for revision,original in enumerate((first_bundle,second_bundle),1):
             bundle=copy.deepcopy(original)
             request=str(uuid.uuid4())
@@ -190,6 +196,13 @@ def verify_quality_publication(first_bundle,second_bundle):
             assert jobs.begin(request,{"scope":"synthetic","fixture":True})
             jobs.move(request,"proposing","world_review",artifact=bundle["candidate"])
             jobs.approve(request,bundle["approval"])
+            source_plan={"context_hash":context["hash"],"mode":"investigation",
+                "beats":[{"id":e["id"],"emphasis":"neutral"} for e in context["packet"]["turn"]["packet"]["consequences"]]}
+            class SourcePlanner:
+                def sample_text(self,prompt,**kwargs):return json.dumps(source_plan)
+            def selector(ctx):return select_history(ctx,config,summaries=catalog.for_context(store,ctx))
+            assert source_tick(store,{"fixture":"summary"},model_factory=SourcePlanner,history_selector=selector)=="ready"
+            assert saved(store,request,context)["history"]["packet"]["method"]=="talemate-layered-v1"
             jobs.move(request,"approved","drafting")
             jobs.move(request,"drafting","narrative_review",artifact=draft)
             submission={"brief_hash":brief["hash"],"draft_hash":digest(draft),"judgment":kw}
@@ -234,6 +247,25 @@ def verify_quality_publication(first_bundle,second_bundle):
             assert store.native_publish(request,bundle)=={"revision":revision,"canonical":False}
             public=json.dumps({"status":store.native_status(),"history":store.export("chronicles")})
             assert "witness_performance" not in public and "fixture: storage qualification" not in public
+        # The actual original pair remains untouched while a new reviewed
+        # summary is stored, restored and sent through the native worker.
+        prior_head=store.native_base()
+        package=catalog.export(store,1,1)
+        kw={"text":"The traveler inspected the ferry gate.","reviewer":"fixture director",
+            "reason":"Fixture review of exact first native source.","attest":True}
+        try:catalog.accept(store,package,**(kw|{"attest":False}))
+        except ValueError:pass
+        else:raise AssertionError("Summary accepted without attestation")
+        accepted=catalog.accept(store,package,**kw)
+        store=Store(path)
+        assert store.native_base()==prior_head
+        assert catalog.for_context(store,context)==[accepted]
+        try:catalog.accept(store,package,**kw)
+        except Conflict:pass
+        else:raise AssertionError("Stale summary package accepted")
+        receipt=select_history(context,config,summaries=catalog.for_context(store,context))
+        assert receipt["packet"]["summary_catalog"]==[accepted]
+        assert receipt["packet"]["method"]=="talemate-layered-v1"
         from local_web.archive_audit import audit
         result=audit(path)
         assert result["revision"]==2 and result["quality_required"]
