@@ -99,6 +99,52 @@ class MacroTests(unittest.TestCase):
             macro.close()
 
 
+    def test_native_treaty_policy_change_is_private_and_not_repeated(self):
+        from types import SimpleNamespace
+        from examples.deep_time.world import publishing
+        from integrations.adventure_macro_treaties import (
+            scan_session, STATE_KEY, RECEIPT_KIND)
+        from core.turns import digest
+        w=self.world()
+        macro=MacroBinding(w,minutes_per_cycle=60,scope="synthetic",treaties_enabled=True)
+        try:
+            planet=macro._context.planet
+            names={key:p.name for key,p in planet.civ.polities.items()}
+            a,b,c=sorted(names)
+            session=(SimpleNamespace(ledger=w),None,None,None,macro)
+            publishing.publish_state(macro._context.bus,planet,"Diagnostic generation 0")
+            first=scan_session(session,scope="synthetic")
+            if first is not None:
+                # The native public treaty universe can have an initial
+                # baseline; it must not be interpreted as a treaty created.
+                self.assertEqual(0,first["packet"]["counts"]["treaties"])
+            self.assertIsNotNone(planet.treaties.propose(a,b,names,tick=0))
+            self.assertIsNotNone(planet.treaties.answer(b,True,tick=0))
+            publishing.publish_state(macro._context.bus,planet,"Diagnostic generation 0")
+            one=scan_session(session,scope="synthetic")
+            self.assertIsNotNone(one)
+            self.assertGreaterEqual(one["packet"]["counts"]["treaties"],1)
+            self.assertFalse(one["packet"]["publication_allowed"])
+            self.assertNotIn("PRIVATE",str(one))
+            receipt={"record_hash":one["packet"]["record_hash"]}
+            w.set_world_fact(STATE_KEY,receipt["record_hash"])
+            w.append_narrative_entry(kind=RECEIPT_KIND,actor="StoryDirector",
+                location_id="offscreen_macro:treaties",
+                text=json.dumps(receipt,sort_keys=True))
+            self.assertIsNone(scan_session(session,scope="synthetic"))
+            self.assertIsNotNone(planet.treaties.propose(c,a,names,tick=0))
+            self.assertIsNotNone(planet.treaties.answer(a,True,tick=0))
+            publishing.publish_state(macro._context.bus,planet,"Diagnostic generation 0")
+            two=scan_session(session,scope="synthetic")
+            self.assertIsNotNone(two)
+            self.assertNotEqual(one["packet"]["record_hash"],
+                                two["packet"]["record_hash"])
+            self.assertEqual(one["packet"]["record_hash"],
+                             two["packet"]["previous_hash"])
+        finally:
+            macro.close()
+
+
     def test_native_public_treaty_record_and_private_crisis_have_separate_channels(self):
         from examples.deep_time import crises
         from examples.deep_time.world import publishing
