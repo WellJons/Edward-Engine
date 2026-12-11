@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from core.turns import digest
 from providers.astra.client import ProviderPending
-from tests.test_astra_native_scene import FakeAstra,fixture_pair
+from test_astra_native_scene import FakeAstra,fixture_pair
 from scripts import native_continuous as runner
 
 
