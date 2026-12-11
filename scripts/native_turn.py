@@ -81,8 +81,8 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         close(session)
 
 
-def propose_world(*,base,preparation=None):
-    """One bounded fixture world initiative, not another human input.
+def propose_world(*,base,preparation=None,model_name=None,embedding_model=None):
+    """One bounded world initiative, not another human input.
 
     Original agenda priority is retained. Specialized arrival/development
     work must be reviewed through its own contract rather than skipped.
@@ -90,14 +90,27 @@ def propose_world(*,base,preparation=None):
     from integrations.adventure_agenda import stage_next
     from integrations.adventure_turn_review import stage_world_turn,model_profile
     old=validate_session(base)
-    if model_profile(old["world"]["packet"])!={"mode":"fixture"}:
-        raise ValueError("World-only worker not qualified for real model profiles")
+    if (model_name is None)!=(embedding_model is None):raise ValueError("Model and embedding must be configured together")
+    from integrations.concordia_local import installed_profile,factories
+    profile={"mode":"fixture"} if model_name is None else installed_profile(model_name,embedding_model)
+    if model_profile(old["world"]["packet"])!=profile:
+        raise ValueError("Saved model/embedding artifacts differ; explicit migration required")
+    if preparation is not None and model_name is not None:
+        raise ValueError("Private preparation remains fixture-only")
     if old["turns"][-1]["packet"].get("boundary")=="player_decision":
         raise ValueError("A real player decision is due")
     from integrations.adventure_preparation import validate as validate_preparation
     start_world=validate_preparation(base,preparation) if preparation is not None else old["world"]
+    kwargs={}
+    if model_name is not None:
+        models,embedders=factories(model_name,embedding_model)
+        # Same pinned native factory as an explicit player turn; the empty
+        # input list is a guard against requesting any human action.
+        kwargs={"local_profile":profile,"factory":lambda:factory([],model=models("diagnostic-world"),embedder=embedders("diagnostic-world"))}
     result=stage_next(start_world,boundary="continue_world",
-        reviewer="fixture world proposal, not approval",scope="synthetic")["packet"]
+        reviewer="fixture world proposal, not approval" if model_name is None else "Local model world proposal, not approval",scope="synthetic",**kwargs)["packet"]
+    if model_name is not None and installed_profile(model_name,embedding_model)!=profile:
+        raise ValueError("Local model artifacts changed during speculative turn")
     if result.get("kind")=="local_initiative":raw=result["result"]["candidate"]
     elif result.get("kind")=="commander_initiative":raw=result["result"]["packet"]["candidate"]
     else:raise ValueError("Specialized agenda work or control boundary requires review")

@@ -26,7 +26,7 @@ def _session(base,factory):
     from scripts.native_session_rehearsal import factory as fixture_factory
     return restore(copy.deepcopy(base),factory=factory or (lambda:fixture_factory([])),scope="synthetic")
 
-def discover(base,*,boundary,scope,factory=None):
+def discover(base,*,boundary,scope,factory=None,local_profile=None):
     """Offer existing eligible work; never advance time or choose for player.
 
     Private host only. Exact state and source IDs are not transmitted to
@@ -37,8 +37,11 @@ def discover(base,*,boundary,scope,factory=None):
     if scope!="synthetic" or boundary not in ("continue_world","player_decision","successor_choice"):
         raise ValueError("Explicit synthetic director boundary required")
     p,log=native_journal(base)
-    if model_profile(p)!={"mode":"fixture"}:
-        raise ValueError("Only fixture world forks are qualified")
+    saved_profile=model_profile(p)
+    if local_profile is None:
+        if saved_profile!={"mode":"fixture"}:raise ValueError("Only fixture world forks are qualified by default")
+    elif (factory is None or saved_profile.get("mode")!="local_ollama" or saved_profile!=local_profile):
+        raise ValueError("Exact installed local model profile and factory required")
     session=_session(base,factory)
     try:
         sim,res,routes,notice,macro=session
@@ -248,7 +251,7 @@ def discover(base,*,boundary,scope,factory=None):
     finally:
         close(session)
 
-def stage(base,agenda,*,choice,reviewer,scope,factory=None):
+def stage(base,agenda,*,choice,reviewer,scope,factory=None,local_profile=None):
     """Route exactly one offered option to the existing native adapter.
 
     No arbitrary arguments, model-selected imports or automatic approval.
@@ -273,13 +276,15 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
         raise ValueError("Explicit independent synthetic review required")
     p=agenda["packet"]
     if (p["boundary"]!="continue_world" or p["status"]!="ready"
-        or agenda!=discover(base,boundary=p["boundary"],scope=scope,factory=factory)):
+        or agenda!=discover(base,boundary=p["boundary"],scope=scope,factory=factory,local_profile=local_profile)):
         raise ValueError("Stale or changed private agenda")
     selected=[x for x in p["options"] if x["id"]==choice]
     if len(selected)!=1:
         raise ValueError("Expected one exact offered opportunity")
     item=selected[0]
     kind,args=item["kind"],item["args"]
+    if local_profile is not None and kind!="local_initiative":
+        raise ValueError("Real local model agenda supports visible local initiative only; specialist or remote work needs review")
     if kind=="formation_arrival":
         result=stage_arrival(base,reviewer=reviewer,scope=scope,factory=factory,**args)
     elif kind=="commander_initiative":
@@ -334,7 +339,13 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
         session=_session(base,factory)
         try:
             step=advance_world_step(session[0],actor=args["actor"],scope=scope)
-            result=stage_autonomous(snapshot(session),base=base,scope=scope)
+            world=snapshot(session)
+            if local_profile is not None:
+                from integrations.adventure_checkpoint import _digest
+                world["packet"]["diagnostic_model_mode"]=local_profile["mode"]
+                world["packet"]["diagnostic_model_profile"]=copy.deepcopy(local_profile)
+                world["sha256"]=_digest(world["packet"])
+            result=stage_autonomous(world,base=base,scope=scope)
             result={"step":step,"candidate":result}
         finally:
             close(session)
@@ -345,7 +356,7 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
         "publication_allowed":False})
 
 
-def stage_next(base,*,boundary,reviewer,scope,factory=None):
+def stage_next(base,*,boundary,reviewer,scope,factory=None,local_profile=None):
     """Select the first eligible item in the bounded private agenda.
 
     The native world controls what is actually eligible. This default is
@@ -354,13 +365,13 @@ def stage_next(base,*,boundary,reviewer,scope,factory=None):
     director can instead select another offered ID. Never loop automatically
     past a meaningful player boundary, and never approve one's own result.
     """
-    agenda=discover(base,boundary=boundary,scope=scope,factory=factory)
+    agenda=discover(base,boundary=boundary,scope=scope,factory=factory,local_profile=local_profile)
     p=agenda["packet"]
     if p["status"]!="ready":
         return _seal({"scope":scope,"base":base["sha256"],"status":p["status"],
             "agenda_hash":agenda["hash"],"publication_allowed":False})
     return stage(base,agenda,choice=p["options"][0]["id"],reviewer=reviewer,
-        scope=scope,factory=factory)
+        scope=scope,factory=factory,local_profile=local_profile)
 
 def stage_no_development(base,agenda,*,choice,reason,reviewer,scope,factory=None):
     """Record an independently reviewed no-change on one exact witness.

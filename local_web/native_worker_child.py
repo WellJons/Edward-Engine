@@ -11,8 +11,7 @@ def main():
     request=json.loads(a.input.read_text(encoding="utf-8"))
     if set(request)-{"preparation"}!={"action","base","model","embedding_model"}:raise ValueError("Invalid local proposal input")
     if request["action"] is None:
-        if request["model"] is not None or request["embedding_model"] is not None:raise ValueError("World-only proposal requires fixture profile")
-        result=propose_world(base=request["base"],preparation=request.get("preparation"))
+        result=propose_world(base=request["base"],preparation=request.get("preparation"),model_name=request["model"],embedding_model=request["embedding_model"])
     else:result=propose(request["action"],base=request["base"],model_name=request["model"],embedding_model=request["embedding_model"],preparation=request.get("preparation"))
     if request.get("preparation") is not None:
         from integrations.adventure_preparation import verify_native_memory

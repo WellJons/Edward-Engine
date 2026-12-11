@@ -90,8 +90,9 @@ class Store:
         if row is None:raise Conflict("Сначала требуется опубликованная сцена")
         previous=unpack(c,row["private_json"],row["bundle_digest"])
         p=validate_session(previous["pair"])
-        if model_profile(p["world"]["packet"])!={"mode":"fixture"}:
-            raise Conflict("Автономный режим пока проверяется на диагностической истории")
+        # Validate a saved fixture or exact local Ollama profile. The
+        # proposal worker verifies actual installed artifacts before acting.
+        model_profile(p["world"]["packet"])
         last=p["turns"][-1]["packet"]
         direction=previous["quality"]["receipt"]["packet"]["direction"]
         if last.get("boundary")=="player_decision" or direction["stop_reason"]!="natural_pause":
