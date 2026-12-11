@@ -369,7 +369,7 @@ function updateDirectorProgress(){
   if(!show)return;
   const stage=job?.stage||"queued";
   const label={queued:"Запрос в очереди",proposing:"Расчёт мира",retry_proposal:"Повтор расчёта ожидает запуска",world_review:"Нужна проверка последствий",approved:"Мир проверен",drafting:"Подготовка повествования",narrative_review:d.quality_required?"Содержательная проверка сцены":"Нужна проверка текста и публикация",failed:"Обработка остановлена"}[stage]||"Ожидание";
-  const detail={proposal_failed:"Расчёт не завершён",proposal_interrupted:"Расчёт прерван при перезапуске",draft_failed:"Черновик не получен",worker_configuration:"Конфигурация изменилась"}[job?.error_code];
+  const detail={proposal_failed:"Расчёт не завершён",proposal_interrupted:"Расчёт прерван при перезапуске",draft_failed:"Черновик не получен",worker_configuration:"Конфигурация изменилась",world_repeat:"Повторён тот же отклонённый расчёт"}[job?.error_code];
   const health=d.worker?.state==="configuration_mismatch"?" · Конфигурация обработчика отличается":!d.worker?.online?" · Обработчик вне сети":"";
   const quality=d.quality_job;
   const qualityLabel=quality&&stage==="narrative_review"?({queued:"Критик в очереди",assessing:"Независимая проверка",rejected:"Сцена отклонена",repair_pending:"Исправление повествования",repaired:"Черновик исправлен, нужна повторная проверка",passed:"Критик завершил проверку; требуется утверждение",failed:"Проверка остановлена"}[quality.stage]||"Проверка") +" · попытка "+quality.attempt+"/3":null;
