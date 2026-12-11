@@ -67,7 +67,9 @@ def verify_two_turn_publication(first_candidate,first_approval,first_pair,candid
         else:raise AssertionError("Expected rollback")
         assert s.world_reference()==before and s.native_base()==first_pair
         assert s.page("chronicles")["active"]["request_id"]==b
-        with s.db() as db:db.execute("DROP TRIGGER reject_native_test")
+        with s.db() as db:
+            assert db.execute("SELECT COUNT(*) FROM native_archive_turns").fetchone()[0]==1
+            db.execute("DROP TRIGGER reject_native_test")
         assert s.native_publish(b,second_bundle)=={"revision":2,"canonical":False}
         assert s.native_base()==pair
         assert s.world_reference()["reference"]["revision"]==2
@@ -93,6 +95,38 @@ def verify_two_turn_publication(first_candidate,first_approval,first_pair,candid
         except ValueError:pass
         else:raise AssertionError("Corrupt archived visible history accepted")
         assert audit(path)==report
+        from local_web.archive_audit import compact_backup,export_source
+        from local_web.archive_storage import encode,FORMAT
+        assert report["storage"]["normalized_publications"]==2
+        assert report["storage"]["indexed_turns"]==2
+        assert report["storage"]["indexed_events"]==sum(1+len(t["packet"]["consequences"]) for t in pair["packet"]["turns"])
+        assert report["storage"]["manifest_bytes"]<report["capacity"]["total_private_bundle_bytes"]
+        export=Path(folder)/"source.json"
+        entry=first["packet"]["consequences"][0]
+        export_source(path,entry["id"],export)
+        assert json.loads(export.read_text(encoding="utf-8"))["source"]["entry"]==entry
+        # Construct a legacy storage copy using the exact same original
+        # native publications. Migration must not modify source or hashes.
+        legacy=Path(folder)/"legacy.sqlite3";verified_backup(path,legacy)
+        with Store(legacy).db() as db:
+            for revision,bundle in enumerate((first_bundle,second_bundle),1):
+                db.execute("UPDATE native_publications SET private_json=? WHERE revision=?",(encode(bundle),revision))
+            db.execute("DELETE FROM native_archive_events")
+            db.execute("DELETE FROM native_archive_turns")
+            db.execute("DELETE FROM native_archive_objects")
+        legacy_report=audit(legacy)
+        assert legacy_report["storage"]["normalized_publications"]==0
+        compact=Path(folder)/"compact.sqlite3"
+        checked=compact_backup(legacy,compact)
+        assert checked["storage"]["normalized_publications"]==2
+        assert checked["head_pair"]==pair["sha256"]
+        assert Store(compact).native_history()==[first_bundle,second_bundle]
+        assert audit(legacy)==legacy_report
+        with Store(compact).db() as db:
+            db.execute("UPDATE native_archive_events SET actor='Tampered' WHERE entry_id=?",(entry["id"],))
+        try:audit(compact)
+        except ValueError:pass
+        else:raise AssertionError("Corrupt normalized source index accepted")
 
 
     verify_quality_publication(first_bundle,second_bundle)
