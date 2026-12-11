@@ -154,3 +154,46 @@ def stage(base, *, actor, offers_hash, reviewer, scope, factory=None):
         return {"packet":packet,"hash":digest(packet)}
     finally:
         close(session)
+
+
+def private_history(world, *, scope, limit=20):
+    """Auditable *historical* politics; never a player-facing news channel.
+
+    Original native StoryState is the sole authority for the current ruler,
+    mandate, standing and control. This index retains only original fired
+    political outcomes whose exact native receipts remain in the journal.
+    No expected future coup is counted as a completed event.
+    """
+    if (scope!="synthetic" or type(limit) is not int or not 1<=limit<=100):
+        raise ValueError("Private bounded native political history required")
+    with world.lock:
+        log=world.get_narrative_log()
+        records=[]
+        for entry in log:
+            if entry["kind"]!="offscreen_resolution":
+                continue
+            try:
+                payload=json.loads(entry["text"])
+            except (TypeError,ValueError) as exc:
+                raise ValueError("Invalid native offscreen political record") from exc
+            if not isinstance(payload,dict) or payload.get("political") is None:
+                continue
+            plan=payload["political"]
+            beat=payload.get("beat")
+            if (not isinstance(plan,dict)
+                or plan.get("kind") not in POLITICAL_KINDS
+                or not isinstance(beat,str) or not beat
+                or world.story.fired.get(beat,0)<1
+                or not any(f["storylet_id"]==beat and f["source"]==entry["actor"]
+                           for f in world.story.fired_log)):
+                raise ValueError("Unfired political history claim")
+            records.append({
+                "actor":entry["actor"],"location_id":entry["location_id"],
+                "kind":plan["kind"],"source_id":entry["id"],
+                "source_hash":digest(entry), "world_minute":payload["minute"],
+                "outcome_hash":digest(plan),
+                "historical_not_current":True})
+        # The private history contains no automatic courier, global event
+        # broadcast or direct statement of a present political regime.
+        records.sort(key=lambda x:x["source_id"],reverse=True)
+        return records[:limit]
