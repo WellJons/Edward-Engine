@@ -108,9 +108,11 @@ async function refresh(first=false){
   refreshing=true;
   const ch=channel,g=epoch;
   try{
-    const [data,latestStatus]=await Promise.all([api("/api/history?channel="+ch),api("/api/status")]);
+    const known=typeof worldDigest!=="undefined"&&worldDigest?worldDigest:"";
+    const [data,latestStatus]=await Promise.all([api("/api/history?channel="+ch+"&view=1&world_digest="+encodeURIComponent(known)),api("/api/status")]);
     if(g!==epoch||ch!==channel)return;
-    status=latestStatus;
+    status={...latestStatus,director:data.director};
+    if(typeof acceptWorldPage==="function")acceptWorldPage(data);
     const near=sc.scrollHeight-sc.scrollTop-sc.clientHeight<110;
     const top=sc.scrollTop;
     let changed=first;
