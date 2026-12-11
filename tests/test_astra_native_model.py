@@ -1,0 +1,64 @@
+"""Shared Astra native route: budget, profile and launch wiring, no paid calls."""
+import argparse
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from integrations.adventure_turn_review import model_profile
+from local_web.launch import commands
+from local_web.native_worker import policy
+from providers.astra.client import ProviderError
+from providers.astra.native_model import BoundedBridge,profile,CALL_BUDGET
+
+class FakeBridge:
+    def __init__(self,root):
+        self.requests=Path(root)/"requests"
+        self.requests.mkdir()
+        self.calls=[]
+    def bridge_health(self):
+        return {"status":"connected","protocol_version":"0.2.0","isolated_context":False}
+    def submit(self,ident,prompt,*,scope):
+        if scope!="synthetic":raise AssertionError(scope)
+        p=self.requests/(ident+".json")
+        if not p.exists():
+            p.write_text(json.dumps({"prompt":prompt}),encoding="utf-8")
+            self.calls.append(ident)
+    def result(self,ident,timeout):
+        return {"text":"Synthetic answer."}
+
+class AstraNativeTests(unittest.TestCase):
+    def test_budget_is_durable_and_retry_same_input_does_not_dispatch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            c=FakeBridge(folder)
+            a=BoundedBridge(c,"req",scope="synthetic")
+            for i in range(CALL_BUDGET):
+                self.assertEqual(a.ask(f"fixture {i}",kind="text",limit=32),"Synthetic answer.")
+            self.assertEqual(len(c.calls),CALL_BUDGET)
+            b=BoundedBridge(c,"req",scope="synthetic")
+            b.ask("fixture 0",kind="text",limit=32)
+            with self.assertRaises(ProviderError):b.ask("new",kind="text",limit=32)
+            with self.assertRaises(ProviderError):BoundedBridge(c,"req",scope="canonical")
+            self.assertEqual(len(c.calls),CALL_BUDGET)
+
+    def test_profile_does_not_claim_isolation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p=profile(folder,client=FakeBridge(folder))
+            self.assertEqual(model_profile({"diagnostic_model_mode":p["mode"],"diagnostic_model_profile":p}),p)
+            with self.assertRaises(ValueError):
+                model_profile({"diagnostic_model_mode":p["mode"],"diagnostic_model_profile":p|{"isolated_context":True}})
+
+    def test_launch_wires_real_bridge_without_local_models(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            a=argparse.Namespace(concordia_python=root/"python",model=None,embedding_model=None,
+                astra_bridge=root/"bridge",astra_world=True,data=root/"data",port=8765,lan=True)
+            server,worker=commands(a)
+            self.assertIn("--astra-world",worker)
+            self.assertIn("--astra-bridge",worker)
+            self.assertNotIn("--fixture",worker)
+            self.assertNotIn("--model",worker)
+            self.assertNotIn("--embedding-model",worker)
+            with self.assertRaises(ValueError):policy(python=a.concordia_python,astra_world=True)
+            with self.assertRaises(ValueError):policy(python=a.concordia_python,model="x",embedding="y",bridge=a.astra_bridge,astra_world=True)
