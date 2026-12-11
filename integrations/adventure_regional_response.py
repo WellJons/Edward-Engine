@@ -12,6 +12,7 @@ import re
 from core.turns import digest
 
 EVIDENCE = re.compile(r"deep-time:fire_and_iron:polity-crises:[0-9a-f]{64}")
+TREATY_EVIDENCE = re.compile(r"deep-time:fire_and_iron:civ\\.treaties:[0-9]+:[0-9a-f]{64}")
 RUN_ID = "integration-test-regional-response"
 REVIEW_KIND = "regional_response_review"
 
@@ -22,7 +23,8 @@ def _validated_claim(report):
         or type(report.get("message_id")) is not int
         or report["message_id"] <= 0
         or not isinstance(report.get("evidence"), str)
-        or not EVIDENCE.fullmatch(report["evidence"])
+        or not (EVIDENCE.fullmatch(report["evidence"])
+                or TREATY_EVIDENCE.fullmatch(report["evidence"]))
         or not isinstance(report.get("claim"), str)
         or len(report["claim"]) > 8000):
         raise ValueError("Not a delivered regional crisis report")
@@ -30,10 +32,32 @@ def _validated_claim(report):
         claim = json.loads(report["claim"])
     except (ValueError, TypeError) as exc:
         raise ValueError("Invalid reported regional claim") from exc
-    if (not isinstance(claim, dict)
+    if (not isinstance(claim,dict)
+        or type(claim.get("macro_cycle")) is not int
+        or claim["macro_cycle"]<0):
+        raise ValueError("Unrecognized native historical claim")
+    if claim.get("kind")=="historical_public_treaty_record":
+        if (not TREATY_EVIDENCE.fullmatch(report["evidence"])
+            or set(claim)!={"kind","macro_cycle","record"}
+            or not isinstance(claim["record"],dict)
+            or set(claim["record"])!={"treaties","embargoes","breaches","caps","kinds"}):
+            raise ValueError("Invalid original public treaty claim")
+        public=claim["record"]
+        if (not isinstance(public["treaties"],list)
+            or not isinstance(public["embargoes"],list)
+            or not isinstance(public["breaches"],dict)
+            or not isinstance(public["caps"],dict)
+            or not isinstance(public["kinds"],dict)
+            or any(not isinstance(item,dict) or set(item)-{"parties","ticks_left","kind"}
+                   for item in public["treaties"])):
+            raise ValueError("Unrecognized native public treaty projection")
+        # A published treaty report never includes an unpublished proposal.
+        if "pending" in report["claim"].lower():
+            raise ValueError("Private pending treaties cannot be advertised as public")
+        return claim
+    if (not EVIDENCE.fullmatch(report["evidence"])
         or set(claim) != {"kind", "macro_cycle", "polity", "crises"}
         or claim["kind"] != "historical_polity_crisis_report"
-        or type(claim["macro_cycle"]) is not int or claim["macro_cycle"] < 0
         or not isinstance(claim["polity"], str)
         or not 1 <= len(claim["polity"]) <= 120
         or not isinstance(claim["crises"], list)
@@ -96,7 +120,8 @@ def opportunities(session, *, scope):
                 found.append({"recipient": recipient, "actor": actor,
                               "message_id": report["message_id"],
                               "report_hash": digest(report),
-                              "polity": claim["polity"]})
+                              "polity": claim.get("polity", "published_treaties"),
+                              "report_kind": claim["kind"]})
         # News is subject to real delivery order; it cannot starve urgent
         # on-scene NPC initiative in the parent agenda.
         return sorted(found, key=lambda x: (x["message_id"], x["recipient"]))[:4]
@@ -146,7 +171,8 @@ def stage(base, *, recipient, message_id, report_hash, reviewer, scope, factory=
             message = (f"{SALIENT_TAG} personally received a report attributed to "
                        f"{report['from']} at world minute {packet['minute']}; "
                        f"sent at {report['sent_minute']}. Historical, unverified claim "
-                       f"about {claim['polity']}; not direct observation or present fact: "
+                       f"about {claim.get('polity', 'published treaties and sanctions')}; "
+                       f"not direct observation or present fact: "
                        + report["claim"])
             sim.observation_queue.add(actor, message[:8500], ())
         step = advance_world_step(sim, actor=actor, regional_initiative=True, scope=scope)
