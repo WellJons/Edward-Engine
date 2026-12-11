@@ -36,6 +36,9 @@ class Store:
               status TEXT NOT NULL CHECK(status IN ('queued','running','done','error','cancelled')),
               created_at TEXT NOT NULL, updated_at TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0,error TEXT
             );
+            CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS bookmarks(turn_id INTEGER PRIMARY KEY REFERENCES turns(id),created_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS notes(channel TEXT PRIMARY KEY CHECK(channel IN ('chronicles','sandbox')), body TEXT NOT NULL, revision INTEGER NOT NULL, updated_at TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS channel_history ON turns(channel,id);
             CREATE UNIQUE INDEX IF NOT EXISTS one_active_turn ON turns(channel) WHERE status IN ('queued','running');
             """)
@@ -71,7 +74,7 @@ class Store:
         if type(limit) is not int or not 1<=limit<=100 or (before is not None and (type(before) is not int or before<1)):
             raise ValueError("Invalid page")
         with self.db() as c:
-            q="SELECT * FROM turns WHERE channel=?"; args=[ch]
+            q="SELECT turns.*,EXISTS(SELECT 1 FROM bookmarks WHERE turn_id=turns.id) AS bookmarked FROM turns WHERE channel=?"; args=[ch]
             if before is not None: q+=" AND id<?"; args.append(before)
             rows=c.execute(q+" ORDER BY id DESC LIMIT ?",[*args,limit+1]).fetchall()
             active=c.execute("SELECT * FROM turns WHERE channel=? AND status IN ('queued','running')",(ch,)).fetchone()
@@ -91,10 +94,24 @@ class Store:
             cur=c.execute("UPDATE turns SET status=?,reply=?,error=?,updated_at=? WHERE id=? AND channel='sandbox' AND status='running' AND attempt=?",
                 ("done" if error is None else "error",reply,error,now(),id,attempt))
             if cur.rowcount!=1: raise Conflict("Stale sandbox result")
-    def recover(self):
+    def recover(self,*,preserve_running=False):
+        if preserve_running: return
         with self.db() as c:
             c.execute("UPDATE turns SET status='error',error=?,updated_at=? WHERE channel='sandbox' AND status='running'",
                 ("Сервер перезапущен во время генерации. Повторите ход.",now()))
+    def running(self):
+        with self.db() as c:
+            row=c.execute("SELECT * FROM turns WHERE channel='sandbox' AND status='running'").fetchone()
+            return dict(row) if row else None
+    def bind_provider(self,identity):
+        """Keep sandbox requests attached to their exact provider across restarts."""
+        if not isinstance(identity,str) or not identity.strip(): raise ValueError("Invalid provider")
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("SELECT value FROM settings WHERE key='sandbox_provider'").fetchone()
+            if row and row["value"]!=identity and c.execute("SELECT 1 FROM turns WHERE channel='sandbox' LIMIT 1").fetchone():
+                raise Conflict("Sandbox already bound to another provider; use another data directory")
+            c.execute("INSERT INTO settings(key,value) VALUES('sandbox_provider',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(identity,))
     def change(self,ch,id,action):
         channel(ch)
         if type(id) is not int or id<1 or action not in ("retry","cancel"): raise ValueError("Invalid action")
@@ -168,3 +185,44 @@ class Store:
             target.unlink(missing_ok=True)
             raise
         return target
+
+    def overview(self,ch):
+        channel(ch)
+        with self.db() as c:
+            counts=c.execute("SELECT count(*) AS turns,count(reply) AS replies,coalesce(sum(length(user_text)+coalesce(length(reply),0)),0) AS chars,min(created_at) AS since,max(updated_at) AS last FROM turns WHERE channel=?",(ch,)).fetchone()
+            saved=c.execute("SELECT count(*) FROM bookmarks b JOIN turns t ON t.id=b.turn_id WHERE t.channel=?",(ch,)).fetchone()[0]
+            note=c.execute("SELECT body,revision,updated_at FROM notes WHERE channel=?",(ch,)).fetchone()
+        return dict(counts)|{"bookmarks":saved,"note":dict(note) if note else {"body":"","revision":0,"updated_at":None}}
+    def bookmark(self,ch,id,enabled):
+        channel(ch)
+        if type(id) is not int or id<1 or type(enabled) is not bool: raise ValueError("Invalid bookmark")
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if not c.execute("SELECT 1 FROM turns WHERE channel=? AND id=?",(ch,id)).fetchone():
+                raise ValueError("Unknown turn")
+            if enabled:
+                c.execute("INSERT OR IGNORE INTO bookmarks(turn_id,created_at) VALUES(?,?)",(id,now()))
+            else: c.execute("DELETE FROM bookmarks WHERE turn_id=?",(id,))
+        return {"id":id,"bookmarked":enabled}
+    def bookmarks(self,ch,before=None,limit=40):
+        channel(ch)
+        if type(limit) is not int or not 1<=limit<=100 or (before is not None and (type(before) is not int or before<1)):
+            raise ValueError("Invalid bookmark page")
+        sql="SELECT t.*,1 AS bookmarked FROM turns t JOIN bookmarks b ON t.id=b.turn_id WHERE t.channel=?"
+        args=[ch]
+        if before is not None: sql+=" AND t.id<?"; args.append(before)
+        with self.db() as c:
+            rows=c.execute(sql+" ORDER BY t.id DESC LIMIT ?",[*args,limit+1]).fetchall()
+        return {"turns":[dict(r) for r in rows[:limit]],"has_more":len(rows)>limit}
+    def save_note(self,ch,body,revision):
+        channel(ch)
+        if not isinstance(body,str) or len(body)>12000 or type(revision) is not int or revision<0:
+            raise ValueError("Invalid note")
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            old=c.execute("SELECT revision FROM notes WHERE channel=?",(ch,)).fetchone()
+            actual=old["revision"] if old else 0
+            if actual!=revision: raise Conflict("Заметка изменена на другом устройстве. Обновите её перед сохранением.")
+            stamp=now()
+            c.execute("INSERT INTO notes(channel,body,revision,updated_at) VALUES(?,?,?,?) ON CONFLICT(channel) DO UPDATE SET body=excluded.body,revision=excluded.revision,updated_at=excluded.updated_at",(ch,body,revision+1,stamp))
+        return {"body":body,"revision":revision+1,"updated_at":stamp}
