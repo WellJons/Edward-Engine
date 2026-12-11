@@ -73,6 +73,11 @@ class Jobs:
                     old=c.execute("SELECT candidate FROM native_jobs WHERE request_id=? AND stage='world_review'",(request,)).fetchone()
                     if not old:raise Conflict("Exact world review required")
                     require_approval(c,request,json.loads(old["candidate"]),artifact)
+            if next_stage=="drafting":
+                from local_web.source_direction import ready
+                old=c.execute("SELECT approval FROM native_jobs WHERE request_id=? AND stage='approved'",(request,)).fetchone()
+                if not old:raise Conflict("Approved native source required")
+                ready(c,request,json.loads(old["approval"]))
             if next_stage=="world_review" and isinstance(artifact,dict):
                 archived=c.execute("SELECT 1 FROM native_world_retries WHERE request_id=? AND candidate_hash=?",
                     (request,artifact.get("sha256"))).fetchone()
