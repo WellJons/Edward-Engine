@@ -517,3 +517,69 @@ assessment, отмену и лимит попыток. Это не квалиф�
 и плана, independent world review и квалификация моделей. После этого —
 перенос подтверждённого канона и локальное развёртывание. Не считать
 очередь автоматически действующим полноценным режиссёром.
+
+
+## 0.9 — личная память свидетелей и постоянный планировщик (development)
+
+Новый director_evidence восстанавливает из всех предыдущих private quality
+publications индивидуальные подтверждённые свидетельства, последнюю
+reviewed voice/communication profile, эмоциональные обязательства и
+прошлые мотивы. Использует approved native source и действительные
+salience_review receipts, не местонахождение само по себе. Возвращение
+персонажа после отсутствия не стирает прежние reviewed memories.
+Неподтверждённое восприятие не становится знанием NPC. Исторический
+source id и witness identity проверяются. Не передаются полный checkpoint,
+секреты других NPC или private world ledger в Astra.
+
+Два локальных model calls создают только proposal: сначала grounded witness
+и motif inputs, затем direction/continuity для точного текущего черновика.
+Валидируются исходные ID, обязательные свидетели, прошлые memory objects,
+неизменность established voice, реальные excerpts, давление и все события.
+Художественная интерпретация и выбор мотивов остаются предметом review.
+Если source/draft не поддерживает обязательство, нельзя придумывать
+событие. Лимит контекста проверяется явно, без молчаливого усечения.
+Это пока ограниченная синтетическая история, не бесконечная каноническая
+память и не полноценный предсценический режиссёр.
+
+Опциональный --planner-model запускает постоянный процесс в среде
+Concordia. Он автоматически создаёт один план на точный draft, сохраняет
+его в native_planner_jobs, после рестарта читает сохранённое предложение,
+а не генерирует снова. Прерванное planning помечается failed. Может
+предложить новый план после ремонта, если critic ещё не поставил
+действительный старый план в очередь. Соперничающий результат не может
+привязаться к другому ходу. UI показывает только stage.
+
+```powershell
+python -m local_web.launch --quality --fixture --data "$HOME/.edward-quality" --concordia-python "C:\EdwardDirector\director-venv\Scripts\python.exe" --planner-model "INSTALLED_PLANNER" --critic-model "INSTALLED_CRITIC"
+```
+
+Приватный экспорт автоматически сохранённого proposal:
+
+```powershell
+python -m local_web.native_planner --data "$HOME/.edward-quality" --request "UUID" export --out "$HOME/planner-proposal.json"
+```
+
+После содержательной проверки доверенный режиссёр явно принимает его
+(это ставит работу критика в очередь, не утверждает публикацию):
+
+```powershell
+python -m local_web.native_planner --data "$HOME/.edward-quality" --request "UUID" accept --saved --critic-model "INSTALLED_CRITIC"
+```
+
+Допустим отдельный evidence export и отдельная команда propose --model
+с новым --out, затем accept --file вместо --saved. Только private data
+paths вне репозитория, заранее установленные локальные модели. Отпечатки
+проверяются до/после каждого вызова. Никакого автоутверждения witness
+inputs, world candidate или critic pass. Режиссёр может сохранить
+отклонённое предложение и использовать прежний ручной reviewed path.
+
+Регрессии: возвращающийся после отсутствия NPC, запрет общей памяти
+по соседству, подмена voice/истории, durable planning после рестарта,
+устаревший draft hash, прерванный инференс, интеграция с native fixture
+и существующим repair/critic queue. Модельные ответы в CI синтетические.
+
+Следующая точка: независимый world review до narration, квалификация
+реального planner/critic и Astra, перевод предсценического director brief
+на исходные события, безопасное автоматическое принятие только после
+квалификации. Затем импорт подтверждённого канона и LAN. Не сбрасывать
+живую историю и не выдавать модельное предложение за доказанное знание.
