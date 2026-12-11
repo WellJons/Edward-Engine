@@ -1,6 +1,6 @@
 # Edward Engine — ревизия проекта на 11 декабря 2026 года
 
-**База ревизии:** \`main\`, коммит \`0204e1a764ee50725eb63304a5c35e928ecdab00\`. Это технический аудит репозитория и GitHub Actions. Он **не** подтверждает работоспособность установленной у автора версии, качество реальной локальной модели, содержимое приватного Notion или успешную каноническую миграцию.
+**База ревизии:** `main`, коммит `0204e1a764ee50725eb63304a5c35e928ecdab00`. Это технический аудит репозитория и GitHub Actions. Он **не** подтверждает работоспособность установленной у автора версии, качество реальной локальной модели, содержимое приватного Notion или успешную каноническую миграцию.
 
 **Главный вывод:** оригинальные Concordia Adventure / Deep Time и Talemate уже выполняются и проходят серьёзные интеграционные проверки на **синтетическом мире**. Но **единого продукта «ввод Эда → реальный автономный мир → изолированные NPC → проверенная сцена → согласованное сохранение → постоянный чат» ещё нет**. Дальнейшее добавление похожих симуляционных адаптеров без закрытия этого разрыва имеет низкую ценность.
 
@@ -8,10 +8,10 @@
 
 | Контур | Доказательство | Чего НЕ доказывает |
 |---|---|---|
-| Общие тесты, Windows и Linux | GitHub Actions \`Engine tests\`, success для \`0204e1a\`. По журналу Ubuntu: 484 обнаружено, 122 skipped, 362 без skip; \`compileall\` прошёл. | В общем Python окружении без upstream много нативных тестов пропускается. |
-| Нативная Concordia | \`Native Adventure foundation\`, success для \`0204e1a\`: upstream тесты, настоящие StoryDirector/WorldLedger, физика, NPC, время, StockFlowLedger, маршруты, политика, экономика, макро, чекпоинты, проверенный player boundary; последний блок экономических/политических тестов тоже исполнялся. | Используются диагностические WorldBible и deterministic/mock model, не приватный канон и не реальная игровая Qwen. |
-| Нативная Talemate | \`Native Talemate smoke\`, success для \`0204e1a\`: загрузка оригинальной библиотеки, отдельные процессы, создание NPC, перспективы, сцены, восстановление и передачи событий. | Не проверяет настоящую длительную игру с локальной моделью, скорость, качество текста и атомарную запись во все хранилища. |
-| Профили upstream | \`external-engines.lock.json\`, \`.gitmodules\`, \`scripts/external_engines.py\`; патчи оригинальной Concordia лежат в \`patches/\`. | Обновление одной только ZIP-версии Edward через \`tools/edward_update.py\` не устанавливает вложенные Git-submodules, среды и патчи. |
+| Общие тесты, Windows и Linux | GitHub Actions `Engine tests`, success для `0204e1a`. По журналу Ubuntu: 484 обнаружено, 122 skipped, 362 без skip; `compileall` прошёл. | В общем Python окружении без upstream много нативных тестов пропускается. |
+| Нативная Concordia | `Native Adventure foundation`, success для `0204e1a`: upstream тесты, настоящие StoryDirector/WorldLedger, физика, NPC, время, StockFlowLedger, маршруты, политика, экономика, макро, чекпоинты, проверенный player boundary; последний блок экономических/политических тестов тоже исполнялся. | Используются диагностические WorldBible и deterministic/mock model, не приватный канон и не реальная игровая Qwen. |
+| Нативная Talemate | `Native Talemate smoke`, success для `0204e1a`: загрузка оригинальной библиотеки, отдельные процессы, создание NPC, перспективы, сцены, восстановление и передачи событий. | Не проверяет настоящую длительную игру с локальной моделью, скорость, качество текста и атомарную запись во все хранилища. |
+| Профили upstream | `external-engines.lock.json`, `.gitmodules`, `scripts/external_engines.py`; патчи оригинальной Concordia лежат в `patches/`. | Обновление одной только ZIP-версии Edward через `tools/edward_update.py` не устанавливает вложенные Git-submodules, среды и патчи. |
 
 Ссылки на результаты данного SHA:
 - [Общие тесты](https://github.com/WellJons/Edward-Engine/actions/runs/48773960587)
@@ -24,26 +24,26 @@
 
 | Зона | Код / исходный компонент | Фактический уровень |
 |---|---|---|
-| Мир и сюжетные события | \`examples/adventure\` Concordia, \`adventure_offscreen.py\`, \`adventure_turn_review.py\` | Native + собственные проверяющие адаптеры на вымышленном мире; настоящая кампания ещё не перенесена. |
-| Индивидуальные NPC | Native RosterManager HOT/WARM/COLD, память/эмоции; \`adventure_world_initiative.py\`, \`adventure_talemate_progression.py\` | Нативные технические тесты; изоляция реального provider/оценка глубины характеров не доказана. |
-| География, время, поездки | \`adventure_routes.py\`, \`adventure_journeys.py\`, \`adventure_world_clock.py\`, \`adventure_journey_arrivals.py\` | Оригинальный граф/таймер с проверяемыми маршрутами, закрытиями и restore. |
-| Ресурсы, экономика, снабжение | \`StockFlowLedger\`, \`adventure_resources.py\`, \`adventure_economic_initiative.py\`, \`adventure_political_fallout.py\` | Настоящие native flow receipts и сохранение остатков в тестах; нет достоверных канонических балансов. |
-| Политика | \`adventure_political.py\`, \`adventure_political_initiative.py\`, \`adventure_macro_treaties.py\` | События с источниками, мандатами и последствиями; реальные решения зависят от заранее разрешённых native Storylet и условий. Не готовая глобальная война. |
-| Физика, армия, потери | \`adventure_physical.py\`, \`adventure_military.py\`, \`adventure_formation_travel.py\` | Правила для подтверждённых индивидуальных и агрегатных последствий; **нет подтверждения полноценного автономного военного командования для всей карты**. |
-| Разграничение знаний | Native directed observations, \`adventure_transport.py\`, \`adventure_regional_response.py\`, \`adventure_couriers.py\` | Доставка сообщений/разделение перспектив квалифицированы в CI; реальная длинная игра может выявить другие утечки. |
-| Текст и сцены | Native Talemate + \`scripts/native_narrator.py\`, \`adventure_talemate_scene.py\`, \`adventure_talemate_checkpoint.py\` | Генерация, отдельная проверка, нативные сценические сохранения в диагностике; семантический контроль настоящего текста ещё не доказан. |
-| Миграция канона | \`canon_migration_*.py\`, \`adventure_migration_*.py\`, \`prepare_migration_bundle.py\` | Проекции, сверка и отдельная локальная репетиция. \`adventure_migration_session.open_rehearsal\` требует \`scope="synthetic"\` и \`RichLocalMockModel\`. |
-| Сайт и чат | \`docs/local-web-client-plan.md\` | **План**, не готовое веб-приложение. \`scripts/adventure.py server\` запускает upstream диагностический сервер на \`127.0.0.1\`, это не приватный Chronicles LAN-клиент. |
+| Мир и сюжетные события | `examples/adventure` Concordia, `adventure_offscreen.py`, `adventure_turn_review.py` | Native + собственные проверяющие адаптеры на вымышленном мире; настоящая кампания ещё не перенесена. |
+| Индивидуальные NPC | Native RosterManager HOT/WARM/COLD, память/эмоции; `adventure_world_initiative.py`, `adventure_talemate_progression.py` | Нативные технические тесты; изоляция реального provider/оценка глубины характеров не доказана. |
+| География, время, поездки | `adventure_routes.py`, `adventure_journeys.py`, `adventure_world_clock.py`, `adventure_journey_arrivals.py` | Оригинальный граф/таймер с проверяемыми маршрутами, закрытиями и restore. |
+| Ресурсы, экономика, снабжение | `StockFlowLedger`, `adventure_resources.py`, `adventure_economic_initiative.py`, `adventure_political_fallout.py` | Настоящие native flow receipts и сохранение остатков в тестах; нет достоверных канонических балансов. |
+| Политика | `adventure_political.py`, `adventure_political_initiative.py`, `adventure_macro_treaties.py` | События с источниками, мандатами и последствиями; реальные решения зависят от заранее разрешённых native Storylet и условий. Не готовая глобальная война. |
+| Физика, армия, потери | `adventure_physical.py`, `adventure_military.py`, `adventure_formation_travel.py` | Правила для подтверждённых индивидуальных и агрегатных последствий; **нет подтверждения полноценного автономного военного командования для всей карты**. |
+| Разграничение знаний | Native directed observations, `adventure_transport.py`, `adventure_regional_response.py`, `adventure_couriers.py` | Доставка сообщений/разделение перспектив квалифицированы в CI; реальная длинная игра может выявить другие утечки. |
+| Текст и сцены | Native Talemate + `scripts/native_narrator.py`, `adventure_talemate_scene.py`, `adventure_talemate_checkpoint.py` | Генерация, отдельная проверка, нативные сценические сохранения в диагностике; семантический контроль настоящего текста ещё не доказан. |
+| Миграция канона | `canon_migration_*.py`, `adventure_migration_*.py`, `prepare_migration_bundle.py` | Проекции, сверка и отдельная локальная репетиция. `adventure_migration_session.open_rehearsal` требует `scope="synthetic"` и `RichLocalMockModel`. |
+| Сайт и чат | `docs/local-web-client-plan.md` | **План**, не готовое веб-приложение. `scripts/adventure.py server` запускает upstream диагностический сервер на `127.0.0.1`, это не приватный Chronicles LAN-клиент. |
 
 ## 3. Главная проблема: несколько параллельных контуров, но нет одной точки запуска
 
 **Текущие отдельные входы:**
-- \`edward_director.py\` → \`core/runtime.py\` / старые \`postgres_*\` / Astra. Сам \`TurnRuntime.begin\` проверяет \`synthetic_only\` **у всех адаптеров**; обычный live-режим сознательно заблокирован.
-- \`scripts/adventure.py\` → stock Concordia Adventure server/playtest, диагностические WorldBible.
-- \`scripts/native_turn.py\` → один проверенный ход в Concordia, отдельные команды \`propose\` / \`approve\` / \`export-reviewed\`.
-- \`scripts/native_narrator.py\` → Talemate для отдельного ранее проверенного хода (свой ввод и выход файлов).
-- \`scripts/native_session.py\` → **тестовый** запуск нескольких независимых процессов, подтверждение restore, не постоянно работающий игровой сервер.
-- \`integrations/adventure_agenda.py\` → предложения и автономные шаги на синтетическом checkpoint, но не центральный боевой сервер; \`run_reviewed_sequence\` требует переданный независимый callback \`review\`.
+- `edward_director.py` → `core/runtime.py` / старые `postgres_*` / Astra. Сам `TurnRuntime.begin` проверяет `synthetic_only` **у всех адаптеров**; обычный live-режим сознательно заблокирован.
+- `scripts/adventure.py` → stock Concordia Adventure server/playtest, диагностические WorldBible.
+- `scripts/native_turn.py` → один проверенный ход в Concordia, отдельные команды `propose` / `approve` / `export-reviewed`.
+- `scripts/native_narrator.py` → Talemate для отдельного ранее проверенного хода (свой ввод и выход файлов).
+- `scripts/native_session.py` → **тестовый** запуск нескольких независимых процессов, подтверждение restore, не постоянно работающий игровой сервер.
+- `integrations/adventure_agenda.py` → предложения и автономные шаги на синтетическом checkpoint, но не центральный боевой сервер; `run_reviewed_sequence` требует переданный независимый callback `review`.
 
 Ни один из этих входов сам по себе не соединяет постоянный реальный игровой запрос с Notion-каноном, разрешением последствий, независимыми NPC, редактором, долговременной сценой и UI. Наиболее ценная следующая разработка — **единый host/runtime поверх существующих входов**, а не новые механики замены upstream.
 
@@ -51,30 +51,30 @@
 
 | Пересечение | Что обнаружено | Решение |
 |---|---|---|
-| SQL-симулятор vs Concordia | \`core/autonomy.py\`, \`integrations/postgres_autonomy.py\`, \`sql/*\` и новый \`adventure_agenda.py\` решают смежные вопросы. Старый код оставлен для экспорта/проверки канона. | Зафиксировать: **Concordia — будущий исполнитель; SQL — только источник/архив/сверка**, никакого второго живого симулятора. Не удалять старый код до миграции. |
-| Два слоя Concordia | \`integrations/native_world.py\` собирает generic-компоненты; \`adventure_*.py\` использует полноценный upstream Adventure. \`docs/adventure-foundation.md\` уже называет generic-подход экспериментом. | Оставить Adventure единственным рекомендуемым миром, generic слой только как учебный/миграционный тест. |
-| Несколько оркестраторов | \`core/runtime.py\`, \`scripts/native_turn.py\`, \`adventure_turn_review.py\`, \`adventure_agenda.py\`, \`scripts/native_session.py\` перекрывают стадии запроса/коммита, но не дают одного пользовательского процесса. | Построить **один документированный end-to-end контракт** и адаптировать существующие стадии; пока не писать пятый цикл. |
-| Два канала ИИ | \`providers/astra/client.py\` (общий Astra диалог; \`isolated_context=False\`) и отдельные native Talemate/Ollama процессы. | Для реальных NPC использовать доказанно изолированный backend. Astra как shared provider не отправлять секретные NPC-данные. |
+| SQL-симулятор vs Concordia | `core/autonomy.py`, `integrations/postgres_autonomy.py`, `sql/*` и новый `adventure_agenda.py` решают смежные вопросы. Старый код оставлен для экспорта/проверки канона. | Зафиксировать: **Concordia — будущий исполнитель; SQL — только источник/архив/сверка**, никакого второго живого симулятора. Не удалять старый код до миграции. |
+| Два слоя Concordia | `integrations/native_world.py` собирает generic-компоненты; `adventure_*.py` использует полноценный upstream Adventure. `docs/adventure-foundation.md` уже называет generic-подход экспериментом. | Оставить Adventure единственным рекомендуемым миром, generic слой только как учебный/миграционный тест. |
+| Несколько оркестраторов | `core/runtime.py`, `scripts/native_turn.py`, `adventure_turn_review.py`, `adventure_agenda.py`, `scripts/native_session.py` перекрывают стадии запроса/коммита, но не дают одного пользовательского процесса. | Построить **один документированный end-to-end контракт** и адаптировать существующие стадии; пока не писать пятый цикл. |
+| Два канала ИИ | `providers/astra/client.py` (общий Astra диалог; `isolated_context=False`) и отдельные native Talemate/Ollama процессы. | Для реальных NPC использовать доказанно изолированный backend. Astra как shared provider не отправлять секретные NPC-данные. |
 | Несколько способов сохранения | Legacy SQLite/PostgreSQL/Notion archive и отдельно нативные WorldLedger/Talemate Scene snapshots. | Нужен **единый durable transaction/recovery protocol** для одной сцены. Подписанный/хешированный конверт не равен атомарной синхронизации. |
-| Документация | \`README.md\` порядка 99 KB с описанием runtime 0.1–0.25, плюс 29 файлов \`docs/\`. | Текущие статусы вывести в начало README, историю оставить в документации. Не выдавать число модулей за процент готовности. |
+| Документация | `README.md` порядка 99 KB с описанием runtime 0.1–0.25, плюс 29 файлов `docs/`. | Текущие статусы вывести в начало README, историю оставить в документации. Не выдавать число модулей за процент готовности. |
 
 ## 5. Непроверенные требования пользователя
 
-1. **Настоящая локальная Qwen или другой выбранный LLM** с реальными решениями NPC, длинной памятью, русской речью, временем ответа, качеством и проверкой приватности. \`scripts/native_model_probe.py\` даёт диагностические пробы, но CI работает с фикстурами.
+1. **Настоящая локальная Qwen или другой выбранный LLM** с реальными решениями NPC, длинной памятью, русской речью, временем ответа, качеством и проверкой приватности. `scripts/native_model_probe.py` даёт диагностические пробы, но CI работает с фикстурами.
 2. **Именно канонический мир из Notion**, включая культуру, титулы, карту, персонажей, известные факты, отношения, судьбы и точку возобновления Эда. В публичном репозитории есть только безопасные фикстуры, это правильно.
 3. **Устойчивое единое сохранение мира + сцены + архива** после произвольных сбоев и перезапуска, без повторного хода, приращения невозможных фактов и утечек.
 4. **Автоматическое разумное продолжение мира** без ручного выбора каждого нового модуля и без starvation у удалённых действующих персонажей. Сейчас большинство предлагаемых инициатив ограничено заранее определёнными native Storylets и синтетическим обзором.
-5. **Боевой игровой интерфейс в локальной сети** с бесконечной историей, управлением Эдом и безопасными персональными виджетами. Сейчас это только \`docs/local-web-client-plan.md\`.
+5. **Боевой игровой интерфейс в локальной сети** с бесконечной историей, управлением Эдом и безопасными персональными виджетами. Сейчас это только `docs/local-web-client-plan.md`.
 6. **Полноценные военные кампании государств** и сложные мотивы NPC при столкновении интересов, без сценарного вручную заранее выданного результата. Отдельные военные последствия и дипломатические действия ещё не равны этому.
 
 ## 6. План вместо бесконечного расширения
 
 ### P0 — перед любыми новыми механиками
 
-1. **Заморозить добавление отдельных симуляторов**; зафиксировать \`0204e1a\` как проверенную синтетическую базу и поддерживать CI зелёным.
+1. **Заморозить добавление отдельных симуляторов**; зафиксировать `0204e1a` как проверенную синтетическую базу и поддерживать CI зелёным.
 2. **Собрать один вертикальный путь** на **одной** вымышленной локации: действие Эда → original Adventure turn → автономное решение одного NPC → фактическая проверка последствий → Talemate narrator+review → согласованное постоянное сохранение → чтение сохранённой сцены после перезапуска. В сценарии обязательны отрицательный исход, отмена и повтор после сбоя.
 3. **Реальный локальный LLM**: проверить изоляцию, невысказанные планы, точность памяти, отказ неверных действий и качество русской сцены; измерить задержки на реальном железе. Не путать fixture и реальные ответы.
-4. **Сделать единый install/preflight** из Git clone/submodules/pinned patches и двух сред. \`tools/edward_update.py\` остаётся загрузчиком исходников, не полным установщиком native-движков.
+4. **Сделать единый install/preflight** из Git clone/submodules/pinned patches и двух сред. `tools/edward_update.py` остаётся загрузчиком исходников, не полным установщиком native-движков.
 
 ### P1 — частный канон, без изменения сюжета
 
