@@ -57,13 +57,13 @@ def get(c,h):
 
 
 def index_turn(c,turn):
-    from integrations.adventure_talemate_scene import checked_turn
+    from integrations.adventure_talemate_scene import checked_turn,source_entries
     p=checked_turn(turn);revision=p["revision"]
     h=put(c,turn)
     c.execute("INSERT OR IGNORE INTO native_archive_turns VALUES(?,?)",(revision,h))
     row=c.execute("SELECT object_hash FROM native_archive_turns WHERE revision=?",(revision,)).fetchone()
     if row is None or row["object_hash"]!=h:raise ValueError("Archived source revision changed")
-    for e in [p["action"],*p["consequences"]]:
+    for e in source_entries(p):
         raw=encode(e);values=(e["id"],revision,hash_text(raw),e["kind"],e["actor"],raw)
         c.execute("INSERT OR IGNORE INTO native_archive_events VALUES(?,?,?,?,?,?)",values)
         row=c.execute("SELECT * FROM native_archive_events WHERE entry_id=?",(e["id"],)).fetchone()
@@ -72,7 +72,7 @@ def index_turn(c,turn):
 
 
 def load_turns(c,count):
-    from integrations.adventure_talemate_scene import checked_turn
+    from integrations.adventure_talemate_scene import checked_turn,source_entries
     if type(count) is not int or count<1 or count>LIMIT//64:raise ValueError("Invalid archived turn count")
     result=[];size=0
     for row in c.execute("SELECT revision,object_hash FROM native_archive_turns WHERE revision<=? ORDER BY revision",(count,)):
@@ -145,9 +145,9 @@ def source(c,entry_id):
     if row is None:return None
     t=c.execute("SELECT object_hash FROM native_archive_turns WHERE revision=?",(row["revision"],)).fetchone()
     if t is None:raise ValueError("Missing source turn")
-    from integrations.adventure_talemate_scene import checked_turn
+    from integrations.adventure_talemate_scene import checked_turn,source_entries
     p=checked_turn(get(c,t["object_hash"]))
-    e=next((x for x in [p["action"],*p["consequences"]] if x["id"]==entry_id),None)
+    e=next((x for x in source_entries(p) if x["id"]==entry_id),None)
     if (e is None or p["revision"]!=row["revision"] or encode(e)!=row["body"]
         or hash_text(row["body"])!=row["entry_hash"] or e["kind"]!=row["kind"] or e["actor"]!=row["actor"]):
         raise ValueError("Indexed source differs from reviewed turn")
@@ -161,7 +161,7 @@ def audit_index(c):
     expected=0
     for t in turns:
         p=t["packet"]
-        for e in [p["action"],*p["consequences"]]:
+        for e in source_entries(p):
             expected+=1
             r=source(c,e["id"])
             if r is None or r["revision"]!=p["revision"] or r["entry"]!=e:
