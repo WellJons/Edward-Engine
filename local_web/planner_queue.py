@@ -117,6 +117,7 @@ def main():
     p.add_argument("--once",action="store_true")
     p.add_argument("--history-python",type=Path)
     p.add_argument("--history-embedding")
+    p.add_argument("--history-layered",action="store_true")
     args=p.parse_args()
     root=Path(__file__).resolve().parents[1]
     if args.data.resolve().is_relative_to(root):p.error("Use private data outside checkout")
@@ -124,10 +125,14 @@ def main():
     store=Store(args.data/"chat.sqlite3")
     if not store.quality_required():p.error("Strict quality rehearsal required")
     from local_web.source_direction import history_config,configure_history,select_history
-    if args.history_embedding and not args.history_python:p.error("History embedding needs Talemate interpreter")
-    config=history_config(args.history_python,args.history_embedding) if args.history_python else None
+    if (args.history_embedding or args.history_layered) and not args.history_python:p.error("History options need Talemate interpreter")
+    config=history_config(args.history_python,args.history_embedding,layered=args.history_layered) if args.history_python else None
     configure_history(store,config)
-    selector=(lambda ctx:select_history(ctx,config)) if config else None
+    from local_web.reviewed_summary_catalog import for_context
+    def select_configured(ctx):
+        catalog=for_context(store,ctx) if config.get("layered") else None
+        return select_history(ctx,config,summaries=catalog)
+    selector=select_configured if config else None
     profile=installed_profile(args.model,args.model)
     from concordia.contrib.language_models.ollama.ollama_model import OllamaLanguageModel
     import ollama
