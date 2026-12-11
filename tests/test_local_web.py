@@ -343,6 +343,58 @@ class NativePublicationStorageTests(unittest.TestCase):
             self.assertEqual(s.native_base(),payload["pair"])
             self.assertEqual(s.world_reference()["reference"]["revision"],1)
             self.assertEqual(s.page("chronicles")["turns"][0]["native_revision"],1)
+            view=s.page("chronicles",include_world=True)
+            self.assertEqual(view["director"]["revision"],view["world"]["reference"]["revision"])
+            self.assertEqual(view["turns"][0]["native_revision"],view["director"]["revision"])
+            unchanged=s.page("chronicles",include_world=True,known_world=view["world_digest"])
+            self.assertNotIn("world",unchanged)
+            self.assertEqual(unchanged["world_digest"],view["world_digest"])
             self.assertIsNone(s.page("chronicles")["active"])
             self.assertNotIn("SECRET_SAVE_MARKER",json.dumps(s.export("chronicles")))
             self.assertNotIn("SECRET_SAVE_MARKER",json.dumps(s.native_status()))
+
+
+class AstraNarratorTests(unittest.TestCase):
+    def test_only_reviewed_source_and_exact_reply_blocks_through_bridge(self):
+        from core.turns import digest
+        from local_web.astra_narrator import draft_from_context
+        from providers.astra.client import ProviderPending,ProviderError
+        from integrations.adventure_talemate_scene import review_draft
+        def entry(id,kind,actor,text):
+            return {"id":id,"kind":kind,"actor":actor,"location_id":"test","clock":"00:01","tick":1,"text":text}
+        p={"scope":"synthetic","run_id":"integration-test-web-narrator","viewer":"Traveler","minute":1,"revision":1,
+            "action":entry(1,"player_action","Traveler","I wait."),
+            "consequences":[entry(2,"npc_resolution","Sailor","I will wait too."),
+                entry(3,"scene_resolution","GM","The door opens.")]}
+        turn={"packet":p,"hash":digest(p)}
+        context={"packet":{"scope":"synthetic","turn":turn,"prior":[]}}
+        context["hash"]=digest(context["packet"])
+        with tempfile.TemporaryDirectory() as folder:
+            bridge=Path(folder)
+            (bridge/"ready.json").write_text(json.dumps({"status":"ready","time":time.time()}),encoding="utf-8")
+            with self.assertRaises(ProviderPending):draft_from_context(context,bridge=bridge)
+            request=next((bridge/"inbox").glob("*.json"))
+            raw=request.read_bytes()
+            q=json.loads(raw)
+            self.assertIn("The door opens.",q["prompt"])
+            self.assertIn("I will wait too.",q["prompt"])
+            self.assertNotIn("native_adventure",q["prompt"])
+            self.assertNotIn("location_id",q["prompt"])
+            self.assertNotIn('"actor"',q["prompt"])
+            with self.assertRaises(ProviderPending):draft_from_context(context,bridge=bridge)
+            self.assertEqual(list((bridge/"inbox").glob("*.json")),[request])
+            self.assertEqual(request.read_bytes(),raw)
+            out=bridge/"outbox"/request.name
+            def answer(blocks):
+                out.write_text(json.dumps({"id":q["id"],"status":"success","text":json.dumps({"blocks":blocks})}),encoding="utf-8")
+            answer([{"id":2,"text":"Changed NPC dialogue"}])
+            with self.assertRaises(ProviderError):draft_from_context(context,bridge=bridge)
+            answer([{"id":3,"text":"Дверь открывается."}])
+            draft=draft_from_context(context,bridge=bridge)
+            self.assertEqual(draft["blocks"][0]["text"],"I will wait too.")
+            self.assertTrue(draft["blocks"][0]["verbatim"])
+            self.assertEqual(draft["blocks"][1]["text"],"Дверь открывается.")
+            self.assertEqual(draft["status"],"needs_review")
+            self.assertFalse(draft["world_changed"])
+            receipt=review_draft(turn,draft,reviewed_hash=digest(draft),evidence="Fixture reviewer",scope="synthetic")
+            self.assertEqual(receipt["packet"]["draft"],draft)
