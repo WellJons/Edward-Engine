@@ -9,6 +9,7 @@ from hashlib import sha256
 from local_web.astra import AstraSandbox
 from providers.astra.client import ProviderPending,ProviderError
 from core.turns import digest
+from integrations.adventure_talemate_scene import action_text
 from integrations.adventure_narrative_context import export_context,checked_context
 
 def _plan(context,repair=None,source_plan=None,style_version=1):
@@ -17,16 +18,16 @@ def _plan(context,repair=None,source_plan=None,style_version=1):
     turn=p["turn"];t=turn["packet"]
     current=[{"id":e["id"],"kind":e["kind"],"text":e["text"]} for e in t["consequences"]]
     rewrite=[e["id"] for e in current if e["kind"]!="npc_resolution"]
-    if sum(len(e["text"]) for e in current)+len(t["action"]["text"])>40000:
+    if sum(len(e["text"]) for e in current)+len(action_text(t) or "")>40000:
         raise ValueError("Current reviewed source exceeds Astra prompt budget")
     prior=[];budget=12000
     for old in reversed(p["prior"][-12:]):
         q=old["packet"]
-        row={"action":q["action"]["text"],"events":[e["text"] for e in q["consequences"]]}
+        row={"action":action_text(q),"events":[e["text"] for e in q["consequences"]]}
         size=len(json.dumps(row,ensure_ascii=False))
         if size>budget:break
         prior.append(row);budget-=size
-    payload={"prior_visible":list(reversed(prior)),"chosen_action":t["action"]["text"],
+    payload={"prior_visible":list(reversed(prior)),"chosen_action":action_text(t),
         "current_visible":current,"rewrite_only_ids":rewrite}
     if source_plan is not None and "history" in source_plan:
         from integrations.adventure_history_selection import material
@@ -100,7 +101,7 @@ def draft_from_context(context,*,bridge,repair=None,source_plan=None,style_versi
                 raise ProviderError("Changed Astra source identity or invalid prose")
             changes[expected]=row["text"]
     return {"scope":"synthetic","run_id":t["run_id"],"revision":t["revision"],
-        "context_hash":p["turn"]["hash"],"player_action":t["action"]["text"],
+        "context_hash":p["turn"]["hash"],"player_action":action_text(t),
         "history_hash":digest(p["prior"]),"blocks":[{"id":e["id"],"kind":e["kind"],
             "text":changes.get(e["id"],e["text"]),"verbatim":e["kind"]=="npc_resolution"} for e in current],
         "status":"needs_review","world_changed":False,"history_committed":False}
