@@ -177,6 +177,19 @@ def discover(base,*,boundary,scope,factory=None):
                     options.append(_option("native_timed_boundary",{
                         "beat":due_event["beat"],"beat_hash":due_event["beat_hash"],
                         "minutes":due_event["minutes"]}))
+                # Existing cold-person journeys use original native
+                # SimTimeScheduler and protected transit routes. Near-due
+                # arrivals may resolve before a routine local initiative;
+                # longer trips remain available for explicit host selection.
+                from integrations.adventure_journey_arrivals import opportunities as journey_arrivals
+                trips=journey_arrivals(session,scope=scope)
+                for trip in trips:
+                    option=_option("native_journey_arrival",{
+                        "actor":trip["actor"],"due":trip["due"]})
+                    if trip["minutes"]<=60:
+                        options.insert(0,option)
+                    else:
+                        options.append(option)
                 # Original native FrontierArchitect already generates a
                 # location and its resident. Offer only a known adjacent
                 # unexpanded stub; never invent a region or player journey.
@@ -210,6 +223,7 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     from integrations.adventure_regional_response import stage as stage_regional_response
     from integrations.adventure_frontier_casting import discover as discover_frontier, stage as stage_frontier
     from integrations.adventure_world_clock import stage as stage_timed
+    from integrations.adventure_journey_arrivals import stage as stage_journey
     from integrations.adventure_turn_review import advance_world_step,stage_autonomous
     from scripts.native_session_rehearsal import snapshot,close
     if scope!="synthetic" or not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>256:
@@ -250,6 +264,9 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     elif kind=="native_timed_boundary":
         result=stage_timed(base,beat=args["beat"],beat_hash=args["beat_hash"],
             minutes=args["minutes"],reviewer=reviewer,scope=scope,factory=factory)
+    elif kind=="native_journey_arrival":
+        result=stage_journey(base,actor=args["actor"],due=args["due"],
+            reviewer=reviewer,scope=scope,factory=factory)
     elif kind in ("local_initiative","remote_initiative"):
         session=_session(base,factory)
         try:
@@ -406,11 +423,12 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             approval=payload["hash"]
             approval_record=payload
         else:
-            if kind in ("remote_initiative","native_timed_boundary") and decision["visible"]:
+            if kind in ("remote_initiative","native_timed_boundary",
+                        "native_journey_arrival") and decision["visible"]:
                 raise ValueError("Remote NPC events do not directly become player knowledge")
             auto=(payload["packet"]["candidate"]
                   if kind in ("commander_initiative","regional_report_response",
-                              "native_timed_boundary")
+                              "native_timed_boundary","native_journey_arrival")
                   else payload["candidate"])
             world=auto["packet"]["world"]
             approved=approve_autonomous(auto,base=current,world_hash=world["sha256"],
@@ -435,7 +453,7 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             # The speculative step was not accepted into the chain.
             if kind in ("commander_initiative","local_initiative",
                         "remote_initiative","regional_report_response",
-                        "native_timed_boundary"):
+                        "native_timed_boundary","native_journey_arrival"):
                 count=len(approved["packet"]["visible"])
                 if count:
                     del visible[-count:]
