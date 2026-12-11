@@ -8,8 +8,8 @@ from providers.astra.client import ProviderPending
 class EngineCapabilityTests(unittest.TestCase):
     def test_exact_pinned_catalog_and_candidates(self):
         c=catalog()["packet"]
-        self.assertEqual(len(c["capabilities"]),23)
-        self.assertEqual(len({r["id"] for r in c["capabilities"]}),23)
+        self.assertEqual(len(c["capabilities"]),24)
+        self.assertEqual(len({r["id"] for r in c["capabilities"]}),24)
         self.assertTrue(all(r["adapter"] is None for r in c["capabilities"] if r["state"]=="candidate"))
         self.assertEqual(len(c["engines"]),2)
 
@@ -33,6 +33,16 @@ class EngineCapabilityTests(unittest.TestCase):
             self.assertEqual(r["status"],"existing_adapter")
             self.assertEqual(r["capability"]["adapter"],module)
             self.assertFalse(r["live_enabled"])
+
+    def test_original_cold_journey_is_a_discoverable_private_world_capability(self):
+        catalog=request("world_agenda",scope="synthetic")
+        selected=resolve(catalog,{"request_hash":catalog["hash"],
+            "choice":"native-npc-journey-arrival",
+            "reason":"Reuse the pinned original simulated-time scheduler and route guard."})["packet"]
+        self.assertEqual("existing_adapter",selected["status"])
+        self.assertEqual("integrations.adventure_journey_arrivals",
+                         selected["capability"]["adapter"])
+        self.assertFalse(selected["live_enabled"])
 
     def test_native_remote_turn_and_real_deadline_are_not_live_activated(self):
         for need, identifier, adapter in (
