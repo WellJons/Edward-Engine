@@ -8,8 +8,8 @@ from providers.astra.client import ProviderPending
 class EngineCapabilityTests(unittest.TestCase):
     def test_exact_pinned_catalog_and_candidates(self):
         c=catalog()["packet"]
-        self.assertEqual(len(c["capabilities"]),24)
-        self.assertEqual(len({r["id"] for r in c["capabilities"]}),24)
+        self.assertEqual(len(c["capabilities"]),25)
+        self.assertEqual(len({r["id"] for r in c["capabilities"]}),25)
         self.assertTrue(all(r["adapter"] is None for r in c["capabilities"] if r["state"]=="candidate"))
         self.assertEqual(len(c["engines"]),2)
 
@@ -41,6 +41,16 @@ class EngineCapabilityTests(unittest.TestCase):
             "reason":"Reuse the pinned original simulated-time scheduler and route guard."})["packet"]
         self.assertEqual("existing_adapter",selected["status"])
         self.assertEqual("integrations.adventure_journey_arrivals",
+                         selected["capability"]["adapter"])
+        self.assertFalse(selected["live_enabled"])
+
+    def test_native_political_agency_reuses_original_storydirector_without_canon_write(self):
+        catalog=request("npc_initiative",scope="synthetic")
+        selected=resolve(catalog,{"request_hash":catalog["hash"],
+            "choice":"native-political-agency",
+            "reason":"The original native WARM StoryDirector already handles political choices."})["packet"]
+        self.assertEqual("existing_adapter",selected["status"])
+        self.assertEqual("integrations.adventure_political_initiative",
                          selected["capability"]["adapter"])
         self.assertFalse(selected["live_enabled"])
 
