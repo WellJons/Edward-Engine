@@ -104,6 +104,40 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(len(evidence["packet"]["prior_sources"]),58)
 
 
+    def test_bounded_personal_recall_preserves_old_reviewed_memory_and_rejects_unseen_source(self):
+        old=event(2,"Mera","npc_resolution","Старое обещание защитить раненых.")
+        relevant=event(3,"Mera","npc_resolution","Серебряный колокол звучал перед нападением.")
+        routine=[event(i,"Mera","npc_resolution","Обычное распоряжение на складе. "+"x"*2000) for i in range(4,104)]
+        now=event(104,"Mera","npc_resolution","Серебряный колокол снова звучит.")
+        memory={"actor":"Mera","source_id":"2","phenomenon":"Старое обещание",
+            "channel":"Личное решение","lasting_change":"Обязательство перед ранеными",
+            "visible_cue":"Сдержанное отношение","boundary":"Не знает будущего"}
+        profile={"actor":"Mera","known_events":[2],"presence_memory":[memory],
+                 "personal_scenes":["2"],"emotional_state":{},"communication":"speech","voice":"Краткая"}
+        own=[old,relevant,*routine]
+        evidence=seal({"scope":"director_only","current":[now],"prior_sources":own,
+            "witnesses":[{"actor":"Mera","known_events":[104],"prior_personal_sources":own,
+                "prior_turning_points":[{"source_id":2}],"prior_profile":profile}],
+            "previous_motifs":[],"turning_points":[]})
+        with self.assertRaises(ValueError):project_for_planner(evidence,budget=18000)
+        projected=project_for_planner(evidence,budget=18000,recent=0,relevance=0,bounded_personal=True)
+        p=projected["witnesses"][0]
+        self.assertIn(old,p["prior_personal_sources"])
+        self.assertIn(relevant,p["prior_personal_sources"])
+        self.assertEqual(p["prior_profile"],profile)
+        coverage=projected["history_coverage"]["personal"]["Mera"]
+        self.assertGreater(coverage["omitted_count"],0)
+        self.assertEqual(coverage["total_sources"],102)
+        self.assertEqual(len(evidence["packet"]["witnesses"][0]["prior_personal_sources"]),102)
+        valid={"witnesses":[profile|{"known_events":[104],"personal_scenes":["2","3"]}],"motifs":[]}
+        self.assertEqual(validate_projected_inputs(valid,evidence,projected),valid)
+        omitted=next(e["id"] for e in routine if e not in p["prior_personal_sources"])
+        bad=copy.deepcopy(valid);bad["witnesses"][0]["personal_scenes"].append(str(omitted))
+        with self.assertRaises(ValueError):validate_projected_inputs(bad,evidence,projected)
+        bad=copy.deepcopy(valid);bad["witnesses"][0]["presence_memory"]=[]
+        with self.assertRaises(ValueError):validate_projected_inputs(bad,evidence,projected)
+
+
 class PlannerQueueTests(unittest.TestCase):
     def test_interrupted_planner_stops_without_another_inference(self):
         import tempfile
