@@ -1,7 +1,7 @@
 "use strict";
 // Read-only public reference, not a simulator or narrator. All text is
 // inserted as textContent. Graph coordinates are diagram layout only.
-let worldRef=null,worldDigest=null,worldTab="map",worldFetch=false,worldAt=0,worldEpoch=-1;
+let worldRef=null,worldDigest=null,worldTab="map";
 const moodNames={neutral:"Нейтральная",court:"Двор",wilds:"Дикие земли",night:"Ночь",sanctuary:"Убежище",danger:"Опасность"};
 const tabNames={map:"Атлас Хроник",people:"Знакомые персонажи",chronology:"Хронология",hero:"Эдвард"};
 const fmt=v=>v==null?"Не установлено":v;
@@ -27,7 +27,7 @@ for(const id of ["reading-size","scene-atmosphere","reduce-effects"])$(id).addEv
 $("settings-open").addEventListener("click",()=>$("settings-dialog").showModal());
 $("settings-close").addEventListener("click",()=>$("settings-dialog").close());
 function resetWorld(){
-  worldRef=null;worldDigest=null;worldAt=0;worldEpoch=-1;
+  worldRef=null;worldDigest=null;
   for(const id of ["world-dialog","settings-dialog"])if($(id).open)$(id).close();
   $("world-content").replaceChildren();scenePanel();
 }
@@ -39,22 +39,19 @@ function scenePanel(){
   $("world-scene-status").textContent=p?(p.scope==="fixture"?"Тестовые сведения":"Сверенный срез · не live"):"Канон не подключён";
   applyPreferences();
 }
-async function refreshWorld(force=false){
-  if(!authenticated||worldFetch||(!force&&worldEpoch===epoch&&Date.now()-worldAt<15000))return;
-  worldFetch=true;const g=epoch;
-  try{
-    const result=await api("/api/world");
-    if(g!==epoch||!authenticated)return;
-    const digest=result.world?.digest||null,changed=worldEpoch!==g||digest!==worldDigest;
-    worldRef=result.world?.reference||null;worldDigest=digest;worldAt=Date.now();worldEpoch=g;
-    scenePanel();if(changed&&$("world-dialog").open)renderWorld();
-  }catch(e){if(g===epoch&&$("world-dialog").open)$("world-source").textContent=e.message;}
-  finally{worldFetch=false;}
+function acceptWorldPage(data){
+  if(!Object.hasOwn(data,"world_digest"))return;
+  const changed=worldDigest!==data.world_digest;
+  if(Object.hasOwn(data,"world")){
+    worldRef=data.world?.reference||null;worldDigest=data.world_digest;
+  }
+  scenePanel();
+  if(changed&&$("world-dialog").open)renderWorld();
 }
 function openWorld(tab){
   worldTab=tab; $("world-query").value="";
   if(!$("world-dialog").open)$("world-dialog").showModal();
-  renderWorld();refreshWorld(true);
+  renderWorld();refresh();
 }
 document.querySelectorAll("[data-world-tab]").forEach(b=>b.addEventListener("click",()=>openWorld(b.dataset.worldTab)));
 $("world-open").addEventListener("click",()=>openWorld("map"));
@@ -130,4 +127,4 @@ function renderWorld(){
   }container.append(grid);
 }
 applyPreferences();
-setInterval(()=>{if(authenticated){scenePanel();refreshWorld();}},2000);
+
