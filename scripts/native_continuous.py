@@ -238,9 +238,14 @@ def propose(root,req,action):
             head=store.current(directory)
             base=head["pair"] if head else None
             before=head["commit"] if head else None
+            from scripts.native_world_prelude import verified as verified_remote
+            remote=verified_remote(directory,req)
             with contextlib.redirect_stdout(io.StringIO()):
-                candidate=native_propose(action,base=base)
+                candidate=native_propose(action,base=base,
+                    reviewed_remote_world=remote["world"] if remote else None)
             validate_candidate(candidate,base)
+            if remote is not None:
+                _check_native_prelude_extension(remote["world"],candidate,action)
             pending={"base_commit":before,"action_hash":digest(action),
                      "candidate":candidate}
             store.write_pending(directory,req,"candidate",pending)
@@ -251,6 +256,10 @@ def propose(root,req,action):
         if (head["commit"] if head else None)!=p["base_commit"]:
             raise ValueError("Pending candidate is no longer based on the saved HEAD")
         cp=validate_candidate(p["candidate"],head["pair"] if head else None)
+        from scripts.native_world_prelude import verified as verified_remote
+        remote=verified_remote(directory,req)
+        if remote is not None:
+            _check_native_prelude_extension(remote["world"],p["candidate"],action)
         return {"status":"needs_director_review","scope":"synthetic",
                 "request":req,"base_commit":p["base_commit"],
                 "candidate_sha256":p["candidate"]["sha256"],
@@ -258,6 +267,40 @@ def propose(root,req,action):
                 "entries":[{"id":e["entry"]["id"],"kind":e["entry"]["kind"],
                             "hash":e["hash"]} for e in cp["entries"]],
                 "publication_allowed":False}
+
+
+def _check_native_prelude_extension(remote_world,candidate,action):
+    """Prove the human proposal EXTENDS reviewed autonomous original journal.
+
+    Exact remote actor causality is checked before any scene archive. Ed's
+    authored action must occur AFTER the entire remote step, never inside it.
+    """
+    from integrations.adventure_talemate_checkpoint import (
+        native_journal,match_journal_extension)
+    old,old_log=native_journal(remote_world)
+    new,new_log=native_journal(candidate["packet"]["world"])
+    added=match_journal_extension(old_log,new_log)
+    human=[e for e in added if e["kind"]=="player_action"]
+    if (len(human)!=1 or human[0]["text"]!=action
+        or human[0]["actor"]!=old["player"]
+        or new["minute"]<old["minute"]):
+        raise ValueError("Human turn did not extend the exact reviewed autonomous world")
+    return True
+
+
+def world_discover(root):
+    from scripts.native_world_prelude import discover
+    return discover(root)
+
+
+def world_stage(root,req,choice,reviewer):
+    from scripts.native_world_prelude import stage
+    return stage(root,req,choice,reviewer=reviewer)
+
+
+def world_review(root,req,world_hash,evidence):
+    from scripts.native_world_prelude import review
+    return review(root,req,world_hash=world_hash,evidence=evidence)
 
 
 def _review_choice(p,*,items,evidence,fixture_review=False):
@@ -323,6 +366,11 @@ def approve(root,req,*,items=(),evidence=None,fixture_review=False,talemate_pyth
         base=head["pair"] if head else None
         candidate=record["candidate"]
         cp=validate_candidate(candidate,base)
+        from scripts.native_world_prelude import verified as verified_remote
+        remote=verified_remote(directory,req)
+        if remote is not None:
+            _check_native_prelude_extension(remote["world"],candidate,
+                                            candidate["packet"]["action"])
         reviewed,evidence_text=_review_choice(record,items=items,evidence=evidence,
                                                fixture_review=fixture_review)
         decision=native_approve(candidate,base=base,world_hash=cp["world"]["sha256"],
@@ -657,6 +705,15 @@ def main():
     sub.add_parser("status")
     sub.add_parser("history")
     sub.add_parser("verify")
+    sub.add_parser("world-discover")
+    w=sub.add_parser("world-stage")
+    w.add_argument("--request",required=True)
+    w.add_argument("--choice",required=True)
+    w.add_argument("--reviewer",required=True)
+    wr=sub.add_parser("world-review")
+    wr.add_argument("--request",required=True)
+    wr.add_argument("--world-hash",required=True)
+    wr.add_argument("--evidence",required=True)
     p=sub.add_parser("propose")
     p.add_argument("--request",required=True)
     p.add_argument("--action",required=True)
@@ -696,6 +753,12 @@ def main():
         report=_output_current(args.root,include_source=True)
     elif args.command=="verify":
         report=verify(args.root)
+    elif args.command=="world-discover":
+        report=world_discover(args.root)
+    elif args.command=="world-stage":
+        report=world_stage(args.root,args.request,args.choice,args.reviewer)
+    elif args.command=="world-review":
+        report=world_review(args.root,args.request,args.world_hash,args.evidence)
     elif args.command=="astra-health":
         from providers.astra.client import AstraClient
         report=AstraClient(args.bridge).bridge_health()
