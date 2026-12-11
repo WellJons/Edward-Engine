@@ -61,10 +61,10 @@ class NativeRegionalResponseTests(unittest.TestCase):
             other = restore(next_state, factory=lambda: factory([]), scope="synthetic")
             try:
                 self.assertEqual([], opportunities(other, scope="synthetic"))
-                observed = str(other[0].roster.get_live_entity("Tarin").get_all_context()
-                               if hasattr(other[0].roster.get_live_entity("Tarin"), "get_all_context")
-                               else other[0].observation_queue.get_all().get("Tarin", []))
-                self.assertNotIn("REMOTE_PRIVATE_SESSION_478", observed)
+                self.assertNotIn("historical_polity_crisis_report",
+                                 str(other[0].observation_queue.get_all().get("Mera", [])))
+                self.assertNotIn("historical_polity_crisis_report",
+                                 str(other[0].observation_queue.get_all().get("Diagnostic traveler", [])))
             finally:
                 close(other)
         finally:
