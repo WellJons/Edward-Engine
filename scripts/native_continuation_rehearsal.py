@@ -13,7 +13,7 @@ from integrations.adventure_talemate_checkpoint import native_journal,match_jour
 from scripts.native_session_rehearsal import factory
 
 
-def verify(store,*,notice_out=None):
+def verify(store,*,notice_out=None,continuation_out=None):
     from examples.adventure.runner import RichLocalMockModel
     class Model(RichLocalMockModel):
         def sample_text(self,prompt,**kwargs):
@@ -60,6 +60,9 @@ def verify(store,*,notice_out=None):
         assert record["approval"]["packet"]["boundary"] in ("continue_world","player_decision")
         w,log=new,added
     assert len(chain)==2 and store.page("chronicles",include_world=True)==public
+    if continuation_out is not None:
+        from local_web.review_console import write_private
+        write_private(continuation_out,session)
     # Another detached branch tests real delayed delivery. It is not the
     # already stopped narrative branch and never enters the public archive.
     from local_web import native_notice
@@ -100,6 +103,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db",required=True,type=Path)
     parser.add_argument("--notice-out",type=Path)
+    parser.add_argument("--continuation-out",type=Path)
     args=parser.parse_args()
     if not args.db.is_file():parser.error("Existing synthetic fixture required")
     # The CI source itself is kept unchanged; pending action test is run
@@ -108,7 +112,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         path=Path(d)/"chat.sqlite3";verified_backup(args.db,path)
         with contextlib.redirect_stdout(io.StringIO()):
-            result=verify(Store(path),notice_out=args.notice_out)
+            result=verify(Store(path),notice_out=args.notice_out,continuation_out=args.continuation_out)
     print(json.dumps(result,ensure_ascii=False))
 
 if __name__=="__main__":main()
