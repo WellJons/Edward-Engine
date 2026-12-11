@@ -28,8 +28,12 @@ def require_publishable(c,request,bundle):
         raise Conflict("Queued semantic review has not passed")
     quality=bundle.get("quality",{})
     draft=bundle.get("narrative",{}).get("packet",{}).get("draft")
+    plan=json.loads(row["plan"])
+    receipt=quality.get("receipt",{}).get("packet",{})
     if (draft!=json.loads(row["original_draft"])
-        or quality.get("brief",{}).get("hash")!=row["brief_hash"]):
+        or quality.get("brief",{}).get("hash")!=row["brief_hash"]
+        or receipt.get("direction")!=plan["direction"]
+        or receipt.get("continuity")!=plan["continuity"]):
         raise Conflict("Publication differs from queued critic review")
 
 def active(c,request):
@@ -80,8 +84,9 @@ class QualityQueue:
                 old["inputs"],old["plan"],old["profile"],old["brief_hash"],old["original_draft"]
                 )==(sealed(inputs),sealed(plan),sealed(profile),brief["hash"],job["draft"]):
                 return old["attempt"]
-            if old and old["stage"] not in ("repaired","failed"):
-                raise Conflict("Finish existing critic attempt before enqueue")
+            if old and (old["stage"] not in ("repaired","failed")
+                or (old["stage"]=="failed" and old["report"] is not None)):
+                raise Conflict("Finish existing critic attempt before enqueue; failed repair cannot recycle rejected prose")
             attempt=old["attempt"]+1 if old else 1
             if attempt>MAX_ATTEMPTS:raise Conflict("Semantic attempt limit reached; retain pending turn")
             c.execute("""INSERT INTO native_quality_attempts
@@ -110,7 +115,9 @@ class QualityQueue:
         if not row or row["request_id"]!=request or row["stage"]!="rejected":
             raise Conflict("Only rejected draft may be repaired")
         if row["attempt"]>=MAX_ATTEMPTS:raise Conflict("Semantic attempt limit reached")
-        policy=Jobs(self.store).current()["policy"]
+        job=Jobs(self.store).current()
+        if not job or job["request_id"]!=request:raise Conflict("Pending request changed")
+        policy=job["policy"]
         if policy["narrator"]!="astra" or not policy["bridge"]:
             raise Conflict("Repair requires explicitly configured Astra bridge")
         self.transition(request,row["attempt"],"rejected","repair_pending")
