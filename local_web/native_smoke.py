@@ -230,6 +230,38 @@ def verify_quality_publication(first_bundle,second_bundle):
         from local_web.archive_audit import audit
         result=audit(path)
         assert result["revision"]==2 and result["quality_required"]
+        assert result["storage"]["indexed_quality_receipts"]==2
+        from unittest.mock import patch
+        from local_web.archive_audit import compact_backup
+        history=store.native_history()
+        turns=history[-1]["pair"]["packet"]["turns"]
+        head=history[-1]["pair"]["sha256"]
+        expected=[{"turn_hash":t["hash"],"quality":b["quality"]} for t,b in zip(turns,history)]
+        # Old world/object restoration must not be used by the indexed reader.
+        with patch("local_web.archive_storage.unpack",side_effect=AssertionError("Old world unpacked")), \
+             patch("integrations.adventure_talemate_checkpoint.validate_session",side_effect=AssertionError("Old world validated")):
+            assert list(store.iter_native_quality(prior=turns,expected_head=head))==expected
+        try:list(store.iter_native_quality(prior=turns,expected_head="stale"))
+        except ValueError:pass
+        else:raise AssertionError("Stale receipt index head accepted")
+        # Incomplete old index falls back to the exact original native bundle.
+        with store.db() as db:db.execute("DELETE FROM native_archive_quality WHERE revision=1")
+        assert list(store.iter_native_quality(prior=turns,expected_head=head))==expected
+        backup=Path(folder)/"quality-compact.sqlite3"
+        checked=compact_backup(path,backup)
+        assert checked["storage"]["indexed_quality_receipts"]==2
+        assert audit(path)["storage"]["indexed_quality_receipts"]==1
+        restored=Store(backup)
+        assert list(restored.iter_native_quality(prior=turns,expected_head=head))==expected
+        # A corrupt existing receipt must not silently fall back.
+        with restored.db() as db:db.execute("UPDATE native_archive_quality SET proof_hash='changed' WHERE revision=2")
+        try:list(restored.iter_native_quality(prior=turns,expected_head=head))
+        except ValueError:pass
+        else:raise AssertionError("Corrupt receipt accepted")
+        try:audit(backup)
+        except ValueError:pass
+        else:raise AssertionError("Corrupt quality index accepted by full audit")
+
 
 
 def verify_quality_queue(original):
