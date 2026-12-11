@@ -81,6 +81,21 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):project_for_planner(evidence,budget=3000,selected=[4])
 
 
+    def test_old_relevant_event_is_retrieved_without_claiming_witness_knowledge(self):
+        old=event(2,"World","scene_resolution","Медный колокол раскололся возле ворот.")
+        filler=[event(i,"World","scene_resolution","Обычный день на рынке.") for i in range(3,60)]
+        current=event(60,"Mera","npc_resolution","Медный колокол вновь звучит.")
+        evidence=seal({"scope":"director_only","current":[current],"prior_sources":[old,*filler],
+            "witnesses":[],"previous_motifs":[],"turning_points":[]})
+        legacy=project_for_planner(evidence,recent=2)
+        new=project_for_planner(evidence,recent=2,relevance=4)
+        self.assertNotIn(old,legacy["prior_sources"])
+        self.assertIn(old,new["prior_sources"])
+        self.assertEqual(new["history_coverage"]["retrieved_sources"],[2])
+        self.assertEqual(new["witnesses"],[])
+        self.assertEqual(len(evidence["packet"]["prior_sources"]),58)
+
+
 class PlannerQueueTests(unittest.TestCase):
     def test_interrupted_planner_stops_without_another_inference(self):
         import tempfile
