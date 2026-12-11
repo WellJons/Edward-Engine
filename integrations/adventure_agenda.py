@@ -145,6 +145,14 @@ def discover(base,*,boundary,scope,factory=None):
                     pass
                 else:
                     options.append(_option("local_initiative",{"actor":actor}))
+                # A native actor's resolved spawn_npc request is retained
+                # before its otherwise volatile casting queue is discarded.
+                # It is an opportunity to generate, not an automatic person.
+                from integrations.adventure_native_cast_requests import pending as pending_casts
+                for item in pending_casts(w,scope=scope)[:4]:
+                    options.append(_option("native_cast_proposal",{
+                        "source_id":item["source_id"],"source_hash":item["source_hash"],
+                        "preferred_name":item["name"]}))
                 # Individually delivered news may provoke a new independent
                 # native decision; no local or global player broadcast.
                 from integrations.adventure_regional_response import opportunities as regional_response_opportunities
@@ -183,6 +191,7 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     from integrations.adventure_military import stage_commander_initiative
     from integrations.adventure_formation_travel import stage_arrival
     from integrations.adventure_talemate_progression import prepare
+    from integrations.adventure_talemate_debut import prepare as prepare_npc_debut
     from integrations.adventure_regional_events import prepare as prepare_region,stage as stage_region
     from integrations.adventure_regional_response import stage as stage_regional_response
     from integrations.adventure_frontier_casting import discover as discover_frontier, stage as stage_frontier
@@ -206,6 +215,10 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
             boundary="continue_world",scope=scope,factory=factory,**args)
     elif kind=="psychology_proposal":
         result=prepare(base,actor=args["actor"],reviewed_hashes={args["source_id"]:args["source_hash"]},
+            reviewer=reviewer,scope=scope)
+    elif kind=="native_cast_proposal":
+        result=prepare_npc_debut(base,source_id=args["source_id"],
+            source_hash=args["source_hash"],preferred_name=args["preferred_name"],
             reviewer=reviewer,scope=scope)
     elif kind=="regional_crisis_review":
         regional=prepare_region(base,scope=scope,factory=factory)
@@ -345,6 +358,12 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
         payload=candidate["packet"]["result"]
         approval=None
         approval_record=None
+        if kind=="native_cast_proposal":
+            if decision["visible"]:
+                raise ValueError("New NPC generator briefs are private")
+            status="npc_generation_pending"
+            pending=candidate
+            break
         if kind=="psychology_proposal":
             if d!="no_development":
                 if decision["visible"]:
