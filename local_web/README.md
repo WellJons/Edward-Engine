@@ -1212,3 +1212,58 @@ runtime. Сначала переиспользовать их, проверит�
 catalog Engine tests (fbacb70f) success. Original upstream qualification
 runs ffa50460 ещё не подтверждены. Canon import и реальная установка
 не выполнялись.
+
+
+## 0.18 — нативный выбор контекста Talemate перед Astra
+
+Предыдущий detached continuation из настоящего published SQLite head:
+88b266ac Engine/native CI success. Он не публикует autonomous turns в
+общую историю: human-action-only publication schema пока остаётся.
+
+Новый optional path использует существующие native
+HistorySelectionPolicy/select_character_history, а при отдельном
+явном opt-in — уже реализованный disposable semantic recall через
+Talemate/Chroma. Это не новый движок памяти и не generated summary.
+В отдельный Talemate subprocess передаётся только sealed approved
+viewer context. Scene создаётся с временными настройками; источник
+знания — точные previously approved entries. Native token budget
+2048, recent raw source selection, при embedding до 768 tokens
+из общего бюджета на semantic recall. Без обязательного dialogue
+floor/overflow. Перед передачей проверяются IDs, точные hashes,
+отсутствие дублей и дополнительный предел 12000 символов.
+Никакого доступа к приватному миру, психологическим карточкам
+или чужим perspectives. Retrieved events — прошлое, не новые события.
+
+Запуск на **новом** private strict rehearsal timeline:
+
+```powershell
+python -m local_web.launch --quality --fixture --data "$HOME/.edward-native-history" --concordia-python "C:/EdwardDirector/director-venv/Scripts/python.exe" --planner-model "INSTALLED_PLANNER" --critic-model "INSTALLED_CRITIC" --world-model "INSTALLED_WORLD_REVIEWER" --astra-bridge "$HOME/astra-test-bridge" --source-direction --history-python "C:/EdwardDirector/vendor/talemate/.venv/Scripts/python.exe"
+```
+
+При наличии установленного локального embedding artifact можно добавить
+`--history-embedding "INSTALLED_EMBEDDING"`. Пути и теги в примере
+нужно заменить реальными. No model download. Astra по-прежнему может
+расходовать кредиты. Новый native_history_config хранится в settings;
+не разрешено тихо включить/отключить его или заменить interpreter/
+embedding tag посередине timeline. Python executable сохраняет путь
+к venv (не resolve symlink). Source-direction worker один раз получает
+и сохраняет sealed native selection вместе с editorial plan.
+Модель не может заменить receipt. И planner, и Astra видят одинаковые
+точные выбранные historical sources, а не произвольный пересказ.
+Astra repair повторно использует saved receipt. Прежняя legacy
+projection и immutable prompt identity без opt-in сохраняются.
+
+Ограничения: selector всё ещё получает полный logical prior context
+и строит disposable scene; persistent Chroma audience index пока
+не квалифицирован. Semantic recall использует прежний bounded
+disposable index (8448 eligible rows); при превышении explicit fail,
+не silent truncation. Native layered/audience summaries прошли
+original tests, но model-generated summaries пока не подключены:
+нужна отдельная semantic source review и проверка audience coverage.
+No real model inference here. No canon transfer or live activation.
+
+CI: c90d8b12 Engine/native success — actual native long source fixture,
+old brass hinge recalled by original Chroma and selected into Astra
+prompt, changed source hashes rejected. 47e53945 exposed interpreter
+symlink issue in actual separate worker; fixed in 4eed0c5b/e86acade.
+Final full queue/restart + subprocess tests pending at 997e82b3.
