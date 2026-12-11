@@ -52,3 +52,31 @@ Do not add a competing politics, economy, memory, clock, narrative, or
 NPC scheduler merely because the previous assistant claimed such a
 feature was missing. Identify and test a specific unreachable native
 capability or failed end-to-end requirement first.
+
+## Astra-first host requirement (user confirmation, 11 December 2026)
+
+**Astra must be the primary user-facing AI and orchestration surface** of
+Chronicles. Do not silently make Talemate the main chat assistant or
+swap the promised Astra-based application for a Talemate demo. Native
+Concordia remains the sole executor/authority for world state,
+NPC choices, timing and material outcomes. Native Talemate supplies
+source/perspective-scoped scene storage and selected capabilities.
+
+The first actual Astra integration is in
+`providers/astra/native_scene.py`,
+`scripts/native_continuous.py` and
+`docs/astra-native-session.md`. It can narrate ONLY independently
+approved Ed-visible source from a sealed paired checkpoint, then must
+pass separate narrative review before a player readout. Astra's current
+`providers/astra/client.py` is a SHARED conversation
+(`isolated_context=False`): **never send actor-private memories,
+unseen plot, offscreen agenda or canonical secrets to this shared bridge**.
+For private NPC cognition, require proven per-agent isolation in a
+separate model worker (local Qwen is a candidate) coordinated by Astra,
+not an assertion that separate prompt labels create isolation.
+
+Do not claim the actual user's Astra desktop plugin or real model passed
+CI. The test bridge only qualifies the wire protocol on a synthetic
+world. The next unblocked milestone is to connect reviewed autonomous
+offscreen world progression to this same persistent save path, without
+diverging from existing Concordia and Talemate.
