@@ -217,7 +217,7 @@ def next_local_initiative(sim,*,scope):
     return min(candidates,key=priority).name
 
 
-def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,military_initiative=False,regional_initiative=False,scope):
+def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,military_initiative=False,regional_initiative=False,foreground_response=False,scope):
     """Run one native world decision without consuming a human input.
 
     Trusted director selects the next actual NPC or time boundary. Use the
@@ -231,7 +231,8 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
     from concordia.typing import entity
     if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
         or type(local_initiative) is not bool or type(military_initiative) is not bool
-        or type(regional_initiative) is not bool
+        or type(regional_initiative) is not bool or type(foreground_response) is not bool
+        or (foreground_response and not local_initiative)
         or ((military_initiative or regional_initiative) and actor is None)
         or (military_initiative and regional_initiative)
         or sum((actor is not None,minutes is not None,local_initiative))!=1 or sim.is_turn_busy()):
@@ -285,6 +286,15 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
                     "change your risk assessment, belief, plans and relationships; respond according to your "
                     "own history, not generic praise, mandatory fear, or compulsory agreement. "
                     "Do not invent anyone else's action, thoughts, reaction, or a confirmed physical outcome.")
+        if foreground_response:
+            prompt+=(" This is the immediate response after the player's just-completed turn. "
+                     "If the player asked you a question by name or role, answer it in direct speech "
+                     "now, or explicitly refuse or evade for an in-character reason. If another "
+                     "person was addressed, do not impersonate them; speak or act only as yourself. "
+                     "Respond in the language of the player's latest observed utterance (Russian if Russian). "
+                     "Do not repeat the room description or merely shift your gaze; give one tangible "
+                     "new interaction, unless your own situation genuinely requires silence. "
+                     "Stop before the player's next voluntary decision.")
         if military_initiative:
             prompt+=(" You have a command responsibility. Using only your actual observations and "
                      "received historical reports, independently choose whether to seek clarification, "

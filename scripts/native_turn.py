@@ -33,6 +33,29 @@ class NativeProposalRejected(ValueError):
         super().__init__("Native proposal rejected; retain previous approved save")
 
 
+def complete_local_response(sim):
+    """One existing native NPC turn before returning control to the player.
+
+    The native play limit is measured in human turns, so it may stop before
+    an addressed NPC acts. Do not invent a second human action or double
+    schedule an NPC response the engine already produced.
+    """
+    from integrations.adventure_turn_review import advance_world_step
+    from integrations.adventure_physical import deceased
+    w=sim.ledger
+    log=w.get_narrative_log()
+    action=next(e for e in reversed(log) if e["kind"]=="player_action")
+    if any(e["id"]>action["id"] and e["kind"]=="npc_resolution"
+           and e["location_id"]==w.player_location_id for e in log):
+        return False
+    if deceased(w,w.player_name) or not any(
+        r.tier.value=="hot" and sim.roster.get_live_entity(r.name) is not None
+        and not deceased(w,r.name) for r in w.npcs_at_location(w.player_location_id)):
+        return False
+    advance_world_step(sim,local_initiative=True,scope="synthetic",foreground_response=True)
+    return True
+
+
 def propose(action,*,base=None,model_name=None,embedding_model=None,destination=None,preparation=None,
             reviewed_remote_world=None,astra_bridge=None,astra_request=None):
     if not isinstance(action,str) or not action.strip() or len(action)>16000:
@@ -95,6 +118,8 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
             raise NativeProposalRejected(routes.last_rejection["reason"])
         if actions or sim.player_steps_completed!=before+1:
             raise ValueError("Expected exactly one completed native human turn")
+        if astra_bridge is not None:
+            complete_local_response(sim)
         world=snapshot(session)
         if model_name is not None and installed_profile(model_name,embedding_model)!=profile:
             raise ValueError("Local model artifacts changed during speculative turn")

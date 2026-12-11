@@ -41,6 +41,27 @@ class AstraNativeTests(unittest.TestCase):
         self.assertEqual(NativeProposalRejected('Physical state requires separately reviewed evidence').code,'physical_state_requires_review')
         self.assertEqual(NativeProposalRejected('private detail').code,'native_guard_rejected')
 
+    def test_completed_player_turn_schedules_one_native_local_response(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from scripts.native_turn import complete_local_response
+        sim=Mock()
+        sim.ledger.player_name="Player"
+        sim.ledger.player_location_id="gate"
+        sim.ledger.get_narrative_log.return_value=[{"id":1,"kind":"player_action"},
+            {"id":2,"kind":"scene_resolution","location_id":"gate"}]
+        sim.ledger.npcs_at_location.return_value=[SimpleNamespace(name="Mera",tier=SimpleNamespace(value="hot"))]
+        with patch("integrations.adventure_physical.deceased",return_value=False),patch("integrations.adventure_turn_review.advance_world_step") as advance:
+            self.assertTrue(complete_local_response(sim))
+            advance.assert_called_once_with(sim,local_initiative=True,scope="synthetic",foreground_response=True)
+            sim.ledger.get_narrative_log.return_value.append({"id":3,"kind":"npc_resolution","location_id":"gate"})
+            self.assertFalse(complete_local_response(sim))
+            advance.assert_called_once()
+            sim.ledger.get_narrative_log.return_value.pop()
+            sim.ledger.npcs_at_location.return_value=[]
+            self.assertFalse(complete_local_response(sim))
+            advance.assert_called_once()
+
     def test_budget_is_durable_and_retry_same_input_does_not_dispatch(self):
         with tempfile.TemporaryDirectory() as folder:
             c=FakeBridge(folder)
