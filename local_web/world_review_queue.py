@@ -43,6 +43,8 @@ def require_approval(c,request,candidate,approval):
         or p["base"]!=candidate["packet"]["base"] or p["visible"]!=selected
         or p["publication_allowed"] is not False):
         raise Conflict("Trusted approval differs from exact world critic proposal")
+    from local_web.delegated_world import require_approval as require_delegated
+    require_delegated(c,request,candidate,approval,report)
 
 
 class WorldQueue:
@@ -181,7 +183,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--data",type=Path,required=True)
     s=p.add_subparsers(dest="command",required=True)
-    w=s.add_parser("run");w.add_argument("--model",required=True);w.add_argument("--once",action="store_true")
+    w=s.add_parser("run");w.add_argument("--model",required=True);w.add_argument("--once",action="store_true");w.add_argument("--delegate-model",help="Explicit synthetic opt-in for independent complete bounded delta review")
     x=s.add_parser("export");x.add_argument("--request",required=True);x.add_argument("--out",type=Path,required=True)
     a=s.add_parser("accept");a.add_argument("--request",required=True);a.add_argument("--evidence",required=True);a.add_argument("--boundary",choices=("continue_world","player_decision"))
     retry=s.add_parser("retry");retry.add_argument("--request",required=True);retry.add_argument("--candidate-hash",required=True);retry.add_argument("--reason",required=True)
@@ -215,6 +217,8 @@ def main():
     from concordia.contrib.language_models.ollama.ollama_model import OllamaLanguageModel
     import ollama
     profile=installed_profile(args.model,args.model)
+    second=installed_profile(args.delegate_model,args.delegate_model) if args.delegate_model else None
+    if second and second["model_digest"]==profile["model_digest"]:p.error("Delegated world reviewer must use distinct installed weights")
     class Reviewer:
         def sample_text(self,prompt,**kwargs):
             if installed_profile(args.model,args.model)!=profile:raise ValueError("World critic model changed")
@@ -223,10 +227,22 @@ def main():
             result=model.sample_text(prompt,**kwargs)
             if installed_profile(args.model,args.model)!=profile:raise ValueError("World critic model changed")
             return result
+    class SecondReviewer:
+        def sample_text(self,prompt,**kwargs):
+            tag=args.delegate_model
+            if installed_profile(tag,tag)!=second:raise ValueError("Second world critic artifact changed")
+            model=OllamaLanguageModel(_tag(tag),system_message="Independently review all supplied native changes. Return JSON only.")
+            model._client=ollama.Client(host=local_endpoint(),timeout=180)
+            result=model.sample_text(prompt,**kwargs)
+            if installed_profile(tag,tag)!=second:raise ValueError("Second world critic artifact changed")
+            return result
     with process_lock(args.data/"world-review-worker.lock"):
         last=None
         while True:
             status=tick(store,profile,model_factory=Reviewer)
+            if second and status=="passed":
+                from local_web.delegated_world import tick as delegate
+                status=delegate(store,second,model_factory=SecondReviewer)
             if status!=last:print(status,flush=True);last=status
             if args.once:return
             time.sleep(1)

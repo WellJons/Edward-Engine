@@ -49,7 +49,9 @@ def planner_command(a):
 def world_critic_command(a):
     model=getattr(a,"world_model",None)
     if not model:return None
-    return [str(a.concordia_python.absolute()),"-m","local_web.world_review_queue","--data",str(a.data.resolve()),"run","--model",model]
+    command=[str(a.concordia_python.absolute()),"-m","local_web.world_review_queue","--data",str(a.data.resolve()),"run","--model",model]
+    if getattr(a,"auto_world",False):command.extend(["--delegate-model",a.final_review_model])
+    return command
 
 def delegated_command(a):
     model=getattr(a,"final_review_model",None)
@@ -125,6 +127,7 @@ def main():
     p.add_argument("--auto-repair",action="store_true",help="Opt in to up to two synthetic Astra style repairs")
     p.add_argument("--auto-plan",action="store_true",help="Send validated synthetic plans to the separate critic without manual enqueue")
     p.add_argument("--final-review-model",help="Opt into automatic synthetic final publication only after a distinct second local critic passes")
+    p.add_argument("--auto-world",action="store_true",help="Opt into bounded full-delta second model review after a manually approved baseline")
     a=p.parse_args()
     if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
     if a.astra_bridge and a.astra_bridge.resolve().is_relative_to(ROOT):p.error("Keep bridge outside checkout")
@@ -136,6 +139,7 @@ def main():
     if a.history_python and not (a.history_python.is_file() and a.source_direction and a.planner_model and a.astra_bridge):p.error("Native history needs Talemate Python and strict source direction")
     if (a.history_embedding or a.history_layered) and not a.history_python:p.error("History options require --history-python")
     if a.auto_plan and not (a.quality and a.planner_model and a.critic_model):p.error("Automatic planning requires --quality, planner and critic")
+    if a.auto_world and not a.final_review_model:p.error("Automatic world delegation requires --final-review-model")
     if a.final_review_model and not (a.quality and a.world_model and a.planner_model and a.critic_model and a.auto_plan):
         p.error("Delegated final review requires strict quality, world critic, planner, critic and --auto-plan")
     if a.auto_repair and not (a.critic_model and a.astra_bridge):p.error("Automatic repair requires explicit critic and Astra bridge")

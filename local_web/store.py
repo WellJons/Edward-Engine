@@ -61,6 +61,8 @@ class Store:
             c.executescript(PREPARATION_DDL)
             from local_web.delegated_review import DDL as DELEGATED_DDL
             c.executescript(DELEGATED_DDL)
+            from local_web.delegated_world import DDL as WORLD_DELEGATION_DDL
+            c.executescript(WORLD_DELEGATION_DDL)
     @contextmanager
     def db(self):
         c=sqlite3.connect(self.path,timeout=10)
