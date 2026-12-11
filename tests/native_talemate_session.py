@@ -101,6 +101,9 @@ async def test_two_native_turns_and_cumulative_restore(persistence_scene_factory
     receipt=review_draft(second,draft,reviewed_hash=digest(draft),
                          evidence="fixture:reviewed exact prose",scope="synthetic")
     assert approved_readout(pair,receipt)["player_action"]==p["action"]["text"]
+    if os.getenv("EDWARD_TEST_WEB_PUBLICATION")=="1":
+        from local_web.native_smoke import verify_two_turn_publication
+        verify_two_turn_publication(first_candidate,first_approval,first_pair,candidate,approval,pair,receipt)
     with pytest.raises(ValueError):
         approved_readout(first_pair,receipt)
     context=export_context(candidate,approval,base=first_pair)
