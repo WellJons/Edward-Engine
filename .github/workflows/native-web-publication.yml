@@ -13,6 +13,9 @@ on:
       - scripts/native_session.py
       - scripts/native_turn.py
       - scripts/native_continuation_rehearsal.py
+      - local_web/native_notice.py
+      - tests/native_talemate_web_notice.py
+      - integrations/adventure_talemate_knowledge.py
       - integrations/adventure_agenda.py
       - tests/test_native_continuation.py
       - integrations/adventure_talemate_checkpoint.py
@@ -83,4 +86,12 @@ jobs:
       - name: Resume approved native world independently
         run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_session_restore --input "${{ runner.temp }}/paired.json" --receipt "${{ runner.temp }}/receipt.json"
       - name: Native world-only continuation from the actual published SQLite head
-        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_continuation_rehearsal --db "${{ runner.temp }}/continuation.sqlite3"
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_continuation_rehearsal --db "${{ runner.temp }}/continuation.sqlite3" --notice-out "${{ runner.temp }}/web-notice.json"
+      - name: Recipient-only delivery from web continuation in original Talemate
+        working-directory: vendor/talemate
+        env:
+          EDWARD_WEB_NOTICE: "${{ runner.temp }}/web-notice.json"
+          EDWARD_SESSION_OUTPUT: "${{ runner.temp }}/paired.json"
+        run: |
+          cp ../../tests/native_talemate_web_notice.py tests/prompts/test_edward_web_notice.py
+          PYTHONPATH="$GITHUB_WORKSPACE" uv run --locked --no-sync pytest -n0 -q tests/prompts/test_edward_web_notice.py
