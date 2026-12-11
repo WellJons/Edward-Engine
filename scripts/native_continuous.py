@@ -308,6 +308,11 @@ def world_inspect(root,req):
     return inspect(root,req)
 
 
+def world_reject(root,req,evidence):
+    from scripts.native_world_prelude import reject
+    return reject(root,req,evidence=evidence)
+
+
 def _review_choice(p,*,items,evidence,fixture_review=False):
     """Explicit source IDs or an intentionally limited, documented fixture gate."""
     from integrations.adventure_turn_review import _native_ledger,model_profile
@@ -721,6 +726,9 @@ def main():
     wr.add_argument("--request",required=True)
     wr.add_argument("--world-hash",required=True)
     wr.add_argument("--evidence",required=True)
+    reject=sub.add_parser("world-reject")
+    reject.add_argument("--request",required=True)
+    reject.add_argument("--evidence",required=True)
     p=sub.add_parser("propose")
     p.add_argument("--request",required=True)
     p.add_argument("--action",required=True)
@@ -768,6 +776,8 @@ def main():
         report=world_inspect(args.root,args.request)
     elif args.command=="world-review":
         report=world_review(args.root,args.request,args.world_hash,args.evidence)
+    elif args.command=="world-reject":
+        report=world_reject(args.root,args.request,args.evidence)
     elif args.command=="astra-health":
         from providers.astra.client import AstraClient
         report=AstraClient(args.bridge).bridge_health()
