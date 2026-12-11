@@ -108,6 +108,36 @@ class NativePrivateWorldStageTests(unittest.TestCase):
             self.assertEqual("Inspect the gate.",propose.call_args.args[0])
             self.assertFalse((self.root/"HEAD.json").exists())
 
+    def test_explicit_rejection_keeps_original_world_and_allows_next_ed_action(self):
+        world.stage(self.root,"second","d"*64,reviewer="Independent director")
+        rejected=world.reject(self.root,"second",
+            evidence="Actual remote action was not authorized by independent review.")
+        self.assertEqual("remote_world_rejected",rejected["status"])
+        self.assertFalse(rejected["publication_allowed"])
+        self.assertIsNone(world.verified(self.root,"second"))
+        self.assertEqual(rejected,world.reject(self.root,"second",
+            evidence="Actual remote action was not authorized by independent review."))
+        with self.assertRaises(ValueError):
+            world.reject(self.root,"second",
+                evidence="A different reviewer rejects for different reasons.")
+        with self.assertRaises(ValueError):
+            world.review(self.root,"second",world_hash="c"*64,
+                evidence="Ignore the earlier rejected remote event and force approval.")
+        with self.assertRaises(ValueError):
+            world.stage(self.root,"second","d"*64,reviewer="Independent director")
+        fake_packet={"world":{"sha256":"f"*64},
+                     "action":"Inspect the gate.","revision":2,
+                     "entries":[{"entry":{"id":12,"kind":"scene_resolution"},
+                                 "hash":"c"*64}]}
+        fake_candidate={"packet":fake_packet,"sha256":digest(fake_packet)}
+        with patch("scripts.native_turn.propose",return_value=fake_candidate) as propose:
+            with patch("integrations.adventure_turn_review.validate_candidate",
+                       return_value=fake_packet):
+                answer=runner.propose(self.root,"second","Inspect the gate.")
+        self.assertEqual("needs_director_review",answer["status"])
+        self.assertIsNone(propose.call_args.kwargs["reviewed_remote_world"])
+        self.assertFalse((self.root/"HEAD.json").exists())
+
     def test_private_inspection_is_exact_ledger_evidence_not_player_output(self):
         world.stage(self.root,"second","d"*64,reviewer="Trusted independent director")
         previous={"minute":10,"player":"Ed"}
