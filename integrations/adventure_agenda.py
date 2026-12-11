@@ -147,12 +147,12 @@ def discover(base,*,boundary,scope,factory=None):
                     options.append(_option("native_cast_proposal",{
                         "source_id":item["source_id"],"source_hash":item["source_hash"],
                         "preferred_name":item["name"]}))
-                try:
-                    actor=next_local_initiative(sim,scope=scope)
-                except ValueError:
-                    pass
-                else:
-                    options.append(_option("local_initiative",{"actor":actor}))
+                # The original roster owns HOT/WARM activation and the
+                # native tick owns age. A local actor without an immediate
+                # personally salient cue must not starve remote citizens.
+                from integrations.adventure_world_initiative import opportunities as native_initiatives
+                for item in native_initiatives(sim,scope=scope,limit=3):
+                    options.append(_option(item["kind"],{"actor":item["actor"]}))
                 # Individually delivered news may provoke a new independent
                 # native decision; no local or global player broadcast.
                 from integrations.adventure_regional_response import opportunities as regional_response_opportunities
@@ -172,7 +172,8 @@ def discover(base,*,boundary,scope,factory=None):
                     options.append(_option("frontier_expansion",{"location_id":stub.location_id}))
                 # Bounded deterministic choices; always retain local
                 # initiative if available, even when remote work is queued.
-                options=options[:15]+[x for x in options[15:] if x["kind"]=="local_initiative"]
+                options=options[:15]+[x for x in options[15:]
+                    if x["kind"] in ("local_initiative","remote_initiative")]
                 options=list({x["id"]:x for x in options}.values())
                 if not options:
                     status="no_eligible_work"
@@ -232,7 +233,7 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
         offer=discover_frontier(base,scope=scope,factory=factory)
         result=stage_frontier(base,offer,location_id=args["location_id"],
             reviewer=reviewer,scope=scope,factory=factory)
-    elif kind=="local_initiative":
+    elif kind in ("local_initiative","remote_initiative"):
         session=_session(base,factory)
         try:
             step=advance_world_step(session[0],actor=args["actor"],scope=scope)
@@ -387,6 +388,8 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             approval=payload["hash"]
             approval_record=payload
         else:
+            if kind=="remote_initiative" and decision["visible"]:
+                raise ValueError("Remote NPC actions do not directly become player knowledge")
             auto=(payload["packet"]["candidate"]
                   if kind in ("commander_initiative","regional_report_response")
                   else payload["candidate"])
@@ -411,7 +414,8 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             status="time_budget_exhausted"
             pending=candidate
             # The speculative step was not accepted into the chain.
-            if kind in ("commander_initiative","local_initiative"):
+            if kind in ("commander_initiative","local_initiative",
+                        "remote_initiative","regional_report_response"):
                 count=len(approved["packet"]["visible"])
                 if count:
                     del visible[-count:]
