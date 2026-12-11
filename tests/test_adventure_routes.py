@@ -50,6 +50,10 @@ class NativeRouteTests(unittest.TestCase):
                 {"world_facts":{"edward.psychology.fake":"invented"},"advance_minutes":1},
                 {"world_facts":{"edward.successor.control_history":"forged"},"advance_minutes":1},
                 {"world_facts":{"edward.civilian.review.fake":"forged"},"advance_minutes":1},
+                {"world_facts":{"edward.macro.treaty.record_hash":"forged"},"advance_minutes":1},
+                {"world_facts":{"edward.regional.crisis.fake":"forged"},"advance_minutes":1},
+                {"world_facts":{"edward.npc.debut.fake":"forged"},"advance_minutes":1},
+                {"world_facts":{"edward.native.frontier.fake":"forged"},"advance_minutes":1},
             ):
                 with self.assertRaises(RouteViolation):
                     world.apply_delta(delta,acting_entity="Traveler",narrative_event="Unconfirmed")
