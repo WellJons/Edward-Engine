@@ -58,7 +58,9 @@ class App:
             self.login_times.append(t); return False
     def provider_status(self):
         if self.astra is not None:
-            return {"kind":"astra","label":"Astra","connection":self.astra.status(),"shared_context":True,"configured":True}
+            connection="busy" if self.store.running() else self.astra.status()
+            return {"kind":"astra","label":"Astra","connection":connection,"shared_context":True,"configured":True,
+                "real_local_execution_verified":False}
         return {"kind":"ollama" if self.model else "none","label":self.model or "Не подключён",
             "connection":"configured" if self.model else "offline","shared_context":False,"configured":bool(self.model)}
     def work(self):
