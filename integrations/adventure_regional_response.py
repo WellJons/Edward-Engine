@@ -12,7 +12,7 @@ import re
 from core.turns import digest
 
 EVIDENCE = re.compile(r"deep-time:fire_and_iron:polity-crises:[0-9a-f]{64}")
-TREATY_EVIDENCE = re.compile(r"deep-time:fire_and_iron:civ\\.treaties:[0-9]+:[0-9a-f]{64}")
+TREATY_EVIDENCE = re.compile(r"deep-time:fire_and_iron:civ\.treaties:[0-9]+:[0-9a-f]{64}")
 RUN_ID = "integration-test-regional-response"
 REVIEW_KIND = "regional_response_review"
 
