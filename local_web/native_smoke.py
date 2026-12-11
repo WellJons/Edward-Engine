@@ -83,6 +83,81 @@ def verify_two_turn_publication(first_candidate,first_approval,first_pair,candid
         assert Store(backup).world_reference()==s.world_reference()
 
 
+    verify_quality_publication(first_bundle,second_bundle)
+
+
+def verify_quality_publication(first_bundle,second_bundle):
+    """Actual native saves, strict storage and retained dramatic pressure.
+
+    The semantic judgments are fixtures, not a qualified critic or live canon.
+    """
+    from local_web.native_quality import build_brief
+    from integrations.adventure_scene_quality import review,prepare,CRITERIA
+    from integrations.adventure_narrative_context import export_context
+    with tempfile.TemporaryDirectory() as folder:
+        path=Path(folder)/"quality.sqlite3"
+        store=Store(path);store.enable_native();store.enable_quality()
+        for revision,original in enumerate((first_bundle,second_bundle),1):
+            bundle=copy.deepcopy(original)
+            request=str(uuid.uuid4())
+            store.send("chronicles",request,bundle["candidate"]["packet"]["action"])
+            previous=store.native_previous();base=store.native_base()
+            context=export_context(bundle["candidate"],bundle["approval"],base=base)
+            inputs={"witnesses":[],"motifs":[]}
+            if revision==1:inputs.update(previous_pressure="low",recent_modes=[])
+            world=bundle["candidate"]["packet"]["world"]
+            brief=build_brief(context,world,inputs,previous=previous)
+            draft=copy.deepcopy(bundle["narrative"]["packet"]["draft"])
+            draft["history_hash"]=digest(context["packet"]["prior"])
+            ids=[b["id"] for b in draft["blocks"]]
+            def judgment(b,entry):
+                p=b["packet"]
+                direction={"brief_hash":p["direction"]["hash"],"mode":"investigation",
+                    "beats":[{"event_ids":ids,"emphasis":"Observe the actual fixture source."}],
+                    "stop_reason":"natural_pause"}
+                continuity={"brief_hash":p["continuity"]["hash"],"entry_pressure":entry,
+                    "exit_pressure":"high","presence_beats":[],"motif_beats":[],
+                    "hook":{"mode":"investigation","event_ids":ids,
+                        "stake":"The fixture crossing remains unresolved.",
+                        "open_question":"What can the traveler learn next?",
+                        "next_pressure":"Only an actual next decision may advance."}}
+                evidence={"id":ids[0],"excerpt":draft["blocks"][0]["text"][:1000]}
+                assessment={k:{"verdict":"pass","reason":"Fixture-only reviewed source, not a real critic.",
+                    "evidence":[evidence]} for k in CRITERIA}
+                return {"direction":direction,"continuity":continuity,"assessment":assessment,
+                    "witness_performance":[],"reviewer":"fixture: storage qualification only"}
+            entry="low" if revision==1 else "high"
+            assert brief["packet"]["previous_pressure"]==entry
+            if revision==2:assert brief["packet"]["recent_modes"]==["investigation"]
+            kw=judgment(brief,entry)
+            bad=copy.deepcopy(kw);bad["assessment"]["causality"]["verdict"]="fail"
+            assert review(context,brief,draft,**bad)["status"]=="rejected"
+            receipt=review(context,brief,draft,**kw)
+            bundle["narrative"]=receipt["packet"]["native_review"]
+            bundle["quality"]={"brief":brief,"receipt":receipt}
+            try:store.native_publish(request,original)
+            except Conflict:pass
+            else:raise AssertionError("Strict quality mode accepted legacy publication")
+            if revision==2:
+                reset=prepare(context,witnesses=[],motifs=[],previous_pressure="low",recent_modes=[],
+                    turning_points=brief["packet"]["turning_points"])
+                wrong=review(context,reset,draft,**judgment(reset,"low"))
+                changed=copy.deepcopy(bundle)
+                changed["quality"]={"brief":reset,"receipt":wrong}
+                changed["narrative"]=wrong["packet"]["native_review"]
+                try:store.native_publish(request,changed)
+                except ValueError:pass
+                else:raise AssertionError("Prior emotional pressure was reset")
+            assert store.native_base()==base
+            assert store.native_publish(request,bundle)=={"revision":revision,"canonical":False}
+            store=Store(path)
+            assert store.native_previous()["quality"]==bundle["quality"]
+            assert store.quality_required()
+            assert store.native_publish(request,bundle)=={"revision":revision,"canonical":False}
+            public=json.dumps({"status":store.native_status(),"history":store.export("chronicles")})
+            assert "witness_performance" not in public and "fixture: storage qualification" not in public
+
+
 async def verify_worker_pipeline(scene_factory,concordia_python):
     """Actual child-process proposal -> durable gates -> original native archive."""
     from local_web.native_worker import step,policy
