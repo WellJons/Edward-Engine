@@ -368,3 +368,70 @@ python -m local_web.native_review --data "$HOME/.edward-rehearsal"
 перейти к LAN-развёртыванию. Не заменять native Concordia/Talemate новым
 самописным симулятором, не выдавать структурную проверку за понимание
 смысла и не изменять живую историю в диагностическом режиме.
+
+
+## 0.7 — строгая цепочка режиссёрской проверки (development)
+
+Новый --quality у local_web.launch включает отдельную синтетическую
+летопись, в которой с первого хода обязательна существующая
+adventure_scene_quality проверка. Нельзя включать на уже сыгранной
+диагностической истории, нельзя сочетать с --talemate-python
+(автоматический exact-source обработчик). Режим сохраняется при
+перезапуске. SQLite не публикует legacy bundle без quality receipt.
+При продолжении даже без флага обязательность сохраняется.
+
+```powershell
+python -m local_web.launch --quality --fixture --data "$HOME/.edward-quality" --concordia-python "C:\EdwardDirector\director-venv\Scripts\python.exe"
+```
+
+Мир всё ещё утверждается доверенным режиссёром. После получения
+черновика отдельная локальная команда из подготовленного окружения
+создаёт приватный brief: текущий проверенный контекст, действительные
+salience receipts, явные witness/motif inputs, история. В первой сцене
+inputs содержит witnesses, motifs, previous_pressure, recent_modes.
+Далее только witnesses, motifs; давление и пять последних режимов
+восстанавливаются из предыдущего quality receipt. При наличии
+свидетелей нельзя подменять подтверждённые знания соседством NPC.
+Входы и планы остаются задачей доверенного режиссёра.
+
+```powershell
+python -m local_web.native_quality --data "$HOME/.edward-quality" --request "UUID" --inputs "$HOME/inputs.json" prepare --out "$HOME/brief.json"
+```
+
+Отдельный critic (из среды Concordia, с заранее установленной локальной
+моделью Ollama) вызывает существующий propose_model_assessment, проверяет
+отпечаток артефакта до и после запроса, не меняет мир и возвращает
+только приватный отчёт. Plan содержит direction и continuity с точными
+brief hashes. В реальной Astra критик не вызывается повторно через
+тот же общий чат. Это разделение вызовов, не доказанная независимость
+модели или надёжность её смысловых суждений.
+
+```powershell
+python -m local_web.native_quality --data "$HOME/.edward-quality" --request "UUID" --inputs "$HOME/inputs.json" critic --plan "$HOME/plan.json" --model "INSTALLED_MODEL" --out "$HOME/critic.json"
+```
+
+Модельный pass не является разрешением на публикацию.
+Доверенный reviewer формирует judgment JSON с ключами brief_hash,
+draft_hash и judgment (direction, continuity, assessment,
+witness_performance, reviewer). Существующий quality gate проверяет
+13 критериев и evidence excerpts. При rejected запись мира не происходит.
+Публикация из среды Talemate использует его оригинальный архив и одну
+SQLite транзакцию, сохраняющую полную quality receipt вместе с ходом.
+
+```powershell
+python -m local_web.native_quality --data "$HOME/.edward-quality" --request "UUID" --inputs "$HOME/inputs.json" publish --judgment "$HOME/judgment.json"
+```
+
+Критик, подготовка индивидуальных witness/motif inputs, direction,
+continuity и trusted review пока не составляют автономный цикл.
+Прямой Talemate Scene() в CLI и реальная модель требуют локальной
+квалификации. Регрессии: строгий режим с первого хода, попытка
+legacy bypass, повтор, восстановление pressure, подмена brief/draft,
+отказ критика без записи мира, приватность. Native CI использует
+исходные реальные диагностические сохранения и синтетические
+judgments, не оценивает качество настоящей модели.
+
+Следующая точка: durable semantic reviewer pipeline, автоматическая
+подготовка grounded witness/motif inputs, независимая квалификация
+критика, решение world review и безопасный repair loop. После
+этого — реальная Astra, импорт живого канона, LAN-установка.
