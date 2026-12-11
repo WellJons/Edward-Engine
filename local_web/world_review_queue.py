@@ -14,8 +14,16 @@ def pending(c):
 def public_world_review(c):
     job=pending(c)
     if not job:return None
+    # Public progress must remain readable for old diagnostic fixtures,
+    # including malformed/unvalidated candidates. No approval is implied.
+    try:
+        candidate=json.loads(job["candidate"])
+        h=candidate.get("sha256") if isinstance(candidate,dict) else None
+    except (ValueError,TypeError):
+        return None
+    if not isinstance(h,str):return None
     r=c.execute("SELECT stage FROM native_world_reviews WHERE request_id=? AND candidate_hash=?",
-        (job["request_id"],json.loads(job["candidate"])["sha256"])).fetchone()
+        (job["request_id"],h)).fetchone()
     return dict(r) if r else None
 
 
