@@ -1055,3 +1055,78 @@ SQLite commit/replay/audit/verified backup. 881dbde Engine success:
 границы 256/512, rejection переписанного prefix. Финальный CI
 исторической retrieval projection ещё выполняется. Канон и ПК
 пользователя не менялись.
+
+
+## 0.16 — нормализованное хранение истории и проверяемый перенос архива
+
+Последний CI 0.15 (dd88a05b) — Engine/native success.
+
+Новые native publications теперь сохраняются в SQLite как
+edward-native-storage-v1. Это **формат хранения**, не новая schema
+Adventure/Talemate. Старые schema 2/3 pair и полные publication
+digests не меняются:
+
+- native_archive_turns: одна точная reviewed turn запись на global revision;
+- native_archive_events: точный индекс action/consequence по global entry ID
+  (actor/kind/body/hash), только из подтверждённых видимых источников;
+- native_archive_objects: неизменяемые JSON objects по SHA256.
+  Candidate и pair используют одну копию одинакового native world.
+  Повторяющиеся Talemate history messages и turn objects сохраняются
+  один раз, а не заново в каждом cumulative bundle;
+- native_publications.private_json: компактный manifest с ссылкой на
+  world, количеством global turns и упорядоченными message hashes.
+
+Нормализация выполняется внутри прежней атомарной транзакции
+publication. Перед commit проверяется exact round-trip: восстановленный
+JSON должен совпасть байт-в-байт с исходным проверенным bundle.
+Все private readers автоматически восстанавливают оригинальные объекты
+и сверяют прежний bundle_digest. Повтор publication использует прежний
+hash, rollback отменяет также новые source/index/object rows.
+Старые raw JSON rows остаются читаемыми; смешанный архив поддержан.
+При первом новом commit недостающие прежние source rows индексируются.
+Обратный запуск старой версии кода на новом storage не поддерживается.
+
+archive_audit сообщает logical total_private_bundle_bytes отдельно
+от manifest_bytes, object_bytes, indexed_turns/events. Это не полный
+размер SQLite (индексы, job artifacts, WAL и другие таблицы отдельно).
+
+Для существующего архива можно создать проверенную нормализованную копию:
+
+```powershell
+python -m local_web.archive_audit --data "$HOME/.edward-directed" compact-backup --out "$HOME/edward-backups/chronicles-compact.sqlite3"
+```
+
+Команда создаёт новую standalone SQLite backup через online backup,
+проверяет все публикации, нормализует только целевой файл в транзакции,
+выполняет VACUUM, повторно проверяет глобальную точку и логические
+сохранения, сообщает хеш и размеры. Исходная база не изменяется.
+Существующий target не перезаписывается. Не заменять работающую БД;
+восстановление на другом компьютере требует отдельного испытания.
+
+Точный старый видимый источник можно выгрузить локально по его
+глобальному ID, без запроса к модели:
+
+```powershell
+python -m local_web.archive_audit --data "$HOME/.edward-directed" source --entry-id 42 --out "$HOME/edward-backups/source-42.json"
+```
+
+Индекс сверяется с исходной reviewed turn и публикацией; чужая
+личная память не присваивается персонажу. Экспорт приватный, не endpoint
+браузера, никаких provider calls. Legacy без индекса требует
+нормализованной копии либо первого нового commit.
+
+**Оставшиеся ограничения:** это lossless physical normalization,
+не устранение полного логического source prefix. Readers и existing
+native validators пока реконструируют полную цепочку, поэтому 64 MiB
+logical bundle limit и prompt/semantic recall bounds остаются.
+Полные меняющиеся world snapshots и job artifacts по-прежнему
+могут расти. Сохранение каждой source один раз не означает, что весь
+диск растёт только линейно. Следующий шаг — bounded logical context,
+индексированное извлечение receipts/personal evidence, квалификация
+перехода с реальными моделями. Не снимать контрольные лимиты молча.
+
+CI: промежуточный 20795a55 выявил старую проверку hash raw storage
+в archive_audit, исправлено реконструкцией исходного bundle.
+15816fe3 Engine success; 507954d7 Engine/browser success, расширенный
+native smoke и 513-source unit regression запущены. Реальные модели,
+канон, Supabase и ПК пользователя не менялись.
