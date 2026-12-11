@@ -1450,3 +1450,55 @@ New end-to-end creator and personal-followup CI running at 29b687b2,
 latest arc-guidance regression at 2325dfbc. Real models, full canonical
 mapping, specialist routing into the durable live queue, actual
 automatic character creation and development review remain unqualified.
+
+
+### 0.21 — durable reviewed native preparation
+
+The ordinary strict fixture queue now accepts one reviewed private
+preparation at an exact stopped published head, before the next genuine
+human action or autonomous local/commander initiative. It reuses the
+existing native creator and psychology staging APIs. Preparation does
+not advance the clock or rewrite the published pair. A subsequent
+candidate carries the exact sealed preparation and starts from its
+native world snapshot. The original source prefix, receipt and new
+NPC's actual memory must survive a fresh native restore. The usual
+world review, narrator, quality review and atomic publication remain
+mandatory. An omitted or injected preparation is rejected by the job
+and publication gates; the archive and backup audit include the private
+ledger. Cancellation/retry retains the same immutable preparation at
+that head. It is not a second public scene.
+
+Private source export (no model call, includes the exact private pair):
+
+```powershell
+python -m local_web.review_console --data "$HOME/.edward-native-history" preparation-source --kind creation --location river_station --role "Local ferry worker" --source-id 12 --reviewer "trusted director" --out "$HOME/edward-private/creator-source.json"
+```
+
+Source ID above is illustrative: use an actual approved source.
+For psychology, use `--kind psychology --actor NAME` instead of location
+and role, and only personally confirmed approved sources. The exported
+brief is for the original detached Talemate creator/progression API,
+not Astra. Use the actual native proposal, not invented JSON. After
+independent review, pass the private file containing exactly brief
+and proposal; decision JSON contains reviewer for creation, and
+reviewer, uid, source_id for psychology. Run in Concordia environment:
+
+```powershell
+python -m local_web.review_console --data "$HOME/.edward-native-history" preparation-accept --kind creation --file "$HOME/edward-private/creator-proposal.json" --decision "$HOME/edward-private/creation-decision.json" --attest-reviewed
+```
+
+Only fixture profiles are supported. No autonomous private model
+generation or auto-acceptance, no live canonical writes. The next
+world candidate can still stop on unsupported specialist work.
+Creation is not an automatic public introduction or physical grant;
+psychological changes never set the player's beliefs. One preparation
+per head, no automatic multi-preparation batching. Existing human-only
+and world-only candidates without preparation keep their old shape.
+
+Qualification: bbfeac0e (0.20) all three CI success; 4010a5b2 arc
+ledger/replay and backup all three success; a7105128 original creator
+to native roster restore Engine/native success; 2325dfbc arc guidance
+Engine/native success; 98252b94 Engine/browser success, native pending.
+Extended creation-to-strict-publication and preparation memory checks
+in b11c4c17/b5ba7a8a awaiting final native CI. Tests use actual original
+engine operations and fixture model responses, not real local inference.
