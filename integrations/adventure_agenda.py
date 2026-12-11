@@ -169,6 +169,14 @@ def discover(base,*,boundary,scope,factory=None):
                 for event in scan_session(session,scope=scope)[:4]:
                     options.append(_option("regional_crisis_review",{
                         "event_id":event["event_id"],"status":event["status"]}))
+                # The original clock may reach an already-authored local
+                # or remote deadline. Only an explicit continue_world review
+                # can select the time jump; no invented human wait.
+                from integrations.adventure_world_clock import opportunities as clock_opportunities
+                for due_event in clock_opportunities(session,scope=scope):
+                    options.append(_option("native_timed_boundary",{
+                        "beat":due_event["beat"],"beat_hash":due_event["beat_hash"],
+                        "minutes":due_event["minutes"]}))
                 # Original native FrontierArchitect already generates a
                 # location and its resident. Offer only a known adjacent
                 # unexpanded stub; never invent a region or player journey.
@@ -201,6 +209,7 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
     from integrations.adventure_regional_events import prepare as prepare_region,stage as stage_region
     from integrations.adventure_regional_response import stage as stage_regional_response
     from integrations.adventure_frontier_casting import discover as discover_frontier, stage as stage_frontier
+    from integrations.adventure_world_clock import stage as stage_timed
     from integrations.adventure_turn_review import advance_world_step,stage_autonomous
     from scripts.native_session_rehearsal import snapshot,close
     if scope!="synthetic" or not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>256:
@@ -238,6 +247,9 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None):
         offer=discover_frontier(base,scope=scope,factory=factory)
         result=stage_frontier(base,offer,location_id=args["location_id"],
             reviewer=reviewer,scope=scope,factory=factory)
+    elif kind=="native_timed_boundary":
+        result=stage_timed(base,beat=args["beat"],beat_hash=args["beat_hash"],
+            minutes=args["minutes"],reviewer=reviewer,scope=scope,factory=factory)
     elif kind in ("local_initiative","remote_initiative"):
         session=_session(base,factory)
         try:
@@ -394,10 +406,11 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             approval=payload["hash"]
             approval_record=payload
         else:
-            if kind=="remote_initiative" and decision["visible"]:
-                raise ValueError("Remote NPC actions do not directly become player knowledge")
+            if kind in ("remote_initiative","native_timed_boundary") and decision["visible"]:
+                raise ValueError("Remote NPC events do not directly become player knowledge")
             auto=(payload["packet"]["candidate"]
-                  if kind in ("commander_initiative","regional_report_response")
+                  if kind in ("commander_initiative","regional_report_response",
+                              "native_timed_boundary")
                   else payload["candidate"])
             world=auto["packet"]["world"]
             approved=approve_autonomous(auto,base=current,world_hash=world["sha256"],
@@ -421,7 +434,8 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             pending=candidate
             # The speculative step was not accepted into the chain.
             if kind in ("commander_initiative","local_initiative",
-                        "remote_initiative","regional_report_response"):
+                        "remote_initiative","regional_report_response",
+                        "native_timed_boundary"):
                 count=len(approved["packet"]["visible"])
                 if count:
                     del visible[-count:]
