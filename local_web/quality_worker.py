@@ -28,7 +28,7 @@ def repair_astra(store,attempt):
     ctx=export_context(row["candidate"],row["approval"],base=store.native_base())
     from local_web.source_direction import enabled,saved
     source_plan=saved(store,row["request_id"],ctx) if enabled(store) else None
-    return draft_from_context(ctx,bridge=config["bridge"],source_plan=source_plan,repair={
+    return draft_from_context(ctx,bridge=config["bridge"],source_plan=source_plan,style_version=config.get("narrator_style",1),repair={
         "request":row["request_id"],"attempt":attempt["attempt"],
         "failed":p["failed"],"draft":row["draft"]})
 
