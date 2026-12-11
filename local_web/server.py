@@ -147,7 +147,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,{"engine":"not_connected","sandbox_model":self.app.model,"canonical":False,
                     "history":"sqlite","model_context":"bounded","provider":self.app.provider_status(),"director":self.app.store.native_status()})
             if u.path=="/api/history":
-                return self.respond(200,self.app.store.page(ch,before=int(q["before"][0]) if "before" in q else None))
+                return self.respond(200,self.app.store.page(ch,before=int(q["before"][0]) if "before" in q else None,
+                    include_world=q.get("view",[""])[0]=="1",known_world=q.get("world_digest",[None])[0]))
             if u.path=="/api/world": return self.respond(200,{"world":self.app.store.world_reference(),"canonical":False})
             if u.path=="/api/overview": return self.respond(200,self.app.store.overview(ch))
             if u.path=="/api/bookmarks": return self.respond(200,self.app.store.bookmarks(ch,before=int(q["before"][0]) if "before" in q else None))
