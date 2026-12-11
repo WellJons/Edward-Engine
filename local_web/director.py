@@ -77,6 +77,11 @@ def main():
         if not pending or pending["request_id"]!=a.request or pending["status"]!="queued":p.error("Exact pending native request required")
         candidate,approval=[json.loads(v.read_text(encoding="utf-8-sig")) for v in (a.candidate,a.approval)]
         if candidate["packet"]["action"]!=pending["user_text"]:p.error("Candidate action differs from queued request")
+        if s.world_review_required():
+            from local_web.jobs import Jobs
+            row=Jobs(s).current()
+            if not row or row["request_id"]!=a.request or row["stage"] not in ("approved","drafting","narrative_review") or row["candidate"]!=candidate or row["approval"]!=approval:
+                p.error("Exact approved world job required before Astra")
         from local_web.astra_narrator import draft
         from providers.astra.client import ProviderPending
         try:result=draft(candidate,approval,base=base,bridge=a.bridge)
