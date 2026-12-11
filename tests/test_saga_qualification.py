@@ -58,3 +58,30 @@ class SagaQualificationTests(unittest.TestCase):
         draft=reference_draft(case,"good",context)
         bad=copy.deepcopy(draft);bad["history_hash"]="changed"
         with self.assertRaises(ValueError):plan_for(case,context,brief,bad)
+
+
+    def test_batch_resume_preserves_results_and_interrupted_call(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from scripts.saga_qualification import run_suite,save
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);profile={"fixture":"critic"};calls=[]
+            first=next(iter(cases()))
+            save(root/(first+"-good.started"),{"case":first,"variant":"good"})
+            def fake(case,draft,*,model,variant):
+                calls.append((case["id"],variant))
+                return {"scope":"synthetic","case":case["id"],"case_hash":digest(case),
+                    "variant":variant,"score":{"detected":True,"missed":[]},"seconds":0.1,
+                    "qualified":False,"canonical":False}
+            with patch("scripts.saga_qualification.assess",side_effect=fake):
+                result=run_suite(root,model=None,profile=profile)
+                self.assertEqual(len(calls),11)
+                self.assertEqual(result["completed"],12)
+                self.assertEqual(result["positive_controls_valid"],5)
+                self.assertEqual(result["negative_controls_detected"],6)
+                self.assertEqual(result["invalid"],[{"case":first,"variant":"good"}])
+                self.assertFalse(result["qualified"])
+                self.assertEqual(run_suite(root,model=None,profile=profile),result)
+                self.assertEqual(len(calls),11)
+                with self.assertRaises(ValueError):run_suite(root,model=None,profile={"other":"model"})
