@@ -41,6 +41,14 @@ class EvidenceTests(unittest.TestCase):
              patch("local_web.director_evidence.validate_session",side_effect=lambda pair:pair), \
              patch("local_web.director_evidence._native_ledger",return_value=ledger):
             result=inventory(ctx,{"sha256":"fixture"},history)
+            indexed=[{"turn_hash":t["hash"],"quality":b["quality"]} for t,b in zip(turns,history)]
+            with patch("local_web.director_evidence.validate_session",side_effect=AssertionError("Historical world accessed")):
+                self.assertEqual(inventory(ctx,{"sha256":"fixture"},iter(indexed),indexed=True),result)
+                with self.assertRaises(ValueError):
+                    inventory(ctx,{"sha256":"fixture"},iter(indexed[:1]),indexed=True)
+                bad=copy.deepcopy(indexed);bad[0]["turn_hash"]="different"
+                with self.assertRaises(ValueError):
+                    inventory(ctx,{"sha256":"fixture"},iter(bad),indexed=True)
         a=result["packet"]["witnesses"]
         self.assertEqual([x["actor"] for x in a],["Mera"])
         self.assertEqual(a[0]["known_events"],[6])
