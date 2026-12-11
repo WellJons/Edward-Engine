@@ -89,7 +89,12 @@ def accept(store,package,*,specs,outcomes,reviewer,attest,scene):
         receipt=revise(_context(turns,p["revision"]-1),p["context"],prior["receipt"],
             outcomes=outcomes,new_specs=specs,reviewer=reviewer,scope="synthetic")
     store_private(scene,receipt,scope="synthetic")
-    review=_seal({"package":package,"specs":specs,"outcomes":outcomes,"reviewer":reviewer})
+    # Do not duplicate the cumulative source history in every row.
+    # Reconstruct the exact exported package from immutable source hashes.
+    header={k:v for k,v in p.items() if k not in ("context","previous_receipt")}
+    review=_seal({"header":header,"package_hash":package["hash"],"context_hash":p["context"]["hash"],
+        "previous_receipt_hash":p["previous_receipt"]["hash"] if prior else None,
+        "specs":specs,"outcomes":outcomes,"reviewer":reviewer})
     # Persist exact semantic inputs, not merely a hash of a model claim.
     record={"revision":p["revision"],"pair":p["pair"],"previous":p["previous"],
             "review":review,"receipt":receipt}
@@ -107,24 +112,25 @@ def audit(c,turns):
     Semantic decisions remain trusted. Native Plan replay is separate.
     """
     chain=records(c)
+    previous=None
     for r in chain:
         row=c.execute("SELECT pair_digest FROM native_publications WHERE revision=?",(r["revision"],)).fetchone()
         if row is None or row["pair_digest"]!=r["pair"]:raise ValueError("Arc source publication differs")
-        review=_checked(r["review"]);p=_checked(review["package"]);receipt=_checked(r["receipt"])
-        if (p["context"]!=_context(turns,r["revision"]) or p["revision"]!=r["revision"]
+        review=_checked(r["review"]);p=review["header"];receipt=_checked(r["receipt"])
+        ctx=_context(turns,r["revision"])
+        prev=previous["receipt"] if previous else None
+        original=_seal(p|{"context":ctx,"previous_receipt":prev})
+        if (review["package_hash"]!=original["hash"] or review["context_hash"]!=ctx["hash"]
+            or review["previous_receipt_hash"]!=(prev["hash"] if prev else None) or p["revision"]!=r["revision"]
             or p["pair"]!=r["pair"] or p["previous"]!=r["previous"]
-            or receipt["context"]!=p["context"]["hash"] or receipt["scope"]!="synthetic"
+            or receipt["context"]!=ctx["hash"] or receipt["scope"]!="synthetic"
             or receipt["reviewer"]!=review["reviewer"] or receipt["publication_allowed"] is not False
             or receipt["world_changed"] is not False or p["canonical"] is not False):
             raise ValueError("Arc receipt differs from original approved source")
         head=c.execute("SELECT pair_digest FROM native_publications WHERE revision=?",(p["head_revision"],)).fetchone()
         if head is None or head["pair_digest"]!=p["head"] or p["head_revision"]<r["revision"]:
             raise ValueError("Arc review head differs")
-    for previous,current in zip(chain,chain[1:]):
-        if current["review"]["packet"]["package"]["packet"]["previous_receipt"]!=previous["receipt"]:
-            raise ValueError("Arc plan predecessor differs")
-    if chain and chain[0]["review"]["packet"]["package"]["packet"]["previous_receipt"] is not None:
-        raise ValueError("Arc initial review has predecessor")
+        previous=r
     return len(chain)
 
 def replay(store,*,scene_factory):
@@ -135,7 +141,7 @@ def replay(store,*,scene_factory):
         _,_,turns=_head(c,stopped=False)
         audit(c,turns);chain=records(c)
     for i,r in enumerate(chain):
-        q=r["review"]["packet"];ctx=q["package"]["packet"]["context"]
+        q=r["review"]["packet"];ctx=_context(turns,r["revision"])
         if i==0:
             expected=prepare(ctx,specs=q["specs"],reviewer=q["reviewer"],scope="synthetic")
         else:
