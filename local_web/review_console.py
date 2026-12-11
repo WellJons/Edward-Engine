@@ -128,11 +128,58 @@ def main():
     a=sub.add_parser("accept");a.add_argument("--file",type=Path,required=True)
     a.add_argument("--attest-reviewed",action="store_true");a.add_argument("--evidence",required=True)
     a.add_argument("--critic-model")
+    start=sub.add_parser("continue-start");start.add_argument("--reviewer",required=True)
+    start.add_argument("--continue-world",action="store_true",required=True)
+    start.add_argument("--out",required=True,type=Path)
+    opt=sub.add_parser("continue-options");opt.add_argument("--session",required=True,type=Path)
+    opt.add_argument("--out",required=True,type=Path)
+    prop=sub.add_parser("continue-propose");prop.add_argument("--session",required=True,type=Path)
+    prop.add_argument("--offer",required=True,type=Path);prop.add_argument("--choice",required=True)
+    prop.add_argument("--out",required=True,type=Path)
+    rev=sub.add_parser("continue-review");rev.add_argument("--session",required=True,type=Path)
+    rev.add_argument("--proposal",required=True,type=Path);rev.add_argument("--world-hash",required=True)
+    rev.add_argument("--entry",action="append",default=[])
+    rev.add_argument("--boundary",required=True,choices=("continue_world","player_decision","successor_choice"))
+    rev.add_argument("--attest-reviewed",action="store_true",required=True)
+    rev.add_argument("--evidence",required=True);rev.add_argument("--out",required=True,type=Path)
     args=parser.parse_args()
-    paths=[args.data]+[getattr(args,k) for k in ("out","file") if hasattr(args,k)]
+    paths=[args.data]+[getattr(args,k) for k in ("out","file","session","offer","proposal") if hasattr(args,k)]
     if any(v.resolve().is_relative_to(ROOT) for v in paths):parser.error("Use private paths outside checkout")
     if not (args.data/"chat.sqlite3").is_file():parser.error("Existing rehearsal database required")
     store=Store(args.data/"chat.sqlite3")
+    if args.command.startswith("continue-"):
+        from local_web import native_continuation as continuation
+        import contextlib,sys
+        def read(path):
+            if path.stat().st_size>64*1024*1024:parser.error("Private continuation input exceeds limit")
+            return json.loads(path.read_text(encoding="utf-8-sig"))
+        if args.out.exists():parser.error("Use a new private output")
+        # Native model fixture traces may contain private context; do not
+        # print those traces in the public command summary.
+        with open(os.devnull,"w",encoding="utf-8") as quiet, contextlib.redirect_stdout(quiet):
+            if args.command=="continue-start":
+                result=continuation.start(store,boundary="continue_world",reviewer=args.reviewer)
+                status=continuation.summary(result)
+            elif args.command=="continue-options":
+                result=continuation.options(store,read(args.session))
+                status={"status":result["packet"]["agenda"]["packet"]["status"],
+                        "options":len(result["packet"]["agenda"]["packet"]["options"])}
+            elif args.command=="continue-propose":
+                result=continuation.propose(store,read(args.session),read(args.offer),choice=args.choice)
+                status={"status":result["packet"]["status"]}
+            else:
+                selected={}
+                for item in args.entry:
+                    ident,sep,h=item.partition(":")
+                    if not sep or not ident.isdecimal() or int(ident) in selected:
+                        parser.error("Use unique ID:SHA256 entries")
+                    selected[int(ident)]=h
+                result=continuation.review(store,read(args.session),read(args.proposal),
+                    attest=args.attest_reviewed,world_hash=args.world_hash,selected=selected,
+                    boundary=args.boundary,evidence=args.evidence)
+                status=continuation.summary(result)
+        write_private(args.out,result)
+        print(json.dumps(status|{"canonical":False,"publication_allowed":False},ensure_ascii=False));return
     if not store.quality_required():parser.error("Strict quality rehearsal required")
     if args.command=="status":
         print(json.dumps(store.native_status(),ensure_ascii=False,indent=2));return
