@@ -525,3 +525,70 @@ class StrictQualityModeTests(unittest.TestCase):
             old.send("chronicles",rid(),"Another choice")
             with self.assertRaises(Conflict):old.enable_quality()
             self.assertFalse(old.quality_required())
+
+
+class DurableQualityQueueTests(unittest.TestCase):
+    def setUp(self):
+        from local_web.jobs import Jobs
+        from local_web.quality_queue import QualityQueue
+        self.temp=tempfile.TemporaryDirectory()
+        self.s=Store(Path(self.temp.name)/"quality.sqlite3")
+        self.s.enable_native();self.s.enable_quality()
+        self.row=self.s.send("chronicles",rid(),"Human choice")
+        self.req=self.row["request_id"];self.jobs=Jobs(self.s)
+        self.jobs.begin(self.req,{"narrator":"source_only","bridge":None})
+        self.jobs.move(self.req,"proposing","world_review",artifact={"fixture":"candidate"})
+        self.jobs.move(self.req,"world_review","approved",artifact={"fixture":"approval"})
+        self.jobs.move(self.req,"approved","drafting")
+        self.jobs.move(self.req,"drafting","narrative_review",artifact={"blocks":[{"text":"A visible fixture."}]})
+        self.queue=QualityQueue(self.s)
+        self.profile={"fixture":"critic"}
+        self.brief={"hash":"fixture","packet":{"direction":{},"continuity":{}}}
+        self.plan={"direction":{},"continuity":{}}
+    def tearDown(self):self.temp.cleanup()
+    def enqueue(self):
+        with patch("local_web.native_quality.pending_context",return_value=(self.jobs.current(),{},self.brief)), \
+             patch("core.direction.validate_direction"),patch("core.continuity.validate_continuity"):
+            return self.queue.enqueue(self.req,{},self.plan,self.profile)
+    def test_interrupted_assessment_never_resubmits_and_retry_is_bounded(self):
+        from local_web.quality_queue import step,QualityQueue
+        self.assertEqual(self.enqueue(),1)
+        self.queue.transition(self.req,1,"queued","assessing")
+        restored=Store(self.s.path)
+        with patch("local_web.native_quality.assess_pending") as critic:
+            self.assertEqual(step(restored,self.profile,model_factory=lambda:object()),"failed")
+            self.assertEqual(step(restored,self.profile,model_factory=lambda:object()),"failed")
+            critic.assert_not_called()
+        for attempt in (2,3):
+            self.assertEqual(self.enqueue(),attempt)
+            self.queue.transition(self.req,attempt,"queued","assessing")
+            self.queue.transition(self.req,attempt,"assessing","failed")
+        with self.assertRaises(Conflict):self.enqueue()
+        self.assertIsNone(self.s.native_base())
+        self.assertEqual(QualityQueue(restored).current()["attempt"],3)
+    def test_cancelled_review_cannot_attach_to_new_action(self):
+        from local_web.quality_queue import step
+        from core.turns import digest
+        self.enqueue()
+        def cancel(*args,**kwargs):
+            self.s.change("chronicles",self.row["id"],"cancel")
+            self.s.send("chronicles",rid(),"Next choice")
+            return {"brief":self.brief,"proposal":{"packet":{
+                "draft_hash":digest({"blocks":[{"text":"A visible fixture."}]}),
+                "publication_allowed":False,"world_changed":False,"status":"model_pass_proposal"}}}
+        with patch("local_web.native_quality.assess_pending",side_effect=cancel):
+            self.assertEqual(step(self.s,self.profile,model_factory=lambda:object()),"changed")
+        self.assertIsNone(self.queue.current())
+        self.assertIsNone(self.s.native_base())
+        self.assertEqual(self.jobs.current()["user_text"],"Next choice")
+    def test_launcher_critic_command_uses_isolated_native_environment(self):
+        import argparse
+        from local_web.launch import critic_command
+        a=argparse.Namespace(concordia_python=Path("native-venv")/"bin"/"python",
+            data=Path(self.temp.name),critic_model="test-local",auto_repair=True)
+        cmd=critic_command(a)
+        self.assertEqual(cmd[0],str(a.concordia_python.absolute()))
+        self.assertEqual(cmd[1:3],["-m","local_web.quality_worker"])
+        self.assertIn("--auto-repair",cmd)
+        a.critic_model=None
+        self.assertIsNone(critic_command(a))
