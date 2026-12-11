@@ -8,8 +8,8 @@ from providers.astra.client import ProviderPending
 class EngineCapabilityTests(unittest.TestCase):
     def test_exact_pinned_catalog_and_candidates(self):
         c=catalog()["packet"]
-        self.assertEqual(len(c["capabilities"]),25)
-        self.assertEqual(len({r["id"] for r in c["capabilities"]}),25)
+        self.assertEqual(len(c["capabilities"]),27)
+        self.assertEqual(len({r["id"] for r in c["capabilities"]}),27)
         self.assertTrue(all(r["adapter"] is None for r in c["capabilities"] if r["state"]=="candidate"))
         self.assertEqual(len(c["engines"]),2)
 
@@ -43,6 +43,21 @@ class EngineCapabilityTests(unittest.TestCase):
         self.assertEqual("integrations.adventure_journey_arrivals",
                          selected["capability"]["adapter"])
         self.assertFalse(selected["live_enabled"])
+
+    def test_economy_and_logistics_reuse_native_concordia_without_live_canon(self):
+        for need,ident,adapter in (
+            ("npc_initiative","native-economic-agency",
+                "integrations.adventure_economic_initiative"),
+            ("world_agenda","native-road-logistics-impact",
+                "integrations.adventure_political_fallout")
+        ):
+            catalog=request(need,scope="synthetic")
+            selected=resolve(catalog,{"request_hash":catalog["hash"],
+                "choice":ident,
+                "reason":"The original native stock and travel systems already own resources."})["packet"]
+            self.assertEqual("existing_adapter",selected["status"])
+            self.assertEqual(adapter,selected["capability"]["adapter"])
+            self.assertFalse(selected["live_enabled"])
 
     def test_native_political_agency_reuses_original_storydirector_without_canon_write(self):
         catalog=request("npc_initiative",scope="synthetic")
