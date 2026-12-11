@@ -29,11 +29,13 @@ def policy(*,python,model=None,embedding=None,bridge=None):
 def propose_local(row,base,config,*,timeout=300):
     from scripts.native_session import worker_env
     from integrations.adventure_turn_review import validate_candidate
+    action=None if row.get("command")=="continue_world" else row["user_text"]
+    if action is None and (config["model"] is not None or config["embedding"] is not None):raise ValueError("World-only worker not qualified for real model profiles")
     root=Path(config["python"])
     if not root.is_file():raise ValueError("Native Python interpreter not found")
     with tempfile.TemporaryDirectory(prefix="edward-web-proposal-") as directory:
         folder=Path(directory);inp=folder/"input.json";out=folder/"candidate.json"
-        inp.write_text(sealed({"action":row["user_text"],"base":base,
+        inp.write_text(sealed({"action":action,"base":base,
             "model":config["model"],"embedding_model":config["embedding"]}),encoding="utf-8")
         env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))
         subprocess.run([str(root),"-m","local_web.native_worker_child","--input",str(inp),"--out",str(out)],
@@ -41,7 +43,7 @@ def propose_local(row,base,config,*,timeout=300):
         if out.stat().st_size>64*1024*1024:raise ValueError("Native output too large")
         candidate=json.loads(out.read_text(encoding="utf-8"))
     p=validate_candidate(candidate,base)
-    if p["action"]!=row["user_text"]:raise ValueError("Native proposal action changed")
+    if p["action"]!=action:raise ValueError("Native proposal action changed")
     return candidate
 
 def narrative_local(row,base,config,*,source_plan=None):
