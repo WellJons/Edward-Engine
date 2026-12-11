@@ -12,7 +12,7 @@ from pathlib import Path
 import sqlite3
 from hashlib import sha256
 from local_web.store import Store
-from local_web.archive_storage import unpack,audit_index,FORMAT,encode
+from local_web.archive_storage import unpack,audit_index,FORMAT,encode,pack,DDL,source
 from local_web.native_publication import prepare_publication
 from integrations.adventure_talemate_checkpoint import MAX_SESSION_TURNS,NATIVE_JOURNAL_LIMIT,native_journal,segment_turns
 
@@ -140,16 +140,72 @@ def verified_backup(source,destination):
         raise
 
 
+def compact_backup(source_path,destination):
+    """Normalize legacy rows in a NEW verified copy, never the active database."""
+    target=Path(destination).resolve()
+    original=verified_backup(source_path,target)
+    try:
+        with closing(sqlite3.connect(target)) as c:
+            c.row_factory=sqlite3.Row
+            c.execute("PRAGMA foreign_keys=ON")
+            c.executescript(DDL)
+            c.execute("BEGIN IMMEDIATE")
+            for revision in range(1,original["revision"]+1):
+                row=c.execute("SELECT private_json,bundle_digest FROM native_publications WHERE revision=?",(revision,)).fetchone()
+                if row is None:raise ValueError("Missing publication during compaction")
+                if json.loads(row["private_json"]).get("format")==FORMAT:continue
+                raw=row["private_json"];stored=pack(c,raw,row["bundle_digest"])
+                c.execute("UPDATE native_publications SET private_json=? WHERE revision=?",(stored,revision))
+            c.commit()
+            c.execute("VACUUM")
+        result=audit(target)
+        if any(result[k]!=original[k] for k in ("revision","head_pair","pending_action","quality_required","capacity")):
+            raise ValueError("Compaction changed archive boundary or logical history")
+        h=sha256()
+        with target.open("rb") as stream:
+            for chunk in iter(lambda:stream.read(1024*1024),b""):h.update(chunk)
+        return result|{"backup_sha256":h.hexdigest(),"backup_bytes":target.stat().st_size,
+            "original_backup_bytes":original["backup_bytes"],"source_unchanged":True}
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+
+def export_source(path,entry_id,out):
+    # This is local director-only evidence. It is not a public chat API.
+    target=Path(out).resolve()
+    if target.is_relative_to(ROOT):raise ValueError("Use private output outside checkout")
+    with closing(readonly(path)) as c:
+        c.execute("BEGIN")
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_archive_turns'").fetchone():
+            raise ValueError("Archive index unavailable; compact a verified copy first")
+        r=source(c,entry_id)
+        if r is None:raise ValueError("Reviewed source is not indexed")
+        head=c.execute("SELECT revision FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+        if head is None or r["revision"]>head["revision"]:raise ValueError("Source outside published history")
+    target.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    fd=os.open(target,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    with os.fdopen(fd,"w",encoding="utf-8") as file:
+        file.write(encode({"scope":"synthetic","source":r,"canonical":False,
+            "knowledge_granted":False}))
+    return {"status":"source_exported","entry_id":entry_id,"revision":r["revision"],"canonical":False}
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data",type=Path,required=True)
     sub=parser.add_subparsers(dest="command",required=True)
     sub.add_parser("audit")
     b=sub.add_parser("backup");b.add_argument("--out",type=Path,required=True)
+    x=sub.add_parser("compact-backup");x.add_argument("--out",type=Path,required=True)
+    e=sub.add_parser("source");e.add_argument("--entry-id",type=int,required=True);e.add_argument("--out",type=Path,required=True)
     a=parser.parse_args()
     path=a.data.resolve()/"chat.sqlite3"
     if path.is_relative_to(ROOT):parser.error("Use private data outside checkout")
-    result=audit(path) if a.command=="audit" else verified_backup(path,a.out)
+    if a.command=="audit":result=audit(path)
+    elif a.command=="backup":result=verified_backup(path,a.out)
+    elif a.command=="compact-backup":result=compact_backup(path,a.out)
+    else:result=export_source(path,a.entry_id,a.out)
     print(json.dumps(result,ensure_ascii=False,indent=2))
 
 if __name__=="__main__":main()
