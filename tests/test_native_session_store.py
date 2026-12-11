@@ -23,6 +23,7 @@ class NativePrivateStoreTests(unittest.TestCase):
         authoritative={"schema":1,"scope":"synthetic","minute":11,
                        "resource_stock":{"grain":7},
                        "native_world":{"npcs":["Oren"]},
+                       "notices":{"bus":{"history":[{"time":11,"topic":"fixture"}]}},
                        "macro":{"schema":1,
                            "native_checkpoint_json":json.dumps(macro_native)}}
         original={"packet":copy.deepcopy(authoritative),
@@ -32,6 +33,11 @@ class NativePrivateStoreTests(unittest.TestCase):
                                 diagnostic_model_profile={"mode":"fixture"})
         sealed["sha256"]=_digest(sealed["packet"])
         self.assertTrue(_same_native_checkpoint(original,sealed))
+        native_topicbus_roundtrip=copy.deepcopy(original)
+        native_topicbus_roundtrip["packet"]["notices"]["bus"]["history"][0]["time"]=11.0
+        native_topicbus_roundtrip["sha256"]=_digest(native_topicbus_roundtrip["packet"])
+        self.assertNotEqual(native_topicbus_roundtrip["sha256"],original["sha256"])
+        self.assertTrue(_same_native_checkpoint(native_topicbus_roundtrip,sealed))
         different_counter=copy.deepcopy(original)
         different_counter["packet"]["macro"]["native_checkpoint_json"]=json.dumps(
             macro_native|{"checkpoint_counter":9},sort_keys=True)
