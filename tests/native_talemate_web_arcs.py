@@ -34,6 +34,13 @@ def test_arc_ledger_native_replay_and_backup(persistence_scene_factory,tmp_path)
     r=arcs.accept(store,package,scene=persistence_scene_factory(),**kw)
     assert store.native_base()==first["pair"]
     assert arcs.replay(store,scene_factory=persistence_scene_factory)==1
+    from integrations.adventure_narrative_context import export_context
+    ctx=export_context(second["candidate"],second["approval"],base=first["pair"])
+    guidance=arcs.guidance(store,ctx,expected_head=first["pair"]["sha256"])
+    assert guidance["status"]=="conditional_only" and guidance["total_pending"]==3
+    assert guidance["record_hash"]==r["hash"]
+    assert guidance["pending"][1]["condition"]=="Only if an actual defect is found."
+    with pytest.raises(Conflict):arcs.guidance(store,ctx,expected_head="stale")
     with pytest.raises(Conflict):arcs.accept(store,package,scene=persistence_scene_factory(),**kw)
     assert publish(second)["revision"]==2
     store=Store(path)
