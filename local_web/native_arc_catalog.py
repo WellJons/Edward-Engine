@@ -150,3 +150,36 @@ def replay(store,*,scene_factory):
         if expected!=r["receipt"]:raise ValueError("Native Plan replay differs from saved review")
         store_private(scene_factory(),expected,scope="synthetic")
     return len(chain)
+
+
+def guidance(store,context,*,expected_head):
+    """Bounded private conditional guidance; never supplied to Astra.
+
+    A lagging plan is not silently treated as up-to-date. It must first
+    be reconciled in revision order; retain it privately without forcing
+    its outcomes into a newly approved scene.
+    """
+    from integrations.adventure_narrative_context import checked_context
+    p=checked_context(context)
+    with store.db() as c:
+        c.execute("BEGIN")
+        chain=records(c)
+        if not chain:return None
+        row=c.execute("SELECT revision,pair_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+        if row is None or row["pair_digest"]!=expected_head or row["revision"]!=len(p["prior"]):
+            raise Conflict("Arc guidance belongs to another published head")
+        audit(c,p["prior"])
+        r=chain[-1]
+    if r["revision"]!=len(p["prior"]):
+        return {"record_hash":r["hash"],"status":"reconciliation_due",
+                "reviewed_revision":r["revision"],"pending":[]}
+    plan=r["receipt"]["packet"]["plan"];conditions=plan["meta"]["conditions"]
+    pending=[t for t in plan["tasks"] if t["status"]=="pending"]
+    selected=[]
+    for t in pending[:8]:
+        candidate={"id":t["id"],"description":t["description"],"type":t["type"],
+                   "tension":t["tension"],"pacing":t["pacing"],**conditions[t["id"]]}
+        if len(sealed([*selected,candidate]))>24000:break
+        selected.append(candidate)
+    return {"record_hash":r["hash"],"status":"conditional_only","reviewed_revision":r["revision"],
+            "pending":selected,"total_pending":len(pending),"omitted":len(pending)-len(selected)}
