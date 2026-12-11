@@ -78,6 +78,9 @@ def tick(store,profile,*,model_factory):
     from local_web.quality_queue import QualityQueue
     if not store.quality_required():raise Conflict("Strict quality rehearsal required")
     job=Jobs(store).current()
+    if job and job["stage"]=="approved":
+        from local_web.source_direction import enabled,tick as source_tick
+        if enabled(store):return "source_"+source_tick(store,profile,model_factory=model_factory)
     if not job or job["stage"]!="narrative_review":return "idle"
     attempt=QualityQueue(store).current()
     if attempt and attempt["stage"]!="repaired":return "critic_active"
