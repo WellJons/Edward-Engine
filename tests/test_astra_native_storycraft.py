@@ -20,7 +20,7 @@ def long_session():
         npc="Oren" if revision in (1,2,6) else "Mera"
         p={"scope":"synthetic","run_id":"integration-test-astra-history",
            "viewer":"Ed","minute":revision*10,"revision":revision,
-           "action":event(first,"player_action","Ed chooses "+str(revision)),
+           "action":event(first,"player_action","Ed","Ed chooses "+str(revision)),
            "consequences":[event(first+1,"scene_resolution","guard",
                                   "The watch gate changed during turn "+str(revision)),
                            event(first+2,"npc_resolution",npc,
