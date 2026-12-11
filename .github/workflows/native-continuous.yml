@@ -67,6 +67,10 @@ jobs:
           python -m scripts.native_continuous --root "$EDWARD_STORE" astra-approve --request second --draft-hash "$ASTRA_DRAFT_HASH" --evidence "Independent fixture check: the mock bridge copied only reviewed visible sources, without inventing events." > "$RUNNER_TEMP/astra-approved.json"
           python -m scripts.native_continuous --root "$EDWARD_STORE" astra-readout --request second > "$RUNNER_TEMP/astra-readout.json"
           python -c "import json,os; p=json.load(open(os.environ['RUNNER_TEMP']+'/astra-readout.json')); assert (p['revision'],p['status'],len(p['blocks']))==(2,'approved_readout',len(json.load(open(os.environ['RUNNER_TEMP']+'/astra-preview.json'))['blocks']))"
+          python -m scripts.native_continuous --root "$EDWARD_STORE" astra-feedback --request second --rating 2 --tag too_bookish --tag forced_drama > "$RUNNER_TEMP/astra-feedback.json"
+          python -c "import json,os; p=json.load(open(os.environ['RUNNER_TEMP']+'/astra-feedback.json')); assert p['status']=='style_feedback_saved' and {'too_bookish','forced_drama'}=={x['tag'] for x in p['next_style_profile']['avoid']}"
+          python -m scripts.native_continuous --root "$EDWARD_STORE" astra-submit --request second --bridge "$ASTRA_BRIDGE" > "$RUNNER_TEMP/astra-idempotent.json"
+          python -c "import json,os; p=json.load(open(os.environ['RUNNER_TEMP']+'/astra-idempotent.json')); assert p['state']=='complete' and not p['publication_allowed']"
           python -m scripts.native_continuous --root "$EDWARD_STORE" verify
       - name: Check durable store crash-recovery contracts
         run: python -m unittest discover -s tests -p test_native_session_store.py -v
