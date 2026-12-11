@@ -11,6 +11,7 @@ import asyncio
 from pathlib import Path
 
 from core.turns import digest
+from integrations.adventure_talemate_scene import action_text
 from local_web.jobs import Jobs
 from local_web.store import Store,Conflict
 
@@ -28,7 +29,7 @@ def source_receipt(row,base):
     context=checked_context(export_context(row["candidate"],row["approval"],base=base))
     turn=context["turn"];p=turn["packet"]
     expected={"scope":"synthetic","run_id":p["run_id"],"revision":p["revision"],
-        "context_hash":turn["hash"],"player_action":p["action"]["text"],
+        "context_hash":turn["hash"],"player_action":action_text(p),
         "history_hash":digest(context["prior"]),
         "blocks":[{"id":e["id"],"kind":e["kind"],"text":e["text"],
                    "verbatim":e["kind"]=="npc_resolution"} for e in p["consequences"]],
