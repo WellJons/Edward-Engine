@@ -8,8 +8,8 @@ from providers.astra.client import ProviderPending
 class EngineCapabilityTests(unittest.TestCase):
     def test_exact_pinned_catalog_and_candidates(self):
         c=catalog()["packet"]
-        self.assertEqual(len(c["capabilities"]),21)
-        self.assertEqual(len({r["id"] for r in c["capabilities"]}),21)
+        self.assertEqual(len(c["capabilities"]),23)
+        self.assertEqual(len({r["id"] for r in c["capabilities"]}),23)
         self.assertTrue(all(r["adapter"] is None for r in c["capabilities"] if r["state"]=="candidate"))
         self.assertEqual(len(c["engines"]),2)
 
@@ -33,6 +33,18 @@ class EngineCapabilityTests(unittest.TestCase):
             self.assertEqual(r["status"],"existing_adapter")
             self.assertEqual(r["capability"]["adapter"],module)
             self.assertFalse(r["live_enabled"])
+
+    def test_native_remote_turn_and_real_deadline_are_not_live_activated(self):
+        for need, identifier, adapter in (
+            ("npc_initiative","remote-initiative","integrations.adventure_world_initiative"),
+            ("world_agenda","native-world-deadline","integrations.adventure_world_clock")
+        ):
+            catalog=request(need,scope="synthetic")
+            selected=resolve(catalog,{"request_hash":catalog["hash"],
+                "choice":identifier,"reason":"Reuse the pinned original native world engine."})["packet"]
+            self.assertEqual("existing_adapter",selected["status"])
+            self.assertEqual(adapter,selected["capability"]["adapter"])
+            self.assertFalse(selected["live_enabled"])
 
     def test_native_character_creation_reuses_both_original_engines(self):
         for ident, module in (
