@@ -272,6 +272,9 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action,t
             model=getattr(session[0],"_edward_director_model",None)
             newcomer=install_cast(session[0],getattr(model,"generated_cast",None),log[-1]["id"] if log else 0,binding["packet"])
             if newcomer:step["generated_npc"]=newcomer
+            from integrations.adventure_local_threads import apply_director_thread
+            if apply_director_thread(session[0],getattr(model,"thread_proposal",None),log[-1]["id"] if log else 0):
+                step["private_thread_updated"]=True
         client=AstraClient(bridge,allow_shared_director=True)
         print("[phase] project observations",flush=True)
         checkpoint,projection=project_with_astra(session,base,args[0],args[1],plan,
