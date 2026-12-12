@@ -49,7 +49,7 @@ def validate_profile(profile):
     return copy.deepcopy(profile)
 
 
-def apply_debut(sim, *, source_id, source_hash, profile, reviewer, scope):
+def apply_debut(sim, *, source_id, source_hash, profile, reviewer, scope, independent_review=True):
     """Reuse the original native roster creation on an already live fork.
 
     This is still a synthetic character origin, never an actual public
@@ -99,7 +99,7 @@ def apply_debut(sim, *, source_id, source_hash, profile, reviewer, scope):
             relationships=npc["relationships"],
             formative_memories=npc["formative_memories"],
             faction=npc["faction"], secret=npc["secret"], wound=npc["wound"])
-        sim.roster.spawn_npc(record, initial_tier=tier, rebalance=True)
+        sim.roster.spawn_npc(record, initial_tier=tier, rebalance=independent_review)
         actual = w.get_npc(name)
         if (actual is None or actual.location_id != npc["location_id"]
             or actual.goal != npc["goal"] or not actual.sub_minds
@@ -109,7 +109,7 @@ def apply_debut(sim, *, source_id, source_hash, profile, reviewer, scope):
         receipt = {"source_id": source_id, "source_hash": source_hash,
             "name": name, "location_id": npc["location_id"],
             "profile_hash": digest(npc), "minute": w.clock_minutes,
-            "reviewer": reviewer, "status": "reviewed_new_individual"}
+            "reviewer": reviewer, "status": "reviewed_new_individual" if independent_review else "synthetic_generated_individual"}
         w.set_world_fact(marker, digest(receipt))
         # Private metadata: no instant player exposition or invented scene.
         w.append_narrative_entry(kind="npc_debut_review", actor=name,
