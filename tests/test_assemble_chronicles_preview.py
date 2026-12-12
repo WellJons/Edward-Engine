@@ -78,3 +78,19 @@ class ChroniclesPreviewTests(unittest.TestCase):
         self.assertIsNone(inline_player_projection(inputs,inline,"Different words"))
         self.assertIsNone(inline_player_projection(inputs,inline|{"event":"Different event"},"Hello."))
         self.assertIsNone(inline_player_projection(inputs|{"pending":inputs["pending"]+[{"id":3,"recipient":"Iris","text":"Unknown signal"}]},inline,"Hello."))
+
+
+    def test_inline_npc_projection_reuses_visible_reply_without_private_state(self):
+        from integrations.adventure_migration_perception import inline_npc_projection
+        actor={"native_name":"Commander","access":"same_room","comprehension":"direct","translation_sources":[]}
+        inputs={"player":"Ed","cast":[actor],
+            "events":[{"id":3,"kind":"npc_resolution","actor":"Commander","text":"Commander — Нет."}],
+            "pending":[{"id":4,"recipient":"Ed","text":"Commander — Нет."}]}
+        inline={"action":"— Нет.","cast":{"player":"Ed"},"view":{"public":"— Нет.",
+            "channel":"direct","recipients":{"player":"Командир отказался."}}}
+        response=inline_npc_projection(inputs,inline)
+        self.assertEqual(response["visible"][0]["text"],"— Нет.")
+        self.assertEqual(response["observations"][0]["text"],"Командир отказался.")
+        self.assertIsNone(inline_npc_projection(inputs|{"cast":[actor|{"comprehension":"nonverbal"}]},inline))
+        self.assertIsNone(inline_npc_projection(inputs|{"cast":[actor|{"translation_sources":["someone"]}]},inline))
+        self.assertIsNone(inline_npc_projection(inputs,inline|{"action":"Different answer"}))
