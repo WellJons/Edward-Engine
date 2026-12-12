@@ -70,6 +70,11 @@ class FixtureResponder:
                 assert "EARLIER PLAYER-VISIBLE ENCOUNTERS" in prompt
                 assert "Inspect the ferry gate." in prompt
                 assert "REMOTE_PRIVATE_SESSION_478" not in prompt.split("EARLIER PLAYER-VISIBLE ENCOUNTERS",1)[1]
+            if "Я выпускаю тренировочную волну в Меру" in action_line:
+                assert '"result": "blocked"' in prompt and '"recognized_combat_frame"' in prompt
+                assert "CATALOG_PRIVATE_MARKER" not in prompt
+                return json.dumps({"narrative_event":"Учебная волна разбилась о барьер Меры.",
+                    "delta":{"advance_minutes":1,"npcs_addressed":["Mera"]}},ensure_ascii=False)
             if "Тренировка: Импульс → Mera" in action_line:
                 assert '"result": "blocked"' in prompt and '"player_mana": 4' in prompt
                 return json.dumps({"narrative_event":"Учебный импульс разбился о барьер Меры.",
@@ -127,7 +132,18 @@ def exercise(folder,talemate):
     bridge=folder/"bridge"
     store=Store(path);store.enable_native();store.configure_story_play(True)
     with FixtureResponder(bridge) as responder:
-        cfg=policy(python=sys.executable,bridge=bridge,astra_world=True,astra_story_play=True)
+        from dataclasses import asdict
+        from integrations.adventure_story_combat import TRAINING
+        catalog=folder/"combat.json"
+        # Deliberately non-training action wording: exercise real local
+        # catalog -> worker policy -> native child -> physical resolver.
+        catalog.write_text(json.dumps({"scope":"synthetic","encounters":[{
+            "actor":"Diagnostic traveler","target":"Mera","location":"river_station",
+            "actions":["CATALOG_PRIVATE_MARKER"],
+            "intent":{"technique":["тренировочную волну"],"instrument":["тренировочной волной"],
+                      "target":["Меру"],"against":["Меры"]},
+            "exchange":asdict(TRAINING["Mera"])}]},ensure_ascii=False),encoding="utf-8")
+        cfg=policy(python=sys.executable,bridge=bridge,astra_world=True,astra_story_play=True,combat_catalog=catalog)
         def review():
             result=subprocess.run([str(talemate),"-m","local_web.native_review",
                 "--data",str(path.parent),"--astra-fast-play","--once"],
@@ -193,7 +209,7 @@ def exercise(folder,talemate):
         try:store.send("chronicles",str(uuid.uuid4()),"Перейти: unknown")
         except Conflict:pass
         else:raise AssertionError("Unknown route accepted")
-        from integrations.adventure_story_combat import ACTION
+        ACTION="Я выпускаю тренировочную волну в Меру."
         combat=turn(store,ACTION)
         saved=Store(path).native_base()
         physical=saved["packet"]["world"]["packet"]["physical"]

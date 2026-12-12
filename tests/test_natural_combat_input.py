@@ -146,3 +146,34 @@ class NaturalCombatInputTests(unittest.TestCase):
             self.assertEqual(len(frozen["encounters"]),1)
             with self.assertRaises(ValueError):
                 policy(python="python",bridge="bridge",astra_world=True,combat_catalog=p)
+
+
+    def test_natural_catalog_uses_authored_forms_and_rejects_compound_or_uncertain_intent(self):
+        from dataclasses import asdict,replace
+        from integrations.adventure_story_combat import FREE_TRAINING
+        from integrations.adventure_combat_catalog import decode_catalog,select_encounter
+        data={"scope":"synthetic","encounters":[{"actor":"Ed","target":"Guard","location":"fort",
+            "actions":[],"intent":{"technique":["огненную дугу","огненная дуга"],
+                "instrument":["огненной дугой"],"target":["стража","Ролана"],
+                "against":["стража","Ролана"]},
+            "exchange":asdict(replace(FREE_TRAINING,attack="fire_arc"))|{"alternatives":[]}}]}
+        rows=decode_catalog(data)
+        def select(text,**kw):
+            return select_encounter(rows,**({"actor":"Ed","location":"fort","action":text}|kw))
+        for text in ("Я выпускаю огненную дугу в стража.","Эд применяет огненную дугу против Ролана",
+                     "Атакую Ролана огненной дугой","Эд бьёт огненной дугой стража",
+                     "Использую огненную дугу против стража"):
+            with self.subTest(text=text):
+                self.assertEqual(select(text).exchange.attack,"fire_arc")
+        for text in ("Если я выпускаю огненную дугу в стража","Эд не применяет огненную дугу против Ролана",
+                     "Атакую Ролана огненной дугой и отступаю","Ролан атакует стража огненной дугой",
+                     "Я выпускаю огненную дугу в стража?","Атакую другого стража огненной дугой",
+                     "Атакую огненной дугой","«Атакую Ролана огненной дугой»",
+                     "Я вспоминаю, как атакую Ролана огненной дугой"):
+            self.assertIsNone(select(text),text)
+        self.assertIsNone(select("Атакую Ролана огненной дугой",location="elsewhere"))
+        other=replace(rows[0],target="Other")
+        self.assertIsNone(select_encounter((rows[0],other),actor="Ed",location="fort",
+            action="Атакую Ролана огненной дугой"))
+        data["encounters"][0]["intent"]["target"]=[".*"]
+        with self.assertRaises(ValueError):decode_catalog(data)
