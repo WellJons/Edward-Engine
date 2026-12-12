@@ -120,3 +120,32 @@ class ChroniclesPreviewTests(unittest.TestCase):
         self.assertEqual(effective["hidden"],[])
         self.assertFalse(actor["name_known"])
         self.assertEqual(discover_local_names(policy,[e],[d|{"channel":"untranslated"}]),[])
+
+
+    def test_local_generated_cast_preserves_hidden_name_and_original_policy(self):
+        from integrations.adventure_local_cast import cast_profile,cast_policy,validate_cast_extension
+        from core.turns import digest
+        profile={"name":"Кесра","public_label":"Гонец с перевязанной рукой","role_summary":"Уставший гонец",
+            "goal":"Передать письмо и вернуться домой","traits":"Нетерпеливый, говорит тихо",
+            "formative_memories":["Однажды потерял важное письмо."],"secret":"Боится своего начальника",
+            "wound":"Не переносит крики","comprehension":"direct"}
+        original={"review":{"packet":{"actors":[]}},"hidden":[]}
+        row=cast_profile(profile,"station")
+        self.assertIsNotNone(row)
+        e={"id":1,"kind":"scene_resolution","actor":"Ed","location_id":"station","clock":"00:00","tick":1,"text":"В коридоре слышны шаги."}
+        row.update(source_id=1,source_hash=digest(e))
+        w={"npcs":{"Кесра":{"location_id":"station"}},"narrative_log":[e]}
+        self.assertEqual(validate_cast_extension([], [row],w,original),[row])
+        policy=cast_policy(original,[row])
+        a=policy["review"]["packet"]["actors"][0]
+        self.assertFalse(a["name_known"])
+        self.assertEqual(a["public_label"],profile["public_label"])
+        self.assertEqual(policy["hidden"][0]["native_name"],"Кесра")
+        self.assertEqual(original["hidden"],[])
+        self.assertNotIn("secret",a)
+        self.assertEqual(cast_policy(original,[row],[a["actor"]])["hidden"],[])
+        self.assertIsNone(cast_profile(profile|{"formative_memories":[]},"station"))
+        self.assertIsNone(cast_profile(profile|{"public_label":"Кесра"},"station"))
+        with self.assertRaises(ValueError):cast_policy(original,[row,row])
+        with self.assertRaises(ValueError):validate_cast_extension([row],[],w,original)
+        with self.assertRaises(ValueError):validate_cast_extension([], [row|{"source_hash":"wrong"}],w,original)
