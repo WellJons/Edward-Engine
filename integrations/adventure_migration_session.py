@@ -1,7 +1,7 @@
 """Actual local native Adventure rehearsal from the combined migration plan.
 
 Diagnostic ONLY: no macro-world invented for a missing polity mapping,
-no canonical activation, no archive replacement or real provider calls.
+no canonical activation or archive replacement. Explicit Astra director opt-in only.
 The old source and unresolved actors remain private and immutable.
 """
 from __future__ import annotations
@@ -24,10 +24,10 @@ def review_resume(plan,*,observation,inventory,status,evidence,reviewer,scope):
         "canonical_activation_allowed":False})
 
 def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope,
-                   macro_attachment=None,encounter=None,notion_profiles=None):
+                   macro_attachment=None,encounter=None,notion_profiles=None,astra_director=None):
     """Build original human/GM/NPC agents using only reviewed local seed data.
 
-    The caller supplies a trusted offline fixture model. A zero relative
+    The caller supplies a trusted offline fixture or explicitly selects the shared Astra director. A zero relative
     clock is diagnostic, not a calendar date. No autonomous advance during
     construction. The returned local session has no invented macro layer.
     """
@@ -38,8 +38,21 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
     from integrations.adventure_routes import RouteBinding,Route
     from integrations.adventure_physical import PhysicalBinding
     from examples.adventure.roster_manager import extract_entity_memories
-    if scope!="synthetic" or not callable(input_reader) or not isinstance(model,runner.RichLocalMockModel):
-        raise ValueError("Explicit offline fixture and human reader required")
+    if scope!="synthetic" or not callable(input_reader):
+        raise ValueError("Explicit stopped local rehearsal and human reader required")
+    director_profile=None
+    if astra_director is None:
+        if not isinstance(model,runner.RichLocalMockModel):
+            raise ValueError("Explicit offline fixture or Astra director required")
+    else:
+        if (model is not None or not isinstance(astra_director,dict)
+            or set(astra_director)!={"bridge","request","allow_shared_director"}
+            or astra_director["allow_shared_director"] is not True
+            or encounter is None or notion_profiles is None):
+            raise ValueError("Astra-only restored rehearsal requires explicit director, Notion profiles and encounter")
+        from providers.astra.native_model import profile,make_model
+        director_profile=profile(astra_director["bridge"])|{"scope":"story-director"}
+        model=make_model(astra_director["bridge"],astra_director["request"],scope="story-director",allow_shared_director=True)
     p=plan["packet"]
     if plan!=prepare_plan(capture,identities,geography,routes,physical,
             placements=p["placements"],reviewer=p["reviewer"],notion_profiles=notion_profiles,player_physical=p.get("player_physical")):
@@ -114,6 +127,7 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
         if queued.get(p["player"],[])!=[q["observation"]]:
             raise ValueError("Unexpected player opening observation")
         sim._edward_migration_origin=(plan["hash"],resume["hash"])
+        sim._edward_migration_director_profile=director_profile
         if encounter is not None:
             from integrations.canon_migration_perception import verify_bound_encounter
             from integrations.adventure_reviewed_observations import ReviewedObservations
@@ -122,6 +136,8 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
             policy=verify_bound_encounter(capture,identities,plan,encounter["source"],encounter["binding"],scope=scope)
             sim._edward_reviewed_observations=ReviewedObservations(sim,policy,scope=scope)
             sim._edward_encounter_origin=encounter["binding"]["hash"]
+            if astra_director is not None:
+                _bind_astra_context(sim,model,plan,policy,notion_profiles)
         if macro_attachment is not None:
             from integrations.canon_migration_economy import attachment_options
             from integrations.adventure_macro import MacroBinding
@@ -174,6 +190,8 @@ def snapshot_local(session,*,scope):
             "native_adventure":native,"resources":res,"routes":guard.snapshot_routes(),
             "physical":guard.physical.snapshot() if guard.physical else None,
             "canonical_activation_allowed":False}
+        if getattr(sim,"_edward_migration_director_profile",None) is not None:
+            payload["astra_director_profile"]=sim._edward_migration_director_profile
         macro=getattr(sim,"_edward_migration_macro",None)
         if macro is not None:
             # Snapshot never advances politics/economy implicitly. The
@@ -193,7 +211,7 @@ def snapshot_local(session,*,scope):
         return {"packet":payload,"hash":_digest(payload)}
 
 def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope,
-                  macro_attachment=None,encounter=None,notion_profiles=None):
+                  macro_attachment=None,encounter=None,notion_profiles=None,astra_director=None):
     """Fresh local native restore; no macro-world invented for missing data."""
     from integrations.adventure_checkpoint import _digest,_json,verify_native_roster
     from integrations.adventure_resources import ResourceBinding
@@ -210,6 +228,12 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
         or p["resume"]!=resume["hash"] or p["player"]!=plan["packet"]["player"]
         or type(p["minute"]) is not int or p["minute"]<0):
         raise ValueError("Local snapshot belongs to another reviewed origin")
+    if ("astra_director_profile" in p)!=(astra_director is not None):
+        raise ValueError("Restore requires the original director mode")
+    if astra_director is not None:
+        from providers.astra.native_model import profile
+        if p["astra_director_profile"]!=profile(astra_director["bridge"])|{"scope":"story-director"}:
+            raise ValueError("Saved Astra director bridge differs")
     macro_options=None
     if ("macro" in p)!=("macro_attachment" in p) or ("macro" in p)!=(macro_attachment is not None):
         raise ValueError("Exact reviewed diagnostic macro attachment required on restore")
@@ -224,7 +248,7 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
     if encounter is not None and p["encounter"]!=encounter["binding"]["hash"]:
         raise ValueError("Saved encounter differs from reviewed source")
     sim,res,guard=open_rehearsal(capture,identities,geography,routes,physical,plan,resume,
-        input_reader=input_reader,model=model,scope=scope,encounter=encounter,notion_profiles=notion_profiles)
+        input_reader=input_reader,model=model,scope=scope,encounter=encounter,notion_profiles=notion_profiles,astra_director=astra_director)
     attached=[]
     try:
         guard.close()
@@ -328,3 +352,35 @@ def sync_local_macro(session,*,scope):
         or guard.last_rejection is not None or macro.world is not sim.ledger):
         raise ValueError("Expected reviewed stopped local macro boundary")
     return macro.sync()
+
+
+def _bind_astra_context(sim,model,plan,policy,profiles):
+    """Director-only factual context from the exact migrated Notion cards.
+
+    No raw archive, credentials, or DB connection. Actual NPC decision
+    components retain their own memory; the GM receives the reviewed
+    local communication channels, canonical nature and physical scale.
+    This is narrative separation, not a proof of provider isolation.
+    """
+    from scripts.native_turn import foreground_context
+    p=plan["packet"]
+    cards={r["actor"]:r for r in profiles["packet"]["profiles"]}
+    seeds={r["actor"]:r for r in p["seeds"]}
+    actors=policy["review"]["packet"]["actors"]
+    facts=[]
+    for a in actors:
+        if a["actor"] not in seeds:continue
+        row=cards[a["actor"]]
+        prop=row["source_page"]["properties"]
+        fields={k:prop[k] for k in ("Раса / природа","Рост","Внешность","Речевые якоря") if prop.get(k)}
+        facts.append({"name":a["native_name"],"public_label":a["public_label"],
+            "name_known":a["name_known"],"access":a["access"],
+            "comprehension":a["comprehension"],"speech_mode":a["speech_mode"],
+            "translation_sources":[b["native_name"] for b in actors if b["actor"] in a["translation_sources"]],
+            "source":row["notion_page_id"],"version":row["notion_source_version"],"facts":fields})
+    def context(actor):
+        result=foreground_context(sim,actor=actor)
+        result["recovered_scene"]={"source_scene":p["boundary"]["source_scene"],
+            "endpoint":p["boundary"]["endpoint"],"local_perception":facts}
+        return result
+    model.bind_foreground_context(context)
