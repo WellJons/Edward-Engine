@@ -87,6 +87,12 @@ Keep the foreground result proportional to the event: short for routine, several
                  "Distinguish an attempted strike from a landed one. The NPC may act against Ed without his permission; "
                  "do not turn every hostile action into a polite warning. Preserve the NPC's established speech. "
                  "Do not grant either participant unestablished magic or lasting wounds through prose alone.")
+    if not actor_is_player and foreground is not None and foreground.get("allow_cast_request"):
+        result+=("\nIf the NPC's actual action calls for a previously unestablished ordinary individual, "
+                 "the existing native spawn_npc delta may request that exact name at the current location. "
+                 "This only requests a future character profile. Do not depict the newcomer as already present, "
+                 "speaking, acting, arriving or holding authority; do not make a request merely to add drama. "
+                 "Never request a second version of an existing person.")
     if style_profile is not None:
         from providers.astra.style_feedback import validated_profile
         preferences=validated_profile(style_profile)
