@@ -268,22 +268,30 @@ def director_source_rules(memory,action):
 def recall_local_history(data,memory,plan,action):
     """Reuse the existing Notion recall, without sending secrets to NPCs."""
     import os
-    from core.archive import ArchiveError
+    import time
+    from core.archive import ArchiveError,ArchivePending
     from local_web import canon_memory
     from integrations.notion_canon_reader import NotionCanonReader
+    from integrations.notion_stage import NotionHTTP
     boundary=plan["packet"]["boundary"]
     cue=action or "Самостоятельные действия участников текущей сцены"
     token=os.environ.get("EDWARD_NOTION_TOKEN","").strip()
     status="cached_sources"
     if token:
-        reader=NotionCanonReader.from_token(token,max_pages=256,max_blocks=10000,
-            max_depth=16,max_bytes=20_000_000,max_relation_pages=32)
+        # Historical lookups are optional: do not make a bedside dialogue
+        # wait on dozens of Notion pagination requests. The verified current
+        # scene, cast, and methodology remain available regardless.
         try:
+            http=NotionHTTP(token,timeout=4,deadline=time.monotonic()+12)
+            reader=NotionCanonReader(http,max_pages=256,max_blocks=10000,
+                max_depth=16,max_bytes=20_000_000,max_relation_pages=32)
             result=canon_memory.recall_for_scene(data/"notion-memory",reader,
                 source_id=boundary["source_id"],source_scene=boundary["source_scene"],
-                player_input=cue,events=[])
-            return {"status":result["status"],"excerpts":result["excerpts"][:4]}
-        except (ArchiveError,TimeoutError,OSError):
+                player_input=cue,events=[],max_new=1)
+            if result["excerpts"]:
+                return {"status":result["status"],"excerpts":result["excerpts"][:4]}
+            status="cached_sources_after_"+result["status"]
+        except (ArchiveError,ArchivePending,TimeoutError,OSError):
             # Historical lookup is optional evidence, not permission to
             # replace an already verified current scene. Report fallback.
             status="cached_after_live_lookup_error"
