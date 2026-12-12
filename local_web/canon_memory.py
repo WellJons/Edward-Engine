@@ -543,8 +543,15 @@ def recall_for_scene(data,reader,*,source_id,source_scene,player_input,events):
         # after Notion has independently confirmed the exact new boundary.
         packet=memory["packet"]
         methods={name:p["id"] for name,p in zip(METHOD_NAMES,packet["methodology"])}
-        replacement=prepare(reader,**methods,current_point=packet["story"]["packet"]["current_point"]["id"],
-            current_scene=source_id)
+        point_id=packet["story"]["packet"]["current_point"]["id"]
+        # Recheck page versions and relations without rereading unchanged
+        # historical bodies. The authoritative current pointer and new scene
+        # are always fetched in full. Readers without cache support retain
+        # their previous behavior (including fixture readers).
+        reuse=getattr(reader,"reuse_versioned_pages",None)
+        if callable(reuse):
+            reuse(validate(memory),always_fresh=(point_id,source_id))
+        replacement=prepare(reader,**methods,current_point=point_id,current_scene=source_id)
         fresh=replacement["packet"]["story"]["packet"]["current_scene"]
         if fresh["id"]!=source_id or _scene_order(fresh)!=source_scene:
             raise ArchiveError("New Notion scene differs from prepared SQL boundary")
