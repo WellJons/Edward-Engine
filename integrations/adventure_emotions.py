@@ -301,7 +301,7 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
             rows=memory.scan(lambda m:m.startswith("[self reflection] "))
             return rows[-1] if rows else ""
 
-    def attach_combined_action(npc):
+    def attach_combined_action(npc,sim):
         """Keep native act lifecycle, component state and memory bank.
 
         All pre-act components return existing context; one generation
@@ -314,6 +314,7 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
         original=act.get_action_attempt
 
         def combined(contexts,spec):
+            npc._edward_inline_projection=None
             if spec.output_type not in entity_lib.FREE_ACTION_TYPES:
                 return original(contexts,spec)
             prompt=("EDWARD_NPC_COMBINED_ACTION\n"
@@ -335,6 +336,21 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
                 "Неизвестные модальности можно опустить.\n"
                 "NPC: "+npc.name+"\n"+act._context_for_action(contexts)+
                 "\nТекущая задача: "+spec.call_to_action.replace("{name}",npc.name))
+            inbox=getattr(sim,"_edward_reviewed_observations",None)
+            view_cast={}
+            if inbox is not None:
+                rows=inbox.policy["review"]["packet"]["actors"]
+                own=next((a for a in rows if a["native_name"]==npc.name),None)
+                if own is not None:
+                    # No other characters' private memories or hidden names.
+                    # Opaque keys bind observations to recipients after resolution.
+                    view_cast={"player":sim.ledger.player_name}|{str(i):a["native_name"] for i,a in enumerate(rows) if a["access"] in ("same_room","adjacent_visible")}
+                    public_cast={"player":{"label":"Эд","access":"same_room"}}|{str(i):{"label":a["public_label"],"access":a["access"],"speech_mode":a["speech_mode"]} for i,a in enumerate(rows) if str(i) in view_cast}
+                    prompt+=("\nДополнительно необязательное поле edward_view: {\"public\":\"видимая Эду часть того же действия\",\"channel\":\"direct/nonverbal/untranslated\",\"recipients\":{\"ключ участника\":\"только его личное восприятие действия\", ...}}. "
+                        "Не придумывай перевод или чужую реплику. Для непонятной Эду речи — только видимые движения и слышимые звуки без смысла. "
+                        "Учитывай доступ и язык; для неизвестного восприятия используй null. Включи ключи всех получателей. "
+                        "Если не уверен, не добавляй edward_view. Твой канал для Эда: "+own["comprehension"]+
+                        "\nПубличные обозначения участников: "+json.dumps(public_cast,ensure_ascii=False))
             raw=model.sample_text(prompt,max_tokens=2200,terminators=()).strip()
             if raw.startswith("\x60\x60\x60json"):raw=raw[7:].strip()
             if raw.endswith("\x60\x60\x60"):raw=raw[:-3].strip()
@@ -375,6 +391,8 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
             action=action.strip()
             body=action[len(npc.name):].strip(" .,:;-—") if action.startswith(npc.name) else action
             if len(body.split())>=2:action=clean_npc_act_output(npc.name,action)
+            if view_cast and isinstance(result.get("edward_view"),dict):
+                npc._edward_inline_projection={"action":action,"view":result["edward_view"],"cast":view_cast}
             act._logging_channel({"Summary":"Combined NPC action","Value":action})
             return action
 
@@ -470,7 +488,7 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
                 }).build(model=model,memory_bank=bank)
                 # The only initial observation is already grounded in the
                 # native record. Rehydration restores actual saved memories.
-                if combined_npc_action:attach_combined_action(npc)
+                if combined_npc_action:attach_combined_action(npc,self)
                 npc.observe(f"I am {record.name}, at {record.location_id}.")
                 return npc
             self.roster._entity_builder=build
