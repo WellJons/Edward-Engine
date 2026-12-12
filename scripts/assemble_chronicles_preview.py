@@ -220,11 +220,10 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action,t
             from scripts.native_turn import complete_local_response
             print("[phase] native NPC reply",flush=True)
             if complete_local_response(session[0]):
-                # Review the entire turn for the final public transcript, but
-                # the pending queue contains only the newly added observations.
-                # Earlier events can therefore ground actual translations.
+                # Preserve the first public projection; only review new NPC
+                # events and newly queued observations.
                 checkpoint,projection=project_with_astra(session,base,args[0],args[1],plan,
-                    review["source"],binding,client=client,request=request+"-reply",scope="synthetic")
+                    review["source"],binding,client=client,request=request+"-reply",scope="synthetic",prior_view=projection)
                 step["minute"]=checkpoint["packet"]["minute"]
                 step["npc_response_completed"]=True
         saved={"status":"native_restored_local_candidate","plan":plan,"routes":args[3],
