@@ -87,6 +87,28 @@ def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,tra
         return result
 
 
+def restored_addressed_actor(text,actors,candidates):
+    """Match a unique public multiword role or known name, not a hidden ID."""
+    import re
+    def words(value):
+        return re.findall(r"[^\W\d_]+",value.casefold().replace("ё","е"))
+    tokens=words(text)
+    found=[]
+    for actor in actors:
+        name=actor["native_name"]
+        if name not in candidates or actor["access"]!="same_room":continue
+        label=words(actor["public_label"])
+        # Short single-word roles are ambiguous. A unique known name may
+        # be addressed directly; unknown names never enter this matcher.
+        if not label or (len(label)==1 and not actor["name_known"]):continue
+        stems=[word[:5] for word in label]
+        if any(tokens[i:i+len(stems)] and len(tokens[i:i+len(stems)])==len(stems)
+            and all(t.startswith(stem) for t,stem in zip(tokens[i:i+len(stems)],stems))
+            for i in range(len(tokens)-len(stems)+1)):
+            found.append(name)
+    return found[0] if len(set(found))==1 else None
+
+
 def complete_local_response(sim):
     """One existing native NPC turn before returning control to the player.
 
@@ -109,6 +131,11 @@ def complete_local_response(sim):
     if not candidates:
         return False
     addressed=[r for r in candidates if getattr(r,"directly_addressed",False)]
+    inbox=getattr(sim,"_edward_reviewed_observations",None)
+    if inbox is not None:
+        explicit=restored_addressed_actor(action["text"],inbox.policy["review"]["packet"]["actors"],
+            {r.name for r in candidates})
+        if explicit:addressed=[r for r in candidates if r.name==explicit]
     if answered and not addressed:
         return False
     if action.get("location_id",w.player_location_id)!=w.player_location_id:
