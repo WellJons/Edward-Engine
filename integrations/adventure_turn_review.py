@@ -358,6 +358,10 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
                      "person was addressed, do not impersonate them; speak or act only as yourself.")
         if foreground_response or story_initiative:
             prompt+=local_performance_direction(initiative=story_initiative)
+        if inbox is not None and (foreground_response or story_initiative):
+            prompt+=(" In restored Chronicles, the two-line suggestion is not a limit. Let important speech "
+                "develop naturally with concrete information, personal stakes, and visible actions. "
+                "Keep short replies when appropriate, but do not defer a meaningful answer just to end the turn.")
         if translation_reply:
             prompt+=(" Ты переводчик в текущем разговоре. Передай Эду смысл только последней реально "
                 "услышанной реплики собеседника из твоих личных наблюдений, прямой речью на русском. "
