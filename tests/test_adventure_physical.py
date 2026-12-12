@@ -147,6 +147,10 @@ class PhysicalTests(unittest.TestCase):
             self.assertEqual("contact",result["result"])
             self.assertEqual(3,res.ledger.stock("body:mera","mana"))
             self.assertEqual(4,res.ledger.stock("body:player","mana"))
+            self.assertEqual(["Tarin"],result["witnesses"])
+            witnesses=routes.physical.snapshot()["witnesses"]
+            self.assertEqual({"Mera","Tarin",sim.ledger.player_name},{x["viewer"] for x in witnesses})
+            self.assertNotIn("Oren",{x["viewer"] for x in witnesses})
             self.assertIsNone(next(iter(routes.physical._reactions.values())).ability)
             model.decline=False
             sim.ledger.advance_clock(1)
