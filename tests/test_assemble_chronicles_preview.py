@@ -202,7 +202,7 @@ class ChroniclesPreviewTests(unittest.TestCase):
             return SimpleNamespace(location_id=location,tier=SimpleNamespace(value="warm"),role_summary="Citizen",goal="Live")
         actors={f"a{i:03}":npc("town") for i in range(100)}
         actors["Zara"]=npc("town")
-        world=SimpleNamespace(clock_minutes=12,player_location_id="camp",all_npcs=lambda:actors)
+        world=SimpleNamespace(clock_minutes=12,player_location_id="camp",all_npcs=lambda:actors,get_narrative_log=lambda:[])
         state,row=propose([],{"op":"open","actor":"Zara","note":"A plan","next_in_minutes":1},
                           now=10,remote={"Zara":"town"},source_id=1,source_hash="a"*64)
         context=director_context(world,state)
@@ -211,6 +211,35 @@ class ChroniclesPreviewTests(unittest.TestCase):
         actors["Zara"].location_id="camp"
         self.assertEqual(director_context(world,state)["threads"],[])
         actors["Zara"].location_id="another_town"
-        self.assertEqual(director_context(world,state)["threads"],[])
+        moved=director_context(world,state)["threads"][0]
+        self.assertEqual(moved["location"],"another_town")
+        self.assertEqual(moved["previous_location"],"town")
+        self.assertTrue(moved["due"])
+        changed,row=propose(state,{"op":"advance","id":row["id"],"note":"Found work","next_in_minutes":60},
+                           now=12,remote={"Zara":"another_town"},source_id=2,source_hash="b"*64)
+        self.assertEqual(row["location"],"another_town")
+        self.assertEqual(changed[0]["premise"],state[0]["premise"])
         actors["Zara"].location_id="town"
         self.assertTrue(director_context(world,state)["threads"][0]["due"])
+
+
+    def test_director_thread_receives_only_relevant_committed_native_outcomes(self):
+        from types import SimpleNamespace
+        from integrations.adventure_local_threads import director_context,propose
+        npc=SimpleNamespace(location_id="town",tier=SimpleNamespace(value="warm"),role_summary="Merchant",goal="Trade")
+        def event(i,kind,actor,site,outcome):
+            return {"id":i,"kind":kind,"actor":actor,"location_id":site,"text":json.dumps(outcome)}
+        events=[
+            event(1,"offscreen_resolution","Other","far",{"political":{"change":"irrelevant"}}),
+            event(2,"offscreen_resolution","Trader","town",{"transfer":{"resource":"grain","amount":7}}),
+            event(3,"offscreen_intention","Trader","town",{"transfer":{"amount":100}}),
+            event(4,"offscreen_blocked","Trader","town",{"transfer":{"amount":100}}),
+            event(5,"timed_resolution","StoryDirector","town",{"changes":[{"fact":"market","before":"open","after":"closed"}]}),
+            event(6,"director_thread","Zara","town",{"political":{"change":"fiction"}})]
+        world=SimpleNamespace(clock_minutes=12,player_location_id="camp",all_npcs=lambda:{"Zara":npc},get_narrative_log=lambda:events)
+        state,_=propose([],{"op":"open","actor":"Zara","note":"Sell grain","next_in_minutes":1},
+                        now=10,remote={"Zara":"town"},source_id=1,source_hash="a"*64)
+        outcomes=director_context(world,state)["native_outcomes"]
+        self.assertEqual([x["id"] for x in outcomes],[2,5])
+        self.assertEqual(outcomes[0]["outcome"]["transfer"]["amount"],7)
+        self.assertEqual(director_context(world,[])["native_outcomes"],[])
