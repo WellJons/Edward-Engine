@@ -93,7 +93,12 @@ def main():
         from integrations.postgres_migration_api import management_query
         access=os.environ.get("SUPABASE_ACCESS_TOKEN") or getpass.getpass("Supabase access token (local, read only): ")
         api_query=management_query(a.supabase_project,access)
-    result=prepare_resume(a.kit,a.out,reader=NotionCanonReader.from_token(token),reviewer=a.reviewer,api_query=api_query,existing_capture=a.capture)
+    # Initial migration loads whole source pages, including long scenes and
+    # method documents. Use the existing reader's full supported budgets,
+    # not its smaller interactive-context defaults. Nothing is truncated.
+    reader=NotionCanonReader.from_token(token,max_pages=256,max_blocks=10000,
+        max_depth=16,max_bytes=20_000_000,max_relation_pages=32)
+    result=prepare_resume(a.kit,a.out,reader=reader,reviewer=a.reviewer,api_query=api_query,existing_capture=a.capture)
     print(json.dumps(result,ensure_ascii=False))
 
 
