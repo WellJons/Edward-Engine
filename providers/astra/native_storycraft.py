@@ -202,6 +202,7 @@ def encounter_sources(turns,*,viewer,location,participants,cue="",actor_only=Fal
 
     Preserve earliest/latest actual encounters and reserve space for a cue-
     relevant earlier episode even when many routine interactions followed.
+    Strong explicit lexical cues can also recall a witnessed distant site.
     A lexical match merely retrieves historical evidence, not a payoff.
     No private NPC memories, future plans or global journal are included.
     """
@@ -212,7 +213,7 @@ def encounter_sources(turns,*,viewer,location,participants,cue="",actor_only=Fal
     terms=_cue_terms(cue[:4000])
     names=set(participants)-{viewer}
     groups={}
-    relevant=[];anchored=[]
+    relevant=[];anchored=[];distant=[]
     anchors={x["id"]:x["hash"] for x in checked_anchor_refs(anchor_refs)}
     for raw in turns:
         old=checked_turn(raw)
@@ -224,8 +225,16 @@ def encounter_sources(turns,*,viewer,location,participants,cue="",actor_only=Fal
             elif not actor_only and e["location_id"]==location and e["kind"] in ("scene_resolution","arrival"):
                 group=("site",location)
             else:
-                continue
+                # The player's explicit cue can recall a witnessed episode
+                # from elsewhere. Require at least two distinct lexical
+                # anchors to avoid a single generic word pulling in a city,
+                # battle or person. Never do this in an NPC-only context.
+                if actor_only or len(terms)<2 or len(_cue_terms(e["text"])&terms)<2:
+                    continue
+                group=None
             text,span,score=_visible_excerpt(e["text"],terms)
+            if group is None and score<2:
+                continue
             a=old["action"]
             # The player's previous attempt is not evidence that the NPC
             # heard it or that it succeeded. Keep the actual result distinct.
@@ -237,6 +246,11 @@ def encounter_sources(turns,*,viewer,location,participants,cue="",actor_only=Fal
             if span is not None:event["excerpt"]=span
             row={"revision":old["revision"],"minute":old["minute"],
                  "event":event,"player_attempt":attempt}
+            if group is None:
+                # This is an old observation by Ed, not evidence that an
+                # actor here knows it or that its old state persists.
+                distant.append((score,anchors.get(e["id"])==event["source_hash"],row))
+                continue
             if group not in groups:groups[group]=[row,row]
             else:groups[group][1]=row
             if score:
@@ -252,9 +266,16 @@ def encounter_sources(turns,*,viewer,location,participants,cue="",actor_only=Fal
         if len(json.dumps([*selected,row],ensure_ascii=False,separators=(",",":")))>3600:
             return
         selected.append(row);used.add(ident)
-    # Reserve one current and one founding encounter before older recall.
+    # Preserve the latest encounter, then reserve one slot for a strong
+    # explicit recall from another site before routine founding context
+    # consumes the existing budget. It is not a new world event.
     if ordered:
-        add(groups[ordered[0]][1]);add(groups[ordered[0]][0])
+        add(groups[ordered[0]][1])
+    for _,_,row in sorted(distant,key=lambda x:(-x[0],not x[1],-x[2]["event"]["id"])):
+        before=len(selected);add(row)
+        if len(selected)>before:break
+    if ordered:
+        add(groups[ordered[0]][0])
     # A reviewed plan can point us back to a real earlier scene. Do not
     # transmit its proposed payoff, status or private significance. One
     # relevant anchor shares the original history budget with normal recall.

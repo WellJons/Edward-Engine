@@ -109,6 +109,8 @@ Keep the foreground result proportional to the event: short for routine, several
                 "Earlier choices are attempts; the separate outcome is historical, not proof it remains true. If an event has an excerpt field, its text is only a verbatim slice of the archived scene, not its complete outcome. "
                 "Use only if causally relevant to the present encounter. Do not replay old events, "
                 "impose a payoff, assume an NPC witnessed the player attempt, or fulfill a past promise without actual resolution. "
+                "A distant remembered episode may explain the player's concern, not the current site's state. "
+                "Let an established consequence change the scene through actions, dialogue and actual choices, not a forced callback. "
                 "Never pass this director context as individual NPC knowledge.\n")
         payload=notice+json.dumps(history,ensure_ascii=False,separators=(",",":"),allow_nan=False)
         if len(result)+len(payload)<=MAX_PROMPT:result+=payload

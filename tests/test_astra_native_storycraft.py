@@ -167,5 +167,41 @@ class StorycraftTests(unittest.TestCase):
         self.assertEqual(request_id(self.pair),request_id(self.pair))
 
 
+
+    def test_explicit_distant_recall_keeps_witnessed_evidence_and_excludes_npc_only(self):
+        from providers.astra.native_storycraft import encounter_sources
+        turns=copy.deepcopy(self.pair["packet"]["turns"])
+        old=turns[0]["packet"]
+        e=old["consequences"][0]
+        e["location_id"]="old_city"
+        e["text"]="Серебряная печать лежала возле разбитого алтаря."
+        turns[0]["hash"]=digest(old)
+        kw=dict(viewer="Ed",location="gate",participants=["Mera"])
+        rows=encounter_sources(turns,**kw,cue="Осматриваю серебряную печать у алтаря.")
+        found=[r for r in rows if r["event"]["id"]==e["id"]]
+        self.assertEqual(len(found),1)
+        self.assertEqual(found[0]["event"]["text"],e["text"])
+        self.assertEqual(found[0]["event"]["location_id"],"old_city")
+        self.assertEqual(found[0]["event"]["source_hash"],digest(e))
+        self.assertIsNone(found[0]["player_attempt"])
+        for opts in ({"cue":"Печать"},{"cue":"Серебряная печать у алтаря","actor_only":True}):
+            self.assertNotIn(e["id"],[r["event"]["id"] for r in encounter_sources(turns,**kw,**opts)])
+
+    def test_old_pending_arcs_do_not_lose_all_recall_slots_to_recent_beats(self):
+        from local_web.native_arc_catalog import select_pending_anchor_refs
+        def a(i):return {"id":i,"hash":digest(i)}
+        plan={"tasks":[{"id":"old","status":"pending"},{"id":"new","status":"pending"},
+                       {"id":"done","status":"completed"},{"id":"later","status":"pending"}],
+              "meta":{"conditions":{"old":{"anchors":[a(1),a(2)]},
+                 "new":{"anchors":[a(i) for i in range(20,28)]},
+                 "done":{"anchors":[a(100)]},"later":{"anchors":[a(i) for i in range(30,38)]}}}}
+        refs=select_pending_anchor_refs(plan)
+        self.assertEqual(len(refs),12)
+        self.assertEqual([r["id"] for r in refs[:3]],[2,27,37])
+        self.assertIn(a(1),refs)
+        self.assertNotIn(a(100),refs)
+        self.assertEqual(len({r["id"] for r in refs}),12)
+
+
 if __name__=="__main__":
     unittest.main()

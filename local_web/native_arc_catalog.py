@@ -204,12 +204,25 @@ def historical_anchor_refs(c):
         or receipt["publication_allowed"] is not False):
         raise ValueError("Invalid private arc source")
     plan=receipt["plan"]
+    return select_pending_anchor_refs(plan)
+
+
+def select_pending_anchor_refs(plan):
+    """Round-robin pending beats: old unresolved arcs get a recall slot.
+
+    Keep oldest pending beat order and the latest anchor within each beat.
+    Only exact historical references leave this function, never the plans.
+    """
+    groups=[sorted(plan["meta"]["conditions"][t["id"]]["anchors"],
+                   key=lambda a:a["id"],reverse=True)
+            for t in plan["tasks"] if t["status"]=="pending"]
     refs=[];seen=set()
-    for task in plan["tasks"]:
-        if task["status"]!="pending":continue
-        for anchor in plan["meta"]["conditions"][task["id"]]["anchors"]:
-            if anchor["id"] not in seen:
-                refs.append({"id":anchor["id"],"hash":anchor["hash"]})
-                seen.add(anchor["id"])
-    # Bounded selector; keep the most recent historical source IDs.
-    return sorted(refs,key=lambda x:x["id"],reverse=True)[:12]
+    for depth in range(max(map(len,groups),default=0)):
+        for group in groups:
+            if depth>=len(group):continue
+            anchor=group[depth]
+            if anchor["id"] in seen:continue
+            refs.append({"id":anchor["id"],"hash":anchor["hash"]})
+            seen.add(anchor["id"])
+            if len(refs)==12:return refs
+    return refs
