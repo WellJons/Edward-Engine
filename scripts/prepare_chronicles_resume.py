@@ -1,0 +1,81 @@
+"""One-time preparation of the real stopped Chronicles for native migration.
+
+Reuse existing private review archive, Notion memory and read-only capture.
+No game turn, model call, canonical write or native-world activation.
+"""
+import argparse
+import getpass
+import json
+import os
+from pathlib import Path
+from zipfile import ZipFile
+
+from local_web import canon_memory
+from integrations.notion_canon_reader import NotionCanonReader
+from scripts.capture_migration_source import capture_current
+from scripts.prepare_migration_bundle import read_drafts, projections
+from scripts.native_turn import write_new
+
+
+def read_config(archive):
+    with ZipFile(archive) as z:
+        rows=[i for i in z.infolist() if i.filename=="notion_config.json"]
+        if len(rows)!=1 or rows[0].file_size>16000:
+            raise ValueError("Expected private resume kit with notion_config.json")
+        config=json.loads(z.read(rows[0]))
+    required={"runbook","protocol","v5","narrative_package","current_point","canon_world"}
+    if not isinstance(config,dict) or set(config)!=required:
+        raise ValueError("Invalid private resume configuration")
+    if any(not isinstance(v,str) or not v.strip() for v in config.values()):
+        raise ValueError("Missing resume configuration value")
+    return config
+
+
+def prepare_resume(archive,target,*,reader,reviewer):
+    archive=Path(archive).resolve();target=Path(target).resolve()
+    root=Path(__file__).resolve().parents[1]
+    if archive.is_relative_to(root) or target.is_relative_to(root) or target.exists():
+        raise ValueError("Keep the resume kit and new output directory outside checkout")
+    if not isinstance(reviewer,str) or not reviewer.strip():
+        raise ValueError("Migration reviewer required")
+    boundary,docs,encounter=read_drafts(archive)
+    config=read_config(archive)
+    canon_world=config.pop("canon_world")
+    memory=canon_memory.prepare(reader,**config,current_scene=boundary["source_id"])
+    scene=memory["packet"]["story"]["packet"]["current_scene"]
+    if (scene["id"]!=boundary["source_id"] or
+        canon_memory._scene_order(scene)!=boundary["source_scene"] or
+        scene["properties"].get("Статус")!="Текущая" or
+        scene["properties"].get("Конечная секунда")!=boundary["endpoint"]):
+        raise ValueError("Resume kit no longer matches the current Notion scene")
+    capture,p,links=capture_current(boundary,canon_world=canon_world)
+    if p["boundary"]!=boundary:
+        raise ValueError("Captured database differs from private resume kit")
+    target.mkdir(mode=0o700,parents=True,exist_ok=False)
+    # Keep private data outside source control. The same cache can be used
+    # by the prepared-context path; no second refresh or export required.
+    canon_memory._save(target/"notion-memory",memory)
+    write_new(target/"capture.json",capture)
+    report=projections(capture,docs,encounter,reviewer=reviewer,
+        emit=lambda name,value:write_new(target/name,value))
+    report["actor_link_audit"]=links
+    write_new(target/"report.json",report)
+    return {"status":"private_resume_prepared","source_scene":boundary["source_scene"],
+        "actor_count":links["actor_count"],"stages":{k:v["status"] for k,v in report["stages"].items()},
+        "canonical_activation_allowed":False}
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--kit",required=True,type=Path)
+    p.add_argument("--out",required=True,type=Path)
+    p.add_argument("--reviewer",default="Existing reviewed source kit; local preparation")
+    a=p.parse_args()
+    token=os.environ.get("EDWARD_NOTION_TOKEN") or getpass.getpass("Notion integration token (local): ")
+    if not token:p.error("Notion token required")
+    result=prepare_resume(a.kit,a.out,reader=NotionCanonReader.from_token(token),reviewer=a.reviewer)
+    print(json.dumps(result,ensure_ascii=False))
+
+
+if __name__=="__main__":
+    main()
