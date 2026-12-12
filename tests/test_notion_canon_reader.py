@@ -219,5 +219,24 @@ class NotionCanonReaderTests(unittest.TestCase):
             self.reader().read_story_context(current_point_id=POINT,current_scene_id=PREDS[0])
 
 
+    def test_history_index_reads_all_pages_without_mutating_sources(self):
+        from unittest.mock import Mock
+        source="00000000-0000-4000-8000-000000000090"
+        parent={"data_source_id":source}
+        def row(ident,order):
+            return page(ident,"Старая сцена",{
+                "Порядок":{"type":"number","number":order},
+                "Статус":{"type":"select","select":{"name":"Канон"}}},parent=parent)
+        http=Mock()
+        http.call.side_effect=[page(SCENE,"Current",parent=parent),
+            {"results":[row(PREDS[0],293)],"has_more":True,"next_cursor":"next"},
+            {"results":[row(PREDS[1],17)],"has_more":False}]
+        result=NotionCanonReader(http).history_index(SCENE,294)
+        self.assertEqual([r["order"] for r in result["records"]],[293,17])
+        self.assertEqual(result["source"],source)
+        self.assertEqual(http.call.call_args_list[1].args[1],"/data_sources/"+source+"/query")
+        self.assertEqual(http.call.call_args_list[2].args[2]["start_cursor"],"next")
+        self.assertTrue(all(c.args[0]=="GET" or c.args[1].endswith("/query") for c in http.call.call_args_list))
+
 if __name__=="__main__":
     unittest.main()
