@@ -100,6 +100,11 @@ class Chronicle:
     def pending(self):
         return self.db.execute("SELECT * FROM turns WHERE scene IS NULL ORDER BY number LIMIT 1").fetchone()
 
+    def discard_pending(self):
+        """Explicitly abandon only an unpublished scene; never touch history."""
+        with self.db:
+            self.db.execute("DELETE FROM turns WHERE scene IS NULL")
+
     def build_prompt(self, action):
         rows = self.db.execute("SELECT number,action,scene,memory FROM turns WHERE scene IS NOT NULL ORDER BY number").fetchall()
         memory = rows[-1]["memory"] if rows else ""
@@ -178,8 +183,12 @@ def main():
         while True:
             pending=chronicle.pending()
             if pending:
-                answer=input("Предыдущая сцена не завершена. Enter — получить её, /exit — выйти: ")
+                answer=input("Предыдущая сцена не завершена. Enter — получить её, /discard — отбросить, /exit — выйти: ")
                 if answer=="/exit":break
+                if answer=="/discard":
+                    if input("Отбросить незавершённую сцену? Поздний ответ не будет сохранён. Напиши да: ").strip().lower()=="да":
+                        chronicle.discard_pending()
+                    continue
                 if answer:continue
                 action=None
             else:
