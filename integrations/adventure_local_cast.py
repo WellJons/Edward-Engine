@@ -33,7 +33,7 @@ def cast_policy(original,cast,revealed=()):
     if not isinstance(cast,list) or len(cast)>MAX_LOCAL_CAST:raise ValueError("Invalid generated local cast")
     if not cast:return local_known_name_policy(result,revealed)
     actors=result["review"]["packet"]["actors"]
-    names={a["native_name"].casefold() for a in actors+result["hidden"]}
+    names={a[k].casefold() for a in actors+result["hidden"] for k in ("native_name","source_name") if k in a}
     labels={a["public_label"].casefold() for a in actors}
     for row in cast:
         p=row["profile"]
@@ -83,7 +83,7 @@ def install_cast(sim,value,after_id,original):
     try:policy=cast_policy(original,old+[row],getattr(sim,"_edward_revealed_names",[]))
     except ValueError:return None
     apply_debut(sim,source_id=row["source_id"],source_hash=row["source_hash"],profile=row["profile"],
-        reviewer="Astra shared local director; generated, not independently reviewed",scope="synthetic")
+        reviewer="Astra shared local director; generated, not independently reviewed",scope="synthetic",shared_local=True)
     sim._edward_generated_cast=old+[row]
     inbox=sim._edward_reviewed_observations
     inbox.policy=policy
