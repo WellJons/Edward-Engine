@@ -265,6 +265,13 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action,t
         else:
             step=advance_local_player(session,action,scope="synthetic")
             if consumed!=[action]:raise ValueError("Human action was not consumed once")
+        if action is not None:
+            from integrations.adventure_local_cast import install_cast
+            from integrations.adventure_turn_review import _native_ledger
+            log=_native_ledger(base["packet"])["narrative_log"]
+            model=getattr(session[0],"_edward_director_model",None)
+            newcomer=install_cast(session[0],getattr(model,"generated_cast",None),log[-1]["id"] if log else 0,binding["packet"])
+            if newcomer:step["generated_npc"]=newcomer
         client=AstraClient(bridge,allow_shared_director=True)
         print("[phase] project observations",flush=True)
         checkpoint,projection=project_with_astra(session,base,args[0],args[1],plan,
