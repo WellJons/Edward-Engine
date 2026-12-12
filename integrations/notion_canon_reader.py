@@ -197,6 +197,7 @@ class NotionCanonReader:
         self.max_bytes = max_bytes
         self.max_relation_pages = max_relation_pages
         self._page_cache = {}
+        self._version_cache = {}
         self._read_order = []
         self._blocks_seen = 0
         self._bytes_seen = 0
@@ -344,6 +345,21 @@ class NotionCanonReader:
         finally:
             self._block_stack.remove(block_id)
 
+    def reuse_versioned_pages(self, pages, *, always_fresh=()):
+        """Reuse only versioned page bodies after a fresh metadata/property read.
+
+        This is a cache of source evidence, never authority to infer facts.
+        The current scene and active pointer can be excluded by the caller.
+        """
+        excluded={uuid_id(x) for x in always_fresh}
+        for record in pages:
+            ident=uuid_id(record["id"])
+            if ident in excluded or not record.get("last_edited_time"):
+                continue
+            if record["source_hash"]!=digest({k:v for k,v in record.items() if k!="source_hash"}):
+                raise ArchiveError("Changed cached Notion source")
+            self._version_cache[ident]=copy.deepcopy(record)
+
     def read_page(self, page_id):
         ident = uuid_id(page_id)
         if ident in self._page_cache:
@@ -367,7 +383,12 @@ class NotionCanonReader:
                 title = value
             if relation_kind == "relation":
                 relations[name] = value
-        blocks = self._read_children(ident, depth=0)
+        cached=self._version_cache.get(ident)
+        if (cached is not None and cached["last_edited_time"]==page.get("last_edited_time")
+            and cached["properties"]==properties and cached["relations"]==relations):
+            blocks=copy.deepcopy(cached["blocks"])
+        else:
+            blocks=self._read_children(ident, depth=0)
         record = {
             "id": ident,
             "title": title,
