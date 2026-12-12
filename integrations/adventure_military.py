@@ -471,3 +471,60 @@ def stage_commander_initiative(base, *, formation, recipient, message_id,
             "publication_allowed":False})
     finally:
         close(session)
+
+
+def battle_shape(value):
+    """Two distinct authored fictional formation consequences; no model counts."""
+    if not isinstance(value,(list,tuple)) or len(value)!=2:return False
+    for side in value:
+        if (not isinstance(side,dict) or set(side)!={"formation","faction","losses","spent"}
+            or any(not isinstance(side[k],str) or not _ID.fullmatch(side[k]) for k in ("formation","faction"))
+            or not isinstance(side["losses"],dict) or set(side["losses"])-{"wounded","missing","dead"}
+            or not isinstance(side["spent"],dict) or set(side["spent"])-set(_SUPPLIES)
+            or not (side["losses"] or side["spent"])
+            or any(type(v) is not int or not 1<=v<=10**9
+                   for v in [*side["losses"].values(),*side["spent"].values()])):
+            return False
+    return (value[0]["formation"]!=value[1]["formation"]
+        and value[0]["faction"]!=value[1]["faction"])
+
+
+def battle_available(world,value,*,actor,location):
+    """An authored clash may resolve only with actual local formations and stock."""
+    if not battle_shape(value):return False
+    npc=world.get_npc(actor)
+    from integrations.adventure_physical import deceased
+    res=getattr(world,"_edward_resource_binding",None)
+    if (npc is None or deceased(world,actor) or npc.location_id!=location
+        or res is None or res._closed or location==world.player_location_id):
+        return False
+    facts=world.to_dict()["world_facts"]
+    if not any(npc.faction==side["faction"] and
+        facts.get("edward.military.commander."+side["formation"])==actor for side in value):
+        return False
+    for side in value:
+        formation,faction=side["formation"],side["faction"]
+        asset="formation_"+formation
+        holder="site:"+location+":"+asset
+        fac=world.story.factions.get(faction)
+        if (fac is None or asset not in fac.assets
+            or facts.get("edward.military.formation."+formation)!=faction+":"+location
+            or holder not in res.ledger.holders()):
+            return False
+        stock=res.ledger
+        fit=stock.stock(holder,"personnel_fit")
+        if (fit<=0 or sum(side["losses"].values())>fit
+            or any(stock.stock(holder,k)<v for k,v in side["spent"].items())):
+            return False
+    return True
+
+
+def apply_authored_battle(world,value,*,source,beat_id):
+    """One already chosen encounter, both sides accounted on the same fork."""
+    res=world._edward_resource_binding
+    if not battle_available(world,value,actor=source["actor"],location=source["location_id"]):
+        raise ValueError("Authored fictional battle is no longer available")
+    log=world.get_narrative_log()
+    return [apply_aftermath(world,res,source_id=source["id"],source_hash=digest(_entry(source)),
+        **side,reviewer="authored native storylet:"+beat_id,scope="synthetic",log=log)
+        for side in value]
