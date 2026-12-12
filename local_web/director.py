@@ -10,13 +10,14 @@ def main():
     sub=p.add_subparsers(dest="command",required=True)
     canon=sub.add_parser("canon-preview",help="Read-only Notion canon relation check; no local DB or canon writes")
     canon.add_argument("--current-point",required=True)
-    canon.add_argument("--current-scene",required=True)
+    canon.add_argument("--current-scene",help="Optional exact scene; otherwise resolve active pointer")
     canon.add_argument("--entity",action="append",default=[])
     canon.add_argument("--predecessors",type=int,default=3)
     canon.add_argument("--per-relation",type=int,default=3)
     refresh=sub.add_parser("canon-refresh",help="Save private read-only source memory; no story mutation")
-    for key in ("runbook","protocol","v5","narrative-package","current-point","current-scene"):
+    for key in ("runbook","protocol","v5","narrative-package","current-point"):
         refresh.add_argument("--"+key,required=True)
+    refresh.add_argument("--current-scene",help="Optional exact scene; otherwise resolve active pointer")
     refresh.add_argument("--predecessors",type=int,default=3)
     sub.add_parser("canon-memory-status",help="Inspect local cached source counts; no network")
     search=sub.add_parser("canon-memory-find",help="Retrieve private exact source excerpts locally")
@@ -43,6 +44,11 @@ def main():
     history.add_argument("--block")
     history.add_argument("--quote-file",required=True,type=Path)
     history.add_argument("--out",required=True,type=Path)
+    publication=sub.add_parser("canon-publish-pending",help="Reconcile a committed SQL scene with its reviewed Notion changes")
+    publication.add_argument("--world",required=True)
+    publication.add_argument("--source",required=True)
+    publication.add_argument("--point",required=True)
+    publication.add_argument("--review",type=Path,required=True)
     sub.add_parser("pending")
     sub.add_parser("native-enable")
     sub.add_parser("native-status")
@@ -76,6 +82,29 @@ def main():
             p.error("Notion preview failed: "+str(exc))
         return
     if a.data.resolve().is_relative_to(Path(__file__).resolve().parents[1]): p.error("Data must be outside repository")
+    if a.command=="canon-publish-pending":
+        token=os.environ.get("EDWARD_NOTION_TOKEN")
+        if not token:p.error("Set EDWARD_NOTION_TOKEN in this shell")
+        if a.review.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
+            p.error("Use a private review file outside checkout")
+        from core.archive import ArchiveError
+        from edward_director import connect
+        from integrations.notion_stage import NotionHTTP
+        from integrations.notion_canon_reconcile import publish_and_reconcile
+        try:
+            review=json.loads(a.review.read_text(encoding="utf-8-sig"))
+            if not isinstance(review,dict) or set(review)!={"metadata","updates"}:
+                raise ArchiveError("Expected reviewed metadata and updates")
+            with connect() as conn:
+                try:
+                    conn.execute("SET TRANSACTION READ ONLY")
+                    result=publish_and_reconcile(conn,a.world,review["metadata"],http=NotionHTTP(token),
+                        source=a.source,point=a.point,updates=review["updates"],outbox_dir=a.data)
+                finally:conn.rollback()
+            print(json.dumps(result,ensure_ascii=False))
+        except (ArchiveError,ValueError,OSError) as exc:
+            p.error("Notion reconciliation incomplete: "+str(exc))
+        return
     if a.command in ("canon-refresh","canon-memory-status","canon-memory-find","canon-resume-anchor",
                       "canon-memory-relations","canon-memory-expand","canon-history-document","canon-memory-recall"):
         from core.archive import ArchiveError
