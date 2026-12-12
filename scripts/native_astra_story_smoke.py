@@ -54,6 +54,14 @@ class FixtureResponder:
             return json.dumps({"blocks":[{"id":e["id"],"text":e["text"]}
                 for e in data["current_visible"] if e["id"] in data["rewrite_only_ids"]]})
         if 'Return only JSON {"choice": integer index}' in prompt:
+            if "PHYSICAL_ENCOUNTER_CHOICE:" in prompt:
+                import re
+                # Choose the actual offered technique rather than relying
+                # on randomized letter ordering.
+                options=json.loads(prompt.splitlines()[-1])
+                for i,key in enumerate(options):
+                    if re.search(r"\("+re.escape(key)+r"\) Attempt technique:",prompt):
+                        return json.dumps({"choice":i})
             return '{"choice":0}'
         if "Putative Action by Diagnostic traveler:" in prompt:
             assert "AUTHORITATIVE CURRENT SYNTHETIC SCENE DATA" in prompt
@@ -66,6 +74,14 @@ class FixtureResponder:
                 assert '"result": "blocked"' in prompt and '"player_mana": 4' in prompt
                 return json.dumps({"narrative_event":"Учебный импульс разбился о барьер Меры.",
                     "delta":{"advance_minutes":1,"npcs_addressed":["Mera"]}},ensure_ascii=False)
+            if "в свободном спарринге" in action_line:
+                assert '"result": "blocked"' in prompt
+                return json.dumps({"narrative_event":"Мера удержала учебный барьер.",
+                    "delta":{"advance_minutes":1,"npcs_addressed":["Mera"]}},ensure_ascii=False)
+            if "Эд ставит учебный барьер" in action_line:
+                assert '"result": "blocked"' in prompt and '"player_mana": 1' in prompt
+                return json.dumps({"narrative_event":"Барьер остановил ответный импульс.",
+                    "delta":{"advance_minutes":1}},ensure_ascii=False)
             if "Перейти: watch_house" in action_line:
                 assert '"destination": "watch_house"' in prompt
                 return json.dumps({"narrative_event":"The traveler leaves the ferry landing for the watch house.","delta":{"move_to":"watch_house","advance_minutes":15}})
@@ -184,22 +200,42 @@ def exercise(folder,talemate):
         assert saved["packet"]["turns"][-1]["packet"]["action"]["text"]==ACTION
         assert any("барьер" in e["text"] for e in saved["packet"]["turns"][-1]["packet"]["consequences"])
         assert not [x for x in responder.calls if x.startswith("web-narr-")]
+        # Explicit free exchange: actual NPC counter and player-controlled
+        # response survive separate proposal/review children.
+        from integrations.adventure_story_combat import FREE_ACTION,DEFEND_ACTION,pending_counter
+        spar=turn(store,FREE_ACTION)
+        stopped=Store(path).native_base()
+        incoming=pending_counter(stopped["packet"]["world"]["packet"])
+        assert incoming is not None
+        assert not Store(path).story_routes()
+        try:store.send("chronicles",str(uuid.uuid4()),"Перейти: watch_house")
+        except Conflict:pass
+        else:raise AssertionError("Skipped pending combat decision")
+        try:store.send("chronicles",str(uuid.uuid4()),"Продолжай",command="continue_world")
+        except Conflict:pass
+        else:raise AssertionError("World skipped incoming attack")
+        defense=turn(store,DEFEND_ACTION)
+        resolved=Store(path).native_base()
+        assert pending_counter(resolved["packet"]["world"]["packet"]) is None
+        assert any(o["incoming"]==incoming["id"] and o["result"]=="blocked"
+            for o in resolved["packet"]["world"]["packet"]["physical"]["outcomes"])
+        assert resolved["packet"]["turns"][:-1]==stopped["packet"]["turns"]
         before=store.native_base()
         fourth=turn(store,"Перейти: watch_house")
         after=Store(path).native_base()
-        assert after["packet"]["turns"][:4]==before["packet"]["turns"]
+        assert after["packet"]["turns"][:6]==before["packet"]["turns"]
         world=after["packet"]["world"]["packet"]
         assert _native_ledger(world)["player_location_id"]=="watch_house"
         assert Store(path).world_reference()["reference"]["scene"]["place"]=="Watch House"
         assert world["minute"]-before["packet"]["world"]["packet"]["minute"]>=15
         assert any(e["kind"]=="arrival" and e["location_id"]=="watch_house" for e in after["packet"]["turns"][-1]["packet"]["consequences"])
         report=audit(path)
-        assert report["revision"]==5 and not report["pending_action"]
+        assert report["revision"]==7 and not report["pending_action"]
         backup=folder/"verified.sqlite3"
         verified_backup(path,backup)
         assert Store(backup).native_base()==store.native_base()
         print(json.dumps({"scope":"synthetic","transport":"deterministic_fixture",
-            "model_called":False,"revision":5,"human_actions":4,"world_actions":1,
+            "model_called":False,"revision":7,"human_actions":6,"world_actions":1,
             "unique_bridge_requests":len(responder.calls),"archive_verified":True}))
 
 def main():
