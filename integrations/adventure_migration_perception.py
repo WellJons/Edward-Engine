@@ -281,7 +281,7 @@ def inline_npc_projection(inputs,inline):
     channel=view.get("channel")
     allowed={"direct":{"direct","nonverbal"},"nonverbal":{"nonverbal"},
         "translation_required":{"untranslated","nonverbal"},"unknown":{"untranslated","nonverbal"}}
-    if channel not in allowed.get(actor["comprehension"],set()):return None
+    if not isinstance(channel,str) or channel not in allowed.get(actor["comprehension"],set()):return None
     if actor["access"]=="adjacent_visible" and channel!="nonverbal":return None
     if not isinstance(public,str) or not public.strip() or len(public)>16000:return None
     keys=inline.get("cast")
