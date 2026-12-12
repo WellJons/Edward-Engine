@@ -1006,6 +1006,55 @@ class NativeTurnReviewTests(unittest.TestCase):
             sim.roster.demote_to_warm(actor)
         return w.director.choose_warm_move(w.get_npc(actor))
 
+    def test_offscreen_npcs_start_unscripted_dialogue_without_inventing_agreement(self):
+        from examples.adventure.runner import RichLocalMockModel
+        from scripts.native_session_rehearsal import initial,close
+        from integrations.adventure_turn_review import advance_world_step
+        from concordia.typing.entity import free_action_spec
+        from concordia.components.game_master.switch_act import DEFAULT_RESOLUTION_COMPONENT_KEY
+        import time,json
+        class DialogueModel(RichLocalMockModel):
+            choice=""
+            def sample_text(self,prompt,**kwargs):
+                if "SPEAK TO <exact name>" in prompt:
+                    return self.choice
+                return super().sample_text(prompt,**kwargs)
+        model=DialogueModel()
+        session=self._local_political_fixture(treaty=True,session=initial([],model=model))
+        try:
+            sim=session[0];w=sim.ledger
+            move=self._political_offer(session,"Tarin")
+            self.assertIn("Mera",move.recipients)
+            self.assertNotIn(w.player_name,move.recipients)
+            facts=w.to_dict()["world_facts"].copy()
+            before=sim.player_steps_completed
+            model.choice="SPEAK TO Mera: I refuse to support your proposed levy."
+            advance_world_step(sim,actor="Tarin",scope="synthetic")
+            rows=[e for e in w.get_narrative_log() if e["kind"]=="offscreen_address"]
+            self.assertEqual(len(rows),1)
+            self.assertEqual(json.loads(rows[0]["text"])["address"],
+                {"recipient":"Mera","words":"I refuse to support your proposed levy."})
+            self.assertIn("I refuse to support your proposed levy.",str(sim.observation_queue.get_all().get("Mera",())))
+            self.assertNotIn("I refuse to support your proposed levy.",str(sim.observation_queue.get_all().get(w.player_name,())))
+            self.assertEqual(facts,w.to_dict()["world_facts"])
+            self.assertEqual(before,sim.player_steps_completed)
+            # A different real NPC now owns the response, not the sender.
+            self._political_offer(session,"Mera")
+            model.choice="SPEAK TO Tarin: Then explain who will pay the workers."
+            advance_world_step(sim,actor="Mera",scope="synthetic")
+            rows=[e for e in w.get_narrative_log() if e["kind"]=="offscreen_address"]
+            self.assertEqual([e["actor"] for e in rows],["Tarin","Mera"])
+            self.assertIn("Then explain who will pay the workers.",str(sim.observation_queue.get_all().get("Tarin",())))
+            self.assertEqual(facts,w.to_dict()["world_facts"])
+            self.assertEqual(before,sim.player_steps_completed)
+            # An unoffered target cannot receive an invented conversation.
+            self._political_offer(session,"Tarin")
+            model.choice="SPEAK TO "+w.player_name+": You must obey."
+            advance_world_step(sim,actor="Tarin",scope="synthetic")
+            self.assertEqual(2,len([e for e in w.get_narrative_log() if e["kind"]=="offscreen_address"]))
+        finally:
+            close(session)
+
     def _political_execute(self,s,actor,id,move=None,*,native=False):
         w=s[0].ledger
         if move is None:

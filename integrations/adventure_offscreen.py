@@ -529,6 +529,39 @@ def offer_kind(beat,political,economic):
     return "local_commitment"
 
 
+def local_interlocutors(world,actor,location):
+    """Existing native people who can hear direct speech at this site.
+
+    A passive COLD resident is physically present, just as in the original
+    political address seam. Do not activate them or infer their reply.
+    """
+    from integrations.adventure_physical import deceased
+    return tuple(sorted(n.name for n in world.npcs_at_location(location)
+        if n.name not in (actor,world.player_name) and ":" not in n.name
+        and "\n" not in n.name and "\r" not in n.name and len(n.name)<=120
+        and political_rules._present(world,n.name,location) is not None
+        and not deceased(world,n.name))[:4])
+
+
+def addressed_words(action,recipients):
+    """One explicit addressed utterance, not a narrated physical action."""
+    if not isinstance(action,str) or not action.startswith("SPEAK TO ") or "\n" in action or "\r" in action:
+        return None
+    target,separator,message=action[len("SPEAK TO "):].partition(": ")
+    if not separator or target not in recipients or not message.strip() or len(message.strip())>500:
+        return None
+    return {"recipient":target,"words":message.strip()}
+
+
+def _address_instruction(recipients):
+    if not recipients:return ""
+    return (" You may instead initiate a direct local conversation with one of these present people: "
+            +json.dumps(recipients,ensure_ascii=False)+
+            ". Reply SPEAK TO <exact name>: <your actual spoken words> (one utterance). "
+            "Speak from your own purpose: a demand, doubt, proposal, accusation or ordinary question. "
+            "Do not narrate the recipient's reply, acceptance or a material result.")
+
+
 def choose(director,npc):
     from examples.adventure.story_director import WarmMove
     world=director._ledger
@@ -536,6 +569,18 @@ def choose(director,npc):
         current=_local_actor(world,npc.name,npc.location_id)
         if current is None:
             return WarmMove(kind="pursue",call_to_action="No local action available. Reply DEFER NOW.")
+        import dataclasses
+        from core.turns import digest
+
+        @dataclasses.dataclass(frozen=True)
+        class ScopedWarmMove(WarmMove):
+            actor: str = ""
+            location: str = ""
+            offered: tuple = ()
+            recipients: tuple = ()
+
+        recipients=local_interlocutors(world,current.name,current.location_id)
+        speech=_address_instruction(recipients)
         pool=[]
         plans={};material={}
         for beat in director.eligible("warm",location_id=current.location_id,npc_name=current.name):
@@ -553,15 +598,6 @@ def choose(director,npc):
             plans[beat.id]=plan
             material[beat.id]=economic
         if pool:
-            import dataclasses
-            from core.turns import digest
-
-            @dataclasses.dataclass(frozen=True)
-            class ScopedWarmMove(WarmMove):
-                actor: str = ""
-                location: str = ""
-                offered: tuple = ()
-
             # The native scheduler owns this transient in-flight decision.
             # Bind every offered authored opportunity by immutable digest.
             # No additional saved state, no unoffered action authority.
@@ -578,16 +614,17 @@ def choose(director,npc):
             descriptions="; ".join(descriptions)
             choices=" or ".join(f"EXECUTE {b.id}" for b in pool)
             return ScopedWarmMove(kind="storylet",storylet=pool[0],
-                actor=current.name,location=current.location_id,
+                actor=current.name,location=current.location_id,recipients=recipients,
                 offered=tuple((b.id,digest(b.to_dict())) for b in pool),call_to_action=(
                 f"You are {current.name}, alone in your own perspective at {current.location_id}. "
                 f"Your goal: {current.goal}. Available local opportunities: {descriptions}. "
                 f"Decide freely. Reply exactly {choices} or DEFER NOW. "
-                "Do not invent the response or knowledge of anyone else."))
-        return WarmMove(kind="pursue",call_to_action=(
+                "Do not invent the response or knowledge of anyone else."+speech))
+        return ScopedWarmMove(kind="pursue",actor=current.name,location=current.location_id,
+            recipients=recipients,call_to_action=(
             f"You are {current.name} at {current.location_id}. Your goal: {current.goal}. "
             "State one local action you intend to attempt, or DEFER NOW. Do not claim its success, "
-            "control other people, or assume events elsewhere."))
+            "control other people, or assume events elsewhere."+speech))
 
 
 def resolve(director,name,move,action,location):
@@ -614,6 +651,16 @@ def resolve(director,name,move,action,location):
             if action.startswith(prefix):
                 action=action[len(prefix):].strip()
                 break
+        if getattr(move,"actor",None)==name and getattr(move,"location",None)==location:
+            spoken=addressed_words(action,getattr(move,"recipients",()))
+            if spoken is not None and spoken["recipient"] in local_interlocutors(world,name,location):
+                # The only automatic consequence is that the person actually
+                # spoke to their local counterpart. All assertions remain
+                # that speaker's words, even if they are lies or threats.
+                result=json.dumps({"address":spoken},ensure_ascii=False,sort_keys=True)
+                world.append_narrative_entry(kind="offscreen_address",actor=name,
+                    location_id=location,text=result)
+                return result
         from core.turns import digest
         selected=action.removeprefix("EXECUTE ") if action.startswith("EXECUTE ") else ""
         current=world.story.storylets.get(selected)

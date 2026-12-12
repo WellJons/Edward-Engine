@@ -440,6 +440,24 @@ def local_report(world,actor,result,location):
     if not result:
         return None
     data=json.loads(result)
+    if "address" in data:
+        # General local speech reuses this original directed observation
+        # seam. Require the exact new journal receipt, not a model claim
+        # supplied independently to the delivery adapter.
+        speech=data["address"]
+        if (not isinstance(speech,dict) or set(speech)!={"recipient","words"}
+            or not isinstance(speech["words"],str) or not 1<=len(speech["words"])<=500
+            or speech["recipient"] not in _offscreen().local_interlocutors(world,actor,location)):
+            return None
+        log=world.get_narrative_log()
+        if not log:return None
+        entry=log[-1]
+        if (entry["kind"]!="offscreen_address" or entry["actor"]!=actor
+            or entry["location_id"]!=location or entry["text"]!=result
+            or entry["tick"]!=world.tick or entry["clock"]!=world.format_clock()):
+            return None
+        return speech["recipient"],(f"{actor} says directly to you: "+speech["words"]+
+            " (Their spoken words, not verification of the claims or your agreement.)")
     p=data.get("political",{})
     kind=p.get("kind")
     if kind=="report_relay":

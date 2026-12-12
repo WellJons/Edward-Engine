@@ -88,5 +88,36 @@ class PoliticalChoicesTests(unittest.TestCase):
             rank_offers([offer("A")],limit=0)
 
 
+    def test_explicit_address_does_not_infer_speech_from_intention(self):
+        from integrations.adventure_offscreen import addressed_words
+        peers=("Mera","Oren")
+        self.assertEqual(addressed_words("SPEAK TO Mera: I object to your order.",peers),
+            {"recipient":"Mera","words":"I object to your order."})
+        for action in ("I speak to Mera: I object.","SPEAK TO Player: Stop.",
+                       "SPEAK TO Mera: ","SPEAK TO Mera: Yes.\nOren agrees.",
+                       "SPEAK TO Mera: "+("x"*501),"SPEAK TO Mera:No"):
+            self.assertIsNone(addressed_words(action,peers))
+
+    def test_directed_speech_requires_exact_current_native_receipt(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from integrations.adventure_political import local_report
+        data=json.dumps({"address":{"recipient":"Mera","words":"The king has fled."}})
+        e={"kind":"offscreen_address","actor":"Tarin","location_id":"watch_house",
+           "text":data,"clock":"Day 1 08:00","tick":3}
+        w=SimpleNamespace(get_narrative_log=lambda:[e],tick=3,format_clock=lambda:"Day 1 08:00")
+        with patch("integrations.adventure_offscreen.local_interlocutors",return_value=("Mera",)):
+            target,text=local_report(w,"Tarin",data,"watch_house")
+            self.assertEqual(target,"Mera")
+            self.assertIn("The king has fled.",text)
+            self.assertIn("not verification",text)
+            e["tick"]=2
+            self.assertIsNone(local_report(w,"Tarin",data,"watch_house"))
+            e["tick"]=3;e["actor"]="Oren"
+            self.assertIsNone(local_report(w,"Tarin",data,"watch_house"))
+        with patch("integrations.adventure_offscreen.local_interlocutors",return_value=()):
+            self.assertIsNone(local_report(w,"Tarin",data,"watch_house"))
+
+
 if __name__=="__main__":
     unittest.main()
