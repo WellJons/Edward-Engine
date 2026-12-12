@@ -266,13 +266,13 @@ def main():
             if critic is not None:
                 print("Local critic worker enabled; trusted quality approval still required.",flush=True)
                 if a.auto_repair:print("Synthetic Astra repair enabled; may consume provider credits.",flush=True)
-                children.append(subprocess.Popen(critic,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia")))))
+                children.append(subprocess.Popen(critic,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))))
             if planner is not None:
                 print("Local planner enabled; validated plans auto-queue for critic." if a.auto_plan else "Local planner enabled; proposals require trusted acceptance.",flush=True)
-                children.append(subprocess.Popen(planner,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia")))))
+                children.append(subprocess.Popen(planner,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))))
             if world_critic is not None:
                 print("World critic enabled; trusted world approval still required.",flush=True)
-                children.append(subprocess.Popen(world_critic,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia")))))
+                children.append(subprocess.Popen(world_critic,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))))
             if delegated is not None:
                 print("Independent delegated final review enabled for synthetic publication only; trusted world approval still required.",flush=True)
                 children.append(subprocess.Popen(delegated,cwd=ROOT,env=worker_env(ROOT)))
