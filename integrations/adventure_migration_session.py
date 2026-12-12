@@ -26,7 +26,7 @@ def review_resume(plan,*,observation,inventory,status,evidence,reviewer,scope,in
     return _seal(packet)
 
 def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope,
-                   macro_attachment=None,encounter=None,notion_profiles=None,astra_director=None):
+                   macro_attachment=None,encounter=None,notion_profiles=None,astra_director=None,notion_memory=None):
     """Build original human/GM/NPC agents using only reviewed local seed data.
 
     The caller supplies a trusted offline fixture or explicitly selects the shared Astra director. A zero relative
@@ -50,10 +50,14 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
         if (model is not None or not isinstance(astra_director,dict)
             or set(astra_director)!={"bridge","request","allow_shared_director"}
             or astra_director["allow_shared_director"] is not True
-            or encounter is None or notion_profiles is None):
+            or encounter is None or notion_profiles is None or notion_memory is None):
             raise ValueError("Astra-only restored rehearsal requires explicit director, Notion profiles and encounter")
+        from local_web import canon_memory
+        canon_memory.validate(notion_memory)
+        if notion_profiles["packet"]["notion_snapshot"]!=notion_memory["hash"]:
+            raise ValueError("Astra director requires the matching automatic Notion cache")
         from providers.astra.native_model import profile,make_model
-        director_profile=profile(astra_director["bridge"])|{"scope":"story-director"}
+        director_profile=profile(astra_director["bridge"])|{"scope":"story-director","notion_snapshot":notion_memory["hash"]}
         model=make_model(astra_director["bridge"],astra_director["request"],scope="story-director",allow_shared_director=True)
     p=plan["packet"]
     if plan!=prepare_plan(capture,identities,geography,routes,physical,
@@ -141,7 +145,7 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
             sim._edward_reviewed_observations=ReviewedObservations(sim,policy,scope=scope)
             sim._edward_encounter_origin=encounter["binding"]["hash"]
             if astra_director is not None:
-                _bind_astra_context(sim,model,plan,policy,notion_profiles)
+                _bind_astra_context(sim,model,plan,policy,notion_profiles,notion_memory)
         if macro_attachment is not None:
             from integrations.canon_migration_economy import attachment_options
             from integrations.adventure_macro import MacroBinding
@@ -216,7 +220,7 @@ def snapshot_local(session,*,scope):
         return {"packet":payload,"hash":_digest(payload)}
 
 def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope,
-                  macro_attachment=None,encounter=None,notion_profiles=None,astra_director=None):
+                  macro_attachment=None,encounter=None,notion_profiles=None,astra_director=None,notion_memory=None):
     """Fresh local native restore; no macro-world invented for missing data."""
     from integrations.adventure_checkpoint import _digest,_json,verify_native_roster
     from integrations.adventure_resources import ResourceBinding
@@ -239,7 +243,7 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
         raise ValueError("Restore requires the original director mode")
     if astra_director is not None:
         from providers.astra.native_model import profile
-        if p["astra_director_profile"]!=profile(astra_director["bridge"])|{"scope":"story-director"}:
+        if notion_memory is None or p["astra_director_profile"]!=(profile(astra_director["bridge"])|{"scope":"story-director","notion_snapshot":notion_memory["hash"]}):
             raise ValueError("Saved Astra director bridge differs")
     macro_options=None
     if ("macro" in p)!=("macro_attachment" in p) or ("macro" in p)!=(macro_attachment is not None):
@@ -255,7 +259,7 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
     if encounter is not None and p["encounter"]!=encounter["binding"]["hash"]:
         raise ValueError("Saved encounter differs from reviewed source")
     sim,res,guard=open_rehearsal(capture,identities,geography,routes,physical,plan,resume,
-        input_reader=input_reader,model=model,scope=scope,encounter=encounter,notion_profiles=notion_profiles,astra_director=astra_director)
+        input_reader=input_reader,model=model,scope=scope,encounter=encounter,notion_profiles=notion_profiles,astra_director=astra_director,notion_memory=notion_memory)
     attached=[]
     try:
         guard.close()
@@ -361,7 +365,7 @@ def sync_local_macro(session,*,scope):
     return macro.sync()
 
 
-def _bind_astra_context(sim,model,plan,policy,profiles):
+def _bind_astra_context(sim,model,plan,policy,profiles,memory):
     """Director-only factual context from the exact migrated Notion cards.
 
     No raw archive, credentials, or DB connection. Actual NPC decision
@@ -385,12 +389,27 @@ def _bind_astra_context(sim,model,plan,policy,profiles):
             "comprehension":a["comprehension"],"speech_mode":a["speech_mode"],
             "translation_sources":[b["native_name"] for b in actors if b["actor"] in a["translation_sources"]],
             "source":row["notion_page_id"],"version":row["notion_source_version"],"facts":fields})
+    # The current scene body is already in the automatic Notion cache.
+    # Keep whole recent blocks, never scrape the entire archive on each call.
+    scene=memory["packet"]["story"]["packet"]["current_scene"]
+    if scene["properties"].get("Конечная секунда")!=p["boundary"]["endpoint"]:
+        raise ValueError("Director scene differs from the recovered boundary")
+    def texts(blocks):
+        for b in blocks:
+            if b["text"].strip():yield b["text"]
+            yield from texts(b.get("children",[]))
+    recent=[];remaining=3600
+    for t in reversed(list(texts(scene["blocks"]))):
+        if len(t)>remaining:break
+        recent.append(t);remaining-=len(t)+1
+    recent.reverse()
     def context(actor):
         result=foreground_context(sim,actor=actor)
         result["inventory_complete"]=sim._edward_inventory_complete
         if not sim._edward_inventory_complete and "player_inventory" in result:
             result["confirmed_inventory_items"]=result.pop("player_inventory")
         result["recovered_scene"]={"source_scene":p["boundary"]["source_scene"],
-            "endpoint":p["boundary"]["endpoint"],"local_perception":facts}
+            "endpoint":p["boundary"]["endpoint"],"local_perception":facts,
+            "prior_scene_excerpt":recent,"excerpt_is_historical":True}
         return result
     model.bind_foreground_context(context)
