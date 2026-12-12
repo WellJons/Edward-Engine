@@ -58,7 +58,9 @@ def _validate_combat_performance(draft,performance):
         if not _text(quote,12,1000) or quote in seen:
             raise ValueError("Battle exchange needs a distinct exact draft excerpt")
         pos=prose.find(quote)
-        if pos<0 or pos<=last:
+        if pos<0:
+            raise ValueError("Battle exchange must be an exact draft excerpt")
+        if pos<=last:
             raise ValueError("Battle exchanges must follow exact draft order")
         for field in ("cause","response","spatial_change"):
             if not _text(item[field],15,1200):
@@ -218,7 +220,7 @@ def review(context,brief,draft,*,direction,continuity,assessment,witness_perform
             or ref["excerpt"] not in blocks[ref["id"]]):
             raise ValueError("Assessment must cite exact draft evidence")
     if not isinstance(assessment,dict) or set(assessment)!=criteria:
-        raise ValueError("Every applicable saga quality criterion requires an explicit judgment")
+        raise ValueError("Every saga quality criterion that applies requires an explicit judgment")
     failed=[]
     for k,item in assessment.items():
         if (not isinstance(item,dict) or set(item)!={"verdict","reason","evidence"}
