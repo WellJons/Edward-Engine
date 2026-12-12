@@ -100,6 +100,24 @@ class NotionCanonReaderTests(unittest.TestCase):
     def reader(self,**limits):
         return NotionCanonReader(self.http,**limits)
 
+    def test_versioned_source_cache_refreshes_metadata_and_changed_body(self):
+        cached=self.reader().read_page(P1)
+        self.http.calls.clear()
+        r=self.reader()
+        r.reuse_versioned_pages([cached])
+        self.assertEqual(r.read_page(P1),cached)
+        self.assertEqual(self.http.calls,[("GET",f"/pages/{P1}")])
+        self.http.pages[P1]["last_edited_time"]="2026-12-12T10:00:00.000Z"
+        self.http.blocks[(P1,None)]={"results":[block(S1,"paragraph","Changed source")],"has_more":False}
+        r=self.reader();r.reuse_versioned_pages([cached])
+        changed=r.read_page(P1)
+        self.assertEqual(changed["blocks"][0]["text"],"Changed source")
+        self.assertNotEqual(changed["source_hash"],cached["source_hash"])
+        self.http.calls.clear()
+        r=self.reader();r.reuse_versioned_pages([changed],always_fresh=(P1,))
+        self.assertEqual(r.read_page(P1),changed)
+        self.assertIn(("GET",f"/blocks/{P1}/children?page_size=100"),self.http.calls)
+
     def test_story_context_loads_scene_relations_in_canonical_order(self):
         result=self.reader().read_story_context(current_point_id=POINT,current_scene_id=SCENE)
         p=result["packet"]
