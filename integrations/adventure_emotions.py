@@ -180,7 +180,7 @@ EMOTIONAL_KEYS=("RelevantMemories","WorkingMemory","EmotionalExperience",
 def make_emotional_adventure(*, model, player_act_component, bible, scope,
                               embedder=None, player_name="Diagnostic traveler",
                               max_hot_npcs=2,max_warm_npcs=1,physical_context=False,
-                              reviewed_resume_observation=None,reviewed_resume_status=None):
+                              reviewed_resume_observation=None,reviewed_resume_status=None,batched_emotions=False):
     """Build a fresh synthetic simulation; use the same factory on restore.
 
     This pinned Adventure version has extra_components on NpcEntity but
@@ -202,6 +202,57 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
     from examples.concordia_island.sim.periodic_working_memory import PeriodicWorkingMemory
     embedder=embedder or adventure_prefab.default_embedder
     observation_key=components.observation.DEFAULT_OBSERVATION_COMPONENT_KEY
+
+
+    class BatchedExperience(emotions.EmotionalExperience):
+        """One inference for emotion and expression, same native state schema."""
+        def _generate_experience(self):
+            import json
+            entity=self.get_entity()
+            relevant=entity.get_component(self._relevant_memories_component_key).get_pre_act_value()
+            observations=entity.get_component(self._observation_component_key).get_pre_act_value()
+            keys=("facial_expression","prosody","posture","gestures","other_cues")
+            prompt=("Определи эмоциональную реакцию только этого персонажа на его собственные "
+                "наблюдения и память. Не придумывай события или чужие мысли. Учитывай его характер, "
+                "вид и физическое состояние. Выражение — возможная манера, а не уже совершённое действие. "
+                "Верни только JSON: {\"experience\":\"I am feeling ...\", \"expression\":\"краткая "
+                "внешняя манера\", \"modalities\":{\"facial_expression\":\"...\",\"prosody\":\"...\","
+                "\"posture\":\"...\",\"gestures\":\"...\",\"other_cues\":\"...\"}}. "
+                "Если признак не установлен, укажи Not specified. "
+                "Персонаж: "+self._agent_name+"\nЛичная память:\n"+relevant+
+                "\nНаблюдения:\n"+observations+"\nПредыдущие эмоции:\n"+
+                "\n".join(self._emotion_history or []))
+            raw=self._model.sample_text(prompt,max_tokens=650,terminators=()).strip()
+            if raw.startswith("\x60\x60\x60json"):raw=raw[7:].strip()
+            if raw.endswith("\x60\x60\x60"):raw=raw[:-3].strip()
+            try:result=json.loads(raw)
+            except ValueError:result={}
+            if not isinstance(result,dict):result={}
+            experience=result.get("experience")
+            if not isinstance(experience,str) or not experience.strip():
+                experience=self._current_experience or "I am feeling uncertain about my current emotional state."
+            expression=result.get("expression")
+            if not isinstance(expression,str) or not expression.strip():
+                expression="No additional outward expression established."
+            modes=result.get("modalities")
+            if not isinstance(modes,dict):modes={}
+            self._batched_expression=(expression,{k:modes[k] if isinstance(modes.get(k),str) else "Not specified" for k in keys})
+            return experience
+
+    class BatchedExpression(emotions.EmotionalExpression):
+        def _make_pre_act_value(self):
+            # The cached pre-act method guarantees the experience belongs
+            # to this action cycle even when components execute concurrently.
+            experience=self.get_entity().get_component(self._emotional_experience_component_key)
+            experience.get_pre_act_value()
+            self._current_narrative_expression,modes=experience._batched_expression
+            self._expression_modalities=dict(modes)
+            self._logging_channel({"Key":self.get_pre_act_label(),
+                "Expression Narrative":self._current_narrative_expression,
+                "Expression Modalities":self._expression_modalities})
+            # A possible expression is not an observed action: do not
+            # write it as a new past event. Actual actions enter native memory.
+            return f"Expressing: {self._current_narrative_expression}"
 
     class PerceivedCueMemories(components.all_similar_memories.AllSimilarMemories):
         """Use native private associative retrieval on actual recent cues.
@@ -272,9 +323,9 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
                     "WorkingMemory":PeriodicWorkingMemory(
                         model=model,components=[observation_key,"RelevantMemories"],
                         num_memories_to_retrieve=20,update_interval_ticks=4),
-                    "EmotionalExperience":emotions.EmotionalExperience(
+                    "EmotionalExperience":(BatchedExperience if batched_emotions else emotions.EmotionalExperience)(
                         model=model,agent_name=record.name,emotion_history_length=8),
-                    "EmotionalExpression":emotions.EmotionalExpression(
+                    "EmotionalExpression":(BatchedExpression if batched_emotions else emotions.EmotionalExpression)(
                         model=model,agent_name=record.name),
                     # DailySelfPerception parses a fixed modern calendar.
                     # Use the original generic SelfPerception instead; the
