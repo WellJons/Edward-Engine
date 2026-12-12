@@ -87,6 +87,27 @@ def _page_references(page):
     return refs
 
 
+ACTIVE_POINT_PREFIX="ЕДИНСТВЕННАЯ ДЕЙСТВУЮЩАЯ ТОЧКА (движок):"
+LEGACY_POINT_PREFIX="Единственная действующая сцена:"
+
+
+def active_point_block(page):
+    """Identify the explicit current-scene paragraph, not a historical mention."""
+    blocks=[b for b in page["blocks"] if b["type"]=="paragraph"]
+    managed=[b for b in blocks if b["text"].startswith(ACTIVE_POINT_PREFIX)]
+    legacy=[b for b in blocks if b["text"].startswith(LEGACY_POINT_PREFIX)]
+    selected=managed or legacy
+    if not selected:return None
+    if len(selected)!=1 or len(selected[0]["mentions"])!=1 or selected[0].get("has_children"):
+        raise ArchiveError("Ambiguous active scene pointer")
+    return selected[0]
+
+
+def active_point_references(page):
+    block=active_point_block(page)
+    return set(block["mentions"]) if block else _page_references(page)
+
+
 def _summary_page(page):
     return {
         "id": page["id"],
@@ -400,7 +421,7 @@ class NotionCanonReader:
             raise ValueError("Invalid relation-first story context request")
         point = self.read_page(current_point_id)
         scene = self.read_page(current_scene_id)
-        if scene["id"] not in _page_references(point):
+        if scene["id"] not in active_point_references(point):
             raise ArchiveError("Current point does not reference the configured current scene")
         scene_status = scene["properties"].get("Статус")
         if scene_status is not None and scene_status != "Текущая":
