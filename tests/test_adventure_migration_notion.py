@@ -7,6 +7,13 @@ from integrations.adventure_migration_assembly import assemble
 
 
 class NotionNativeAssemblyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import examples.adventure.world_ledger
+        except ModuleNotFoundError as exc:
+            raise unittest.SkipTest("Optional Concordia Adventure stack is installed by the native foundation workflow") from exc
+
     def test_exact_notion_profile_receipt_seeds_original_native_npc_fields(self):
         args,placements=fixture_inputs(notion_boundary=True)
         capture,identities,geography,routes,physical=args
