@@ -335,7 +335,9 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
             # Existing local journal, not a new perception system. Synthetic
             # co-location is a heuristic; do not assume hidden facts are known.
             latest=next((e for e in reversed(log) if e["kind"]=="player_action"),None)
-            if latest is not None and latest["location_id"]==loc:
+            # Migrated scenes use the recipient-specific reviewed queue.
+            # Never bypass it by copying the raw GM journal into an NPC prompt.
+            if inbox is None and latest is not None and latest["location_id"]==loc:
                 import json
                 recent=[{"kind":e["kind"],"actor":e["actor"],"text":e["text"]}
                         for e in log if e["id"]>latest["id"] and e["location_id"]==loc
