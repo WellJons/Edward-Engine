@@ -181,6 +181,38 @@ class NativeReviewedWorldPreludeTests(unittest.TestCase):
             follow[1]["requires_morale"]=["shaken"]
             self.assertTrue(battle_available(fw,follow,actor="Oren",location=loc))
             self.assertNotIn("diagnostic_clash",str(fw.get_rumors()))
+            # The next decision is an actual recovery event, not an
+            # automatic reset or a new independently simulated army.
+            from integrations.adventure_military import readiness_available
+            depot="field_depot"
+            fw.story.factions["ferrymen"].assets.append(depot)
+            stock=fresh[1].ledger
+            for resource,amount in (("food",5),("medicine",4),("equipment",3)):
+                stock.deposit("site:"+loc+":"+depot,resource,amount)
+            recovery={"formation":"river_guard","faction":"ferrymen","recovered":2,
+                "care_spent":{"food":2,"medicine":2},"supply_asset":depot,
+                "replenished":{"food":2,"medicine":2,"equipment":1},"morale":"rallying"}
+            self.assertFalse(readiness_available(fw,recovery,actor="Oren",location=loc))
+            advance_world_step(fresh[0],minutes=60,scope="synthetic")
+            self.assertTrue(readiness_available(fw,recovery,actor="Oren",location=loc))
+            recover=Storylet(id="diagnostic_clash_recover",trigger="warm",once=True,
+                tags=["edward-offscreen","edward-readiness"],beat="Use the local supplies and completed treatment to recover the formation.",
+                preconditions=[{"npc_present":"Oren"},{"location_is":loc},{"fact_is":[key,"resolved"]}],
+                effects=[{"set_fact":[key,"recovered"]},{"edward_readiness":recovery}])
+            fw.story.storylets[recover.id]=recover
+            model.choice="EXECUTE diagnostic_clash_recover"
+            advance_world_step(fresh[0],actor="Oren",scope="synthetic")
+            self.assertEqual("recovered",fw.to_dict()["world_facts"][key])
+            holder="site:"+loc+":formation_river_guard"
+            self.assertEqual(19,stock.stock(holder,"personnel_fit"))
+            self.assertEqual(1,stock.stock(holder,"personnel_wounded"))
+            self.assertEqual(9,stock.stock(holder,"equipment"))
+            self.assertEqual(3,stock.stock("site:"+loc+":"+depot,"food"))
+            self.assertEqual(2,stock.stock("site:"+loc+":"+depot,"medicine"))
+            self.assertEqual("rallying",json.loads(fw.to_dict()["world_facts"]["edward.military.condition.river_guard"])["morale"])
+            self.assertTrue(stock.is_conserved())
+            self.assertEqual(0,fresh[0].player_steps_completed)
+
         finally:
             if fresh:close(fresh)
             close(session)
