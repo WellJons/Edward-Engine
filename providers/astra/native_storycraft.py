@@ -144,7 +144,7 @@ def _visible_excerpt(text,terms,*,limit=700):
     return excerpt,{"start":start,"end":end,"original_length":len(text)},len(_cue_terms(excerpt)&terms)
 
 
-def encounter_sources(turns,*,viewer,location,participants,cue=""):
+def encounter_sources(turns,*,viewer,location,participants,cue="",actor_only=False):
     """Bounded player-visible causal context BEFORE native foreground resolution.
 
     Preserve earliest/latest actual encounters and reserve space for a cue-
@@ -167,7 +167,7 @@ def encounter_sources(turns,*,viewer,location,participants,cue=""):
         for e in old["consequences"]:
             if e["kind"]=="npc_resolution" and e["actor"] in names:
                 group=("actor",e["actor"])
-            elif e["location_id"]==location and e["kind"] in ("scene_resolution","arrival"):
+            elif not actor_only and e["location_id"]==location and e["kind"] in ("scene_resolution","arrival"):
                 group=("site",location)
             else:
                 continue
@@ -176,7 +176,7 @@ def encounter_sources(turns,*,viewer,location,participants,cue=""):
             # The player's previous attempt is not evidence that the NPC
             # heard it or that it succeeded. Keep the actual result distinct.
             attempt=({"id":a["id"],"text":a["text"],"source_hash":digest(a)}
-                     if a is not None and a["location_id"]==e["location_id"]
+                     if not actor_only and a is not None and a["location_id"]==e["location_id"]
                      and len(a["text"])<=350 else None)
             event={"id":e["id"],"kind":e["kind"],"actor":e["actor"],
                 "location_id":e["location_id"],"text":text,"source_hash":digest(e)}
