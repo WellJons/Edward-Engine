@@ -31,7 +31,7 @@ def read_config(archive):
     return config
 
 
-def prepare_resume(archive,target,*,reader,reviewer):
+def prepare_resume(archive,target,*,reader,reviewer,api_query=None):
     archive=Path(archive).resolve();target=Path(target).resolve()
     root=Path(__file__).resolve().parents[1]
     if archive.is_relative_to(root) or target.is_relative_to(root) or target.exists():
@@ -48,7 +48,11 @@ def prepare_resume(archive,target,*,reader,reviewer):
         scene["properties"].get("Статус")!="Текущая" or
         scene["properties"].get("Конечная секунда")!=boundary["endpoint"]):
         raise ValueError("Resume kit no longer matches the current Notion scene")
-    capture,p,links=capture_current(boundary,canon_world=canon_world)
+    if api_query is None:
+        capture,p,links=capture_current(boundary,canon_world=canon_world)
+    else:
+        from integrations.postgres_migration_api import capture_api
+        capture,p,links=capture_api(api_query,expected=boundary,canon_world=canon_world)
     if p["boundary"]!=boundary:
         raise ValueError("Captured database differs from private resume kit")
     target.mkdir(mode=0o700,parents=True,exist_ok=False)
@@ -70,10 +74,16 @@ def main():
     p.add_argument("--kit",required=True,type=Path)
     p.add_argument("--out",required=True,type=Path)
     p.add_argument("--reviewer",default="Existing reviewed source kit; local preparation")
+    p.add_argument("--supabase-project",help="Use read-only Management API instead of PostgreSQL password")
     a=p.parse_args()
     token=os.environ.get("EDWARD_NOTION_TOKEN") or getpass.getpass("Notion integration token (local): ")
     if not token:p.error("Notion token required")
-    result=prepare_resume(a.kit,a.out,reader=NotionCanonReader.from_token(token),reviewer=a.reviewer)
+    api_query=None
+    if a.supabase_project:
+        from integrations.postgres_migration_api import management_query
+        access=os.environ.get("SUPABASE_ACCESS_TOKEN") or getpass.getpass("Supabase access token (local, read only): ")
+        api_query=management_query(a.supabase_project,access)
+    result=prepare_resume(a.kit,a.out,reader=NotionCanonReader.from_token(token),reviewer=a.reviewer,api_query=api_query)
     print(json.dumps(result,ensure_ascii=False))
 
 
