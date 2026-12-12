@@ -40,7 +40,7 @@ def rank_candidates(rows, *, limit=3):
         not x["local_salient"], x["last_active_tick"],
         x["tier"]!="hot", x["actor"]))
     ordered=[]
-    # One personally salient local actor gets the first chance to react.
+    # The least-recently-active personally salient local actor gets the first chance to react.
     # If other WARM citizens are active, reserve the next slot for the
     # least-recently-active remote actor. A crowded local scene must not
     # monopolize every autonomous continuation indefinitely.

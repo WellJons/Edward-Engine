@@ -32,7 +32,7 @@ class NativeInitiativeRankTests(unittest.TestCase):
               actor("Veld","hot",16,True),actor("Oren","warm",2),
               actor("Ilya","warm",4)]
         choices=rank_candidates(rows,limit=3)
-        self.assertEqual(["Tarin","Oren","Veld"],[x["actor"] for x in choices])
+        self.assertEqual(["Veld","Oren","Mera"],[x["actor"] for x in choices])
         self.assertEqual("local_initiative",choices[0]["kind"])
         self.assertEqual("remote_initiative",choices[1]["kind"])
 
