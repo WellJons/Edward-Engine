@@ -303,6 +303,45 @@ def complete_remote_story_step(session,*,base_world=None,profile):
     return True
 
 
+def local_addressed(sim):
+    """Existing native directed encounter flag, not a new conversation tracker."""
+    from integrations.adventure_physical import deceased
+    w=sim.ledger
+    return {r.name for r in w.npcs_at_location(w.player_location_id)
+        if r.tier.value=="hot" and getattr(r,"directly_addressed",False)
+        and sim.roster.get_live_entity(r.name) is not None and not deceased(w,r.name)}
+
+
+def complete_npc_exchange(sim,*,actor,previous_addresses,after_id):
+    """One real response to a newly directed native local NPC exchange.
+
+    Only used during an explicitly requested world continuation. Existing
+    pending actors from an earlier player question are not evidence of a
+    new exchange. No recursive chain and no invented player input.
+    """
+    from integrations.adventure_turn_review import advance_world_step
+    from integrations.adventure_physical import deceased
+    w=sim.ledger
+    if deceased(w,w.player_name):return False
+    current=local_addressed(sim)-set(previous_addresses)-{actor}
+    if not current:return False
+    # The current speaker must actually have completed a local action.
+    events=[e for e in w.get_narrative_log() if e["id"]>after_id
+        and e["location_id"]==w.player_location_id and e["kind"]=="npc_resolution"]
+    if not any(e["actor"]==actor for e in events):return False
+    current-={e["actor"] for e in events}
+    # A pending physical player reaction takes precedence.
+    binding=getattr(w,"_edward_route_binding",None)
+    physical=getattr(binding,"physical",None)
+    if physical is not None and any(a.target==w.player_name and a.minute==w.clock_minutes
+        and a.id not in physical._reactions for a in physical._attempts.values()):
+        return False
+    if not current:return False
+    target=min(current,key=lambda name:(w.get_npc(name).last_active_tick,name))
+    advance_world_step(sim,actor=target,story_initiative=True,scope="synthetic")
+    return True
+
+
 def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None,arc_anchors=()):
     """Explicit local world step, no dummy player action and no new engine.
 
@@ -337,10 +376,13 @@ def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None,arc
         from integrations.adventure_turn_review import next_local_initiative
         from integrations.adventure_military import prepare_selected_commander
         actor=next_local_initiative(sim,scope="synthetic")
+        before_addresses=local_addressed(sim)
+        last_id=max((e["id"] for e in w.get_narrative_log()),default=0)
         if prepare_selected_commander(session,actor):
             advance_world_step(sim,actor=actor,military_initiative=True,scope="synthetic")
         else:
-            advance_world_step(sim,local_initiative=True,story_initiative=True,scope="synthetic")
+            advance_world_step(sim,actor=actor,story_initiative=True,scope="synthetic")
+        complete_npc_exchange(sim,actor=actor,previous_addresses=before_addresses,after_id=last_id)
         from integrations.adventure_formation_travel import complete_due_offscreen_arrival
         complete_due_offscreen_arrival(session)
         world=snapshot(session)
