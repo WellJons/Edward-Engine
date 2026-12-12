@@ -88,6 +88,15 @@ class FastPlayTests(unittest.TestCase):
             astra.side_effect=ProviderError("failed")
             self.assertEqual(narrative_local(row,None,cfg),{"fixture":"source"})
 
+    def test_new_story_delivery_uses_exact_native_prose_without_model_rewrite(self):
+        row={"candidate":{},"approval":{"packet":{"evidence":EVIDENCE}}}
+        cfg={"astra_world":True,"astra_story_play":True,"story_delivery":"native",
+             "narrator":"astra","bridge":"bridge"}
+        with patch("integrations.adventure_narrative_context.export_context",return_value={}),patch("local_web.fast_play.exact_draft",return_value={"fixture":"source"}) as exact,patch("local_web.astra_narrator.draft_from_context") as astra:
+            self.assertEqual({"fixture":"source"},narrative_local(row,None,cfg))
+            exact.assert_called_once_with({})
+            astra.assert_not_called()
+
     def test_story_prose_receipt_preserves_native_action_and_npc_text(self):
         from copy import deepcopy
         from core.turns import digest
