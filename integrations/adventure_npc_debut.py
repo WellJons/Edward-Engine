@@ -49,7 +49,7 @@ def validate_profile(profile):
     return copy.deepcopy(profile)
 
 
-def apply_debut(sim, *, source_id, source_hash, profile, reviewer, scope):
+def apply_debut(sim, *, source_id, source_hash, profile, reviewer, scope, shared_local=False):
     """Reuse the original native roster creation on an already live fork.
 
     This is still a synthetic character origin, never an actual public
@@ -109,7 +109,7 @@ def apply_debut(sim, *, source_id, source_hash, profile, reviewer, scope):
         receipt = {"source_id": source_id, "source_hash": source_hash,
             "name": name, "location_id": npc["location_id"],
             "profile_hash": digest(npc), "minute": w.clock_minutes,
-            "reviewer": reviewer, "status": "reviewed_new_individual"}
+            "reviewer": reviewer, "status": "generated_local_individual" if shared_local else "reviewed_new_individual"}
         w.set_world_fact(marker, digest(receipt))
         # Private metadata: no instant player exposition or invented scene.
         w.append_narrative_entry(kind="npc_debut_review", actor=name,
