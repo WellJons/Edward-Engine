@@ -144,6 +144,47 @@ class AstraNativeTests(unittest.TestCase):
         self.assertEqual("native",cfg["story_delivery"])
         self.assertNotIn("story_context_version",policy(python="python",bridge="bridge",astra_world=True))
 
+    def test_long_earlier_encounter_recalled_by_current_cue_without_invented_summary(self):
+        from core.turns import digest
+        from providers.astra.native_storycraft import encounter_sources
+        def turn(revision,text,actor="Mera",viewer="Traveler"):
+            def event(i,kind,name,value):
+                return {"id":i,"kind":kind,"actor":name,"location_id":"gate",
+                    "clock":"Day 1","tick":revision,"text":value}
+            p={"scope":"synthetic","run_id":"integration-test-recall","viewer":viewer,
+                "minute":revision,"revision":revision,
+                "action":event(revision*2-1,"player_action",viewer,"Поговорить."),
+                "consequences":[event(revision*2,"npc_resolution",actor,text)]}
+            return {"packet":p,"hash":digest(p)}
+        original=("Старый двор. "*90)+"\n\n— Обещаю вернуть серебряный медальон.\n\n"+("Потом шёл разговор. "*90)
+        history=[turn(1,"Первая встреча."),turn(2,original),
+            *[turn(i,"Обычный разговор.") for i in range(3,10)],
+            turn(10,"Личный секрет другого NPC.","Other")]
+        selected=encounter_sources(history,viewer="Traveler",location="gate",participants=["Mera"],
+            cue="Эд спрашивает про серебряный медальон.")
+        ids={x["event"]["id"] for x in selected}
+        self.assertTrue({2,4,18}<=ids)
+        self.assertNotIn(20,ids)
+        recalled=next(x["event"] for x in selected if x["event"]["id"]==4)
+        span=recalled["excerpt"]
+        self.assertEqual(original[span["start"]:span["end"]],recalled["text"])
+        self.assertIn("Обещаю вернуть серебряный медальон",recalled["text"])
+        self.assertEqual(digest(history[1]["packet"]["consequences"][0]),recalled["source_hash"])
+        self.assertLessEqual(len(json.dumps(selected,ensure_ascii=False,separators=(",",":"))),3600)
+        with self.assertRaises(ValueError):
+            encounter_sources([turn(1,"Other viewpoint.",viewer="Other")],viewer="Traveler",location="gate",participants=["Mera"])
+
+    def test_personal_turning_points_keep_old_relevant_and_new_without_other_memories(self):
+        from unittest.mock import Mock
+        from integrations.adventure_emotions import select_turning_points,SALIENT_TAG
+        prefix="[observation] "+SALIENT_TAG+" "
+        retained=[prefix+str(i) for i in range(12)]
+        memory=Mock()
+        memory.scan.side_effect=lambda predicate:[x for x in retained+["unrelated","other "+SALIENT_TAG] if predicate(x)]
+        selected=select_turning_points(memory,"[observation] ",["unrelated",retained[4]])
+        self.assertEqual([retained[11],retained[4],retained[0]],selected)
+        memory.retrieve_associative.assert_not_called()
+
     def test_native_battle_craft_is_in_existing_resolver_not_additional_call(self):
         p="You are the Game Master of a living, consequence-driven interactive world.\nPutative Action by Traveler: strike"
         result=guarded_resolver_prompt(p)
