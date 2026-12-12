@@ -120,6 +120,16 @@ class AstraNativeTests(unittest.TestCase):
         self.assertIn("Do not turn combat into negotiations",local_performance_direction(initiative=False))
         self.assertIn("blank line",local_performance_direction(initiative=True))
 
+    def test_npc_resolver_does_not_inherit_player_route_or_forbid_npc_speech(self):
+        p="You are the Game Master of a living, consequence-driven interactive world.\nPutative Action by Mera: counter"
+        result=guarded_resolver_prompt(p,foreground={"actor_is_player":False,"acting_actor":"Mera",
+            "acting_capability":"ward","approved_route":{"destination":"other","minimum_minutes":15}})
+        self.assertIn("This is an NPC turn",result)
+        self.assertIn("do not turn every hostile action into a polite warning",result)
+        self.assertIn("no trusted route authorization",result)
+        self.assertNotIn("On the player turn, do not invent NPC spoken dialogue",result)
+        self.assertNotIn("set move_to exactly",result)
+
     def test_autonomous_craft_is_not_a_replayed_player_action(self):
         from integrations.adventure_turn_review import local_performance_direction
         initiative=local_performance_direction(initiative=True)
