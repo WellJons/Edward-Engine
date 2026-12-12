@@ -47,6 +47,7 @@ def propose_local(row,base,config,*,timeout=300,preparation=None):
             request["astra_request"]=row["request_id"]
             if config.get("story_context_version") in (1,2):request["story_context_version"]=config["story_context_version"]
             if config.get("style_profile") is not None:request["style_profile"]=config["style_profile"]
+            if config.get("arc_anchors"):request["arc_anchors"]=config["arc_anchors"]
         if config.get("astra_story_play") and action is not None:
             from local_web.story_routes import resolve
             route=resolve(base,action)
@@ -114,6 +115,14 @@ def step(store,config,*,timeout=300):
     elif row["policy"] is None and config.get("astra_story_play"):
         profile=store.story_style_profile()
         if profile is not None:config=config|{"style_profile":profile}
+    if row["policy"] is not None and "arc_anchors" in row["policy"]:
+        from providers.astra.native_storycraft import checked_anchor_refs
+        config=config|{"arc_anchors":checked_anchor_refs(row["policy"]["arc_anchors"])}
+    elif row["policy"] is None and config.get("astra_story_play"):
+        refs=store.story_arc_anchors()
+        if refs:
+            from providers.astra.native_storycraft import checked_anchor_refs
+            config=config|{"arc_anchors":checked_anchor_refs(refs)}
     if row["policy"] is not None and row["policy"]!=config:
         # Resume older pending jobs with their original prompt version.
         # All other model/bridge/interpreter settings must still match.
