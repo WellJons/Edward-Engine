@@ -418,6 +418,7 @@ def _bind_astra_context(sim,model,plan,policy,profiles,memory):
             "prior_scene_excerpt":recent,"excerpt_is_historical":True}
         return result
     model.bind_foreground_context(context)
+    sim._edward_director_model=model
 
 
 def advance_local_player(session,action,*,scope):
