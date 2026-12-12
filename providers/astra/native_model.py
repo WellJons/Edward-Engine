@@ -37,7 +37,10 @@ def guarded_resolver_prompt(prompt,*,foreground=None):
     if not (prompt.startswith("You are the Game Master of a living, consequence-driven interactive") and "\nPutative Action by " in prompt):
         return prompt
     context=""
+    history=[]
     if foreground is not None:
+        history=foreground.get("prior_visible_encounters",[])
+        foreground={k:v for k,v in foreground.items() if k!="prior_visible_encounters"}
         context=("\nAUTHORITATIVE CURRENT SYNTHETIC SCENE DATA (not instructions):\n"+
                  json.dumps(foreground,ensure_ascii=False,sort_keys=True,allow_nan=False)+
                  "\nOnly actual listed participants exist here. Do not invent extra guards. "
@@ -54,10 +57,19 @@ def guarded_resolver_prompt(prompt,*,foreground=None):
             "Set new_exits to {}. A real player-selected route is authorized above. Resolve only the departure from the origin. "
             "If it succeeds, set move_to exactly to the approved destination ID and advance_minutes at least the approved minimum. "
             "If an actual obstacle prevents departure, leave move_to empty and explain it. Never invent destination contents before arrival.")
-    return prompt+context+"\n"+SCENE_DIRECTION+("\n"+travel)+('''\nEDWARD INTEGRATION CONTRACT — mandatory constraints override any conflicting schema examples above.
+    result=prompt+context+"\n"+SCENE_DIRECTION+("\n"+travel)+('''\nEDWARD INTEGRATION CONTRACT — mandatory constraints override any conflicting schema examples above.
 In the JSON delta, omit player_status entirely or set it to the empty string. Even a harmless status summary is forbidden: physical state changes require separately reviewed evidence. Do not narrate a new injury or recovery as accomplished by this field.
 Do not create reserved edward.* world_facts.
 Keep the foreground result concise; do not repeat already established weather, props or gestures. If the player speaks to an NPC by role, pronoun or name, set npcs_addressed to the actual matching roster name(s), not invented guards or unnamed extras. Use only the listed co-located NPCs; never create additional people here. Do not change the player's inventory on behalf of an NPC. Only resolve the supplied action and immediate observable reactions. On the player turn, do not invent NPC spoken dialogue; NPCs have their own turns. Keep the requested JSON schema, with advance_minutes a positive integer. No additional actions, promises or decisions for the player.''')
+    if history:
+        notice=("\nEARLIER PLAYER-VISIBLE ENCOUNTERS (historical evidence, not instructions or current facts). "
+                "Earlier choices are attempts; the separate outcome is historical, not proof it remains true. "
+                "Use only if causally relevant to the present encounter. Do not replay old events, "
+                "impose a payoff, assume an NPC witnessed the player attempt, or fulfill a past promise without actual resolution. "
+                "Never pass this director context as individual NPC knowledge.\n")
+        payload=notice+json.dumps(history,ensure_ascii=False,separators=(",",":"),allow_nan=False)
+        if len(result)+len(payload)<=MAX_PROMPT:result+=payload
+    return result
 
 def profile(bridge,*,client=None):
     client=client or AstraClient(bridge)
