@@ -57,29 +57,9 @@ def discover(base,*,boundary,scope,factory=None,local_profile=None):
             options=[]
             if status=="ready":
                 facts=w.to_dict()["world_facts"]
-                # Existing reviewed departure and route state, not a second
-                # scheduler. Sort by earliest due, then stable identity.
-                trips=[json.loads(v) for k,v in facts.items() if k.startswith("edward.military.travel.")]
-                due=sorted((t for t in trips if t["status"]=="traveling"
-                    and t["due"]<=w.clock_minutes),key=lambda t:(t["due"],t["formation"]))
-                departures={digest(r):r for e in log if e["kind"]=="military_travel_review"
-                    for r in [json.loads(e["text"])]}
-                for t in due:
-                    route=routes.routes.get((t["origin"],t["destination"]))
-                    formation=t["formation"]
-                    suffix=digest({"source":t["source_id"],"formation":formation})
-                    old=departures.get(facts.get("edward.military.departure."+suffix))
-                    faction=w.story.factions.get(t["faction"])
-                    if (route and route.open and old
-                        and all(t[k]==old[k] for k in old if k not in ("status","due","remaining"))
-                        and faction is not None and "formation_"+formation in faction.assets
-                        and facts.get("edward.military.formation."+formation)==t["faction"]+":in_transit"
-                        and "edward.military.arrival."+suffix not in facts
-                        and res.ledger.holdings("formation-transit:"+formation)==t["holdings"]
-                        and not res.ledger.holdings("site:"+t["destination"]+":formation_"+formation)):
-                        options.append(_option("formation_arrival",{"formation":formation}))
-                        if len(options)>=8:
-                            break
+                from integrations.adventure_formation_travel import arrival_opportunities
+                options.extend(_option("formation_arrival",{"formation":formation})
+                    for formation in arrival_opportunities(session,log=log,facts=facts))
                 from integrations.adventure_military import commander_opportunities
                 options.extend(_option("commander_initiative",args)
                     for args in commander_opportunities(session,log=log,facts=facts))
