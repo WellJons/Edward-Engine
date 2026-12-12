@@ -209,3 +209,15 @@ class NotionCanonReaderTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+    def test_auto_resume_uses_active_pointer_not_historical_mention(self):
+        from integrations.notion_canon_reader import ACTIVE_POINT_PREFIX
+        historic=page_mention("00000000-0000-4000-8000-000000000080",PREDS[0])
+        active=page_mention("00000000-0000-4000-8000-000000000081",SCENE)
+        active["paragraph"]["rich_text"].insert(0,{"type":"text","plain_text":ACTIVE_POINT_PREFIX+" "})
+        self.http.blocks[(POINT,None)]={"results":[historic,active],"has_more":False}
+        snapshot=self.reader().read_story_context(current_point_id=POINT)
+        self.assertEqual(snapshot["packet"]["current_scene"]["id"],SCENE)
+        with self.assertRaisesRegex(ArchiveError,"does not reference"):
+            self.reader().read_story_context(current_point_id=POINT,current_scene_id=PREDS[0])
