@@ -263,3 +263,29 @@ class CanonMemoryTests(unittest.TestCase):
         self.assertNotIn(future,ids)
         self.assertNotIn(unrelated,ids)
         self.assertTrue(any(x["id"]==older for x in result["excerpts"]))
+
+
+    def test_prepare_projection_derives_old_card_values_and_predecessor(self):
+        from integrations.notion_projection_plan import prepare_projection
+        from core.archive import DELTA_FIELDS
+        self.http.pages[SCENE]["properties"]["Порядок"]={"type":"number","number":294}
+        self.http.pages[P1]["properties"]["Эмоциональная память"]={"type":"rich_text",
+            "rich_text":[{"type":"text","plain_text":"Старая память.","text":{"content":"Старая память."}}]}
+        canon_memory.refresh(self.data,NotionCanonReader(self.http),**PARAMS)
+        cached=canon_memory.load(self.data)
+        committed={"world":"fixture","receipt":"r","previous_source":SCENE,"previous_scene":294,
+            "scene_number":295,"prose":"Сцена.","endpoint":"Ожидание ответа.","event_ids":[1]}
+        authored={"title":"Продолжение","world_date":"Утро","location":"Тыл",
+            "relations":{"actors":[P1],"places":[WORLD],"threads":[THREAD],"arcs":[ARC],"predecessors":[]},
+            "deltas":{k:[] for k in DELTA_FIELDS},
+            "card_changes":[{"group":"actors","page":P1,"fields":{"Эмоциональная память":"Старая память. Новый разговор."}}]}
+        before=list(self.http.calls)
+        metadata,updates=prepare_projection(cached,committed,authored)
+        self.assertEqual(metadata["relations"]["predecessors"],[SCENE])
+        self.assertEqual(updates[0]["fields"]["Эмоциональная память"]["before"],"Старая память.")
+        self.assertEqual(updates[0]["fields"]["Эмоциональная память"]["after"],"Старая память. Новый разговор.")
+        self.assertEqual(before,self.http.calls)
+        with self.assertRaises(ArchiveError):
+            prepare_projection(cached,committed|{"previous_scene":293},authored)
+        with self.assertRaises(ArchiveError):
+            prepare_projection(cached,committed,authored|{"card_changes":[{"group":"actors","page":P2,"fields":{"Эмоциональная память":"Не относится к сцене."}}]})
