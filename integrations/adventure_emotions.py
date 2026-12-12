@@ -315,6 +315,7 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
 
         def combined(contexts,spec):
             npc._edward_inline_projection=None
+            npc._edward_scene_flow=None
             if spec.output_type not in entity_lib.FREE_ACTION_TYPES:
                 return original(contexts,spec)
             prompt=("EDWARD_NPC_COMBINED_ACTION\n"
@@ -326,6 +327,8 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
                 "Важный разговор развивай содержательно: ответ может состоять из нескольких реплик одного NPC, "
                 "с естественными паузами, поступками, конкретными сведениями, отношением и собственной инициативой. "
                 "Не своди ответ к одному жесту или обещанию ответить позже. Не растягивай его пустыми фразами. "
+                "Сам выбирай тон и направление разговора: можешь шутить, спорить, обратиться к другому NPC, "
+                "перебить, уйти от вопроса, сообщить важное или проявить заботу, если это следует из твоего характера. "
                 "Разделяй речь и действия пустыми строками; не говори за других персонажей. "
                 "Если вопрос адресован тебе, ответь, уклонись или откажись по личной причине. "
                 "Верни только JSON: {\"action\":\"поступок и произнесённые слова на естественном русском\","
@@ -353,7 +356,12 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
                     prompt+=("\nДополнительно необязательное поле edward_view: {\"public\":\"видимая Эду часть того же действия\",\"channel\":\"direct/nonverbal/untranslated\",\"recipients\":{\"ключ участника\":\"только его личное восприятие действия\", ...}}. "
                         "Не придумывай перевод или чужую реплику. Для непонятной Эду речи — только видимые движения и слышимые звуки без смысла. "
                         "Учитывай доступ и язык; для неизвестного восприятия используй null. Включи ключи всех получателей. "
-                        "Если не уверен, не добавляй edward_view. Твой канал для Эда: "+own["comprehension"]+
+                        "Если не уверен, не добавляй edward_view. "
+                        "Необязательное поле edward_flow: {\"next_actor\":\"ключ другого участника\" или null}. "
+                        "Добавляй ключ только если ты действительно обратился к нему, или его немедленная реакция "
+                        "естественно завершит этот обмен. Не назначай ему реакцию. Если Эду пора ответить, "
+                        "возникла непосредственная опасность или сцену пора закончить, используй null. "
+                        "Твой канал для Эда: "+own["comprehension"]+
                         "\nПубличные обозначения участников: "+json.dumps(public_cast,ensure_ascii=False))
             raw=model.sample_text(prompt,max_tokens=3200,terminators=()).strip()
             if raw.startswith("\x60\x60\x60json"):raw=raw[7:].strip()
@@ -397,6 +405,11 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
             if len(body.split())>=2:action=clean_npc_act_output(npc.name,action)
             if view_cast and isinstance(result.get("edward_view"),dict):
                 npc._edward_inline_projection={"action":action,"view":result["edward_view"],"cast":view_cast}
+            flow=result.get("edward_flow")
+            if isinstance(flow,dict) and isinstance(flow.get("next_actor"),str):
+                name=view_cast.get(flow["next_actor"])
+                if name and name not in (npc.name,sim.ledger.player_name):
+                    npc._edward_scene_flow={"next_actor":name,"action":action}
             act._logging_channel({"Summary":"Combined NPC action","Value":action})
             return action
 
