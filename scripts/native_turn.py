@@ -109,6 +109,15 @@ def restored_addressed_actor(text,actors,candidates):
     return found[0] if len(set(found))==1 else None
 
 
+def choose_scene_actor(flow,candidates):
+    """Optional director pacing: absent/invalid means use the native scheduler."""
+    if not isinstance(flow,dict) or "next_actor" not in flow:return False,None
+    name=flow["next_actor"]
+    if name is None:return True,None
+    if isinstance(name,str) and name in candidates:return True,name
+    return False,None
+
+
 def complete_local_response(sim):
     """One existing native NPC turn before returning control to the player.
 
@@ -137,6 +146,14 @@ def complete_local_response(sim):
         explicit=restored_addressed_actor(action["text"],policy["review"]["packet"]["actors"],
             {r.name for r in candidates})
         if explicit:addressed=[r for r in candidates if r.name==explicit]
+    if isinstance(policy,dict):
+        model=getattr(sim,"_edward_director_model",None)
+        flow=getattr(model,"scene_flow",None)
+        selected,name=choose_scene_actor(flow,{r.name for r in candidates})
+        if selected:
+            if name is None:return False
+            advance_world_step(sim,actor=name,scope="synthetic",foreground_response=True)
+            return True
     if answered and not addressed:
         return False
     if action.get("location_id",w.player_location_id)!=w.player_location_id:
