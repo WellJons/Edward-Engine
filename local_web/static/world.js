@@ -35,7 +35,7 @@ function scenePanel(){
   const p=channel==="chronicles"?worldRef:null;
   $("world-scene-title").textContent=p?fmt(p.scene.title):"Ожидание режиссёра";
   $("world-scene-meta").textContent=p?[p.scene.date,p.scene.place].filter(Boolean).join(" · ")||"Дата и место не установлены":"Нет проверенного среза мира.";
-  $("world-scene-description").textContent=p?fmt(p.scene.description):"Дата мира, место и видимые участники появятся после импорта.";
+  $("world-scene-description").textContent=p?(p.source==="Текущий тестовый мир Concordia"?(p.routes.length?"Известных открытых путей: "+p.routes.length+".":"Нет открытых путей из этой локации."):fmt(p.scene.description)):"Дата мира, место и видимые участники появятся после импорта.";
   $("world-scene-status").textContent=p?(p.scope==="fixture"?"Тестовые сведения":"Сверенный срез · не live"):"Канон не подключён";
   applyPreferences();
 }

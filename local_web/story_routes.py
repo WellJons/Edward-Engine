@@ -39,3 +39,33 @@ def resolve(base,action):
     match=[r for r in choices(base) if r["id"]==target]
     if len(match)!=1:raise ValueError("Этот путь сейчас недоступен")
     return match[0]
+
+
+def scene_reference(pair,turn,reference):
+    """Minimal current-player projection, NOT a global atlas or NPC dossier.
+
+    Only the settled location identity, native time, own carried objects,
+    and its already described exit names are exposed. A roster entry alone
+    does not establish that the hero knows someone's identity or motives.
+    """
+    from copy import deepcopy
+    from local_web.world import validate_world
+    w=pair["packet"]["world"]["packet"]
+    native=_native_ledger(w)
+    origin=native["player_location_id"]
+    node=native["locations"][origin]
+    result=deepcopy(reference)
+    result["source"]="Текущий тестовый мир Concordia"
+    result["reviewer"]="synthetic structural projection"
+    result["scene"].update(title="Текущая сцена",place=node["name"],
+        date=native["clock_formatted"])
+    # Do not publish the world node description: it may be omniscient.
+    result["hero"]["name"]="Эд (репетиция)"
+    result["hero"]["inventory"]=list(native["player_inventory"])
+    result["places"]=[{"id":origin,"name":node["name"],"description":None,"kind":"other"}]
+    for route in choices(pair):
+        result["places"].append({"id":route["id"],"name":route["name"],"description":None,"kind":"other"})
+        result["routes"].append({"from":origin,"to":route["id"],"label":str(route["minutes"])+" мин"})
+    # Preserve the existing publication schema, never publish a raw ledger.
+    validate_world(result)
+    return result

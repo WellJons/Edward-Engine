@@ -118,6 +118,19 @@ class AstraNativeTests(unittest.TestCase):
         self.assertIn("set move_to exactly to the approved destination",result)
         self.assertNotIn("no trusted route authorization",result)
 
+    def test_route_projection_does_not_expose_private_nodes_or_closed_edges(self):
+        from local_web.story_routes import choices
+        packet={"routes":[{"origin":"gate","destination":"house","minutes":15,"open":True},
+            {"origin":"gate","destination":"secret","minutes":5,"open":True},
+            {"origin":"gate","destination":"closed","minutes":3,"open":False},
+            {"origin":"remote","destination":"house","minutes":2,"open":True}]}
+        native={"player_location_id":"gate","locations":{"gate":{"exits":{"north":"house","west":"closed"}},
+            "house":{"name":"Watch House","description":"PRIVATE"},"secret":{"name":"SECRET"},
+            "closed":{"name":"Closed"}}}
+        with patch("local_web.story_routes.model_profile",return_value={"mode":"astra_shared_synthetic"}),patch("local_web.story_routes._native_ledger",return_value=native):
+            self.assertEqual(choices({"packet":{"world":{"packet":packet}}}),[
+                {"id":"house","name":"Watch House","minutes":15}])
+
     def test_budget_is_durable_and_retry_same_input_does_not_dispatch(self):
         with tempfile.TemporaryDirectory() as folder:
             c=FakeBridge(folder)

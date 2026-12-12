@@ -155,13 +155,22 @@ def exercise(folder,talemate):
             counts=AstraClient(bridge).world_progress(req)
             assert counts["submitted"]>0 and counts["complete"]==counts["submitted"],counts
         from integrations.adventure_turn_review import _native_ledger
+        ref=store.world_reference()["reference"]
+        assert ref["scene"]["place"]=="River Station"
+        assert "travel cloak" in ref["hero"]["inventory"]
+        assert not ref["people"] and not ref["scene"]["present"]
+        assert "REMOTE_PRIVATE_SESSION_478" not in json.dumps(ref)
         assert any(r["id"]=="watch_house" for r in store.story_routes())
+        try:store.send("chronicles",str(uuid.uuid4()),"Перейти: unknown")
+        except Conflict:pass
+        else:raise AssertionError("Unknown route accepted")
         before=store.native_base()
         fourth=turn(store,"Перейти: watch_house")
         after=Store(path).native_base()
         assert after["packet"]["turns"][:3]==before["packet"]["turns"]
         world=after["packet"]["world"]["packet"]
         assert _native_ledger(world)["player_location_id"]=="watch_house"
+        assert Store(path).world_reference()["reference"]["scene"]["place"]=="Watch House"
         assert world["minute"]-before["packet"]["world"]["packet"]["minute"]>=15
         assert any(e["kind"]=="arrival" and e["location_id"]=="watch_house" for e in after["packet"]["turns"][-1]["packet"]["consequences"])
         report=audit(path)

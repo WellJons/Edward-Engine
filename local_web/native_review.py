@@ -110,8 +110,12 @@ async def publish_exact(store,request,*,scene_factory,story_play=False):
     else:
         await restore_native_session(base,scene=scene,scope="synthetic")
     pair=archive_candidate(scene,row["candidate"],row["approval"],base=base,scope="synthetic")
+    reference=fixture_reference(turn)
+    if story_play:
+        from local_web.story_routes import scene_reference
+        reference=scene_reference(pair,turn,reference)
     bundle={"candidate":row["candidate"],"approval":row["approval"],"pair":pair,
-        "narrative":receipt,"reference":fixture_reference(turn)}
+        "narrative":receipt,"reference":reference}
     return store.native_publish(request,bundle)
 
 
