@@ -30,7 +30,8 @@ def story_predecessor(previous):
     p=validate_session(previous["pair"])
     if model_profile(p["world"]["packet"])["mode"]!="astra_shared_synthetic":
         raise Conflict("Автономное продолжение требует мира Astra")
-    if p["turns"][-1]["packet"].get("boundary")=="player_decision":
+    from integrations.adventure_story_combat import pending_counter
+    if pending_counter(p["world"]["packet"]) or p["turns"][-1]["packet"].get("boundary")=="player_decision":
         raise Conflict("Сейчас требуется решение Эда")
     return p
 
