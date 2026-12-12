@@ -127,9 +127,10 @@ def main():
     p.add_argument("--lan",action="store_true");p.add_argument("--port",type=int,default=8765)
     p.add_argument("--lan-pin",action="store_true",help="Explicit trusted home LAN: six-digit PIN")
     p.add_argument("--astra-fast-play",action="store_true",help="Synthetic only: publish native foreground text without manual or semantic review")
-    p.add_argument("--astra-story-play",action="store_true",help="Fast synthetic play with one visible-source Astra prose pass; no independent semantic review")
+    p.add_argument("--astra-story-play",action="store_true",help="Fast synthetic play with direct native prose; no independent semantic review")
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fixture",action="store_true");mode.add_argument("--model");mode.add_argument("--astra-world",action="store_true",help="Shared Astra native synthetic rehearsal, no local LLM")
+    mode.add_argument("--chronicles",action="store_true",help="Story-first preset: existing native world, memory, combat and direct publication, synthetic only")
     p.add_argument("--embedding-model");p.add_argument("--astra-bridge",type=Path)
     p.add_argument("--combat-catalog",type=Path,help="Local synthetic authored encounter catalog")
     p.add_argument("--critic-model",help="Optional installed local Ollama critic for strict quality rehearsal")
@@ -144,11 +145,15 @@ def main():
     p.add_argument("--final-review-model",help="Opt into automatic synthetic final publication only after a distinct second local critic passes")
     p.add_argument("--auto-world",action="store_true",help="Opt into bounded full-delta second model review after a manually approved baseline")
     a=p.parse_args()
+    if a.chronicles:
+        a.astra_world=True
+        a.astra_fast_play=True
+        a.astra_story_play=True
     if a.lan_pin and not a.lan:p.error("--lan-pin requires --lan")
     if a.astra_story_play and not a.astra_fast_play:p.error("--astra-story-play requires --astra-fast-play")
     if a.astra_fast_play and (not a.astra_world or a.quality or a.source_direction or a.world_model or a.planner_model or a.critic_model or a.final_review_model):p.error("Fast play is only for non-strict Astra synthetic rehearsal")
     if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
-    if a.astra_world and (not a.astra_bridge or a.embedding_model or a.planner_model or a.critic_model or a.world_model or a.final_review_model or a.history_embedding):p.error("Astra world rehearsal uses shared bridge only; trusted manual review, no local model roles")
+    if a.astra_world and (not a.astra_bridge or a.embedding_model or a.planner_model or a.critic_model or a.world_model or a.final_review_model or a.history_embedding):p.error("Astra world rehearsal uses shared bridge only; no local model roles")
     if a.astra_bridge and a.astra_bridge.resolve().is_relative_to(ROOT):p.error("Keep bridge outside checkout")
     if not a.concordia_python.is_file():p.error("Native Python interpreter not found")
     if a.talemate_python is not None and not a.talemate_python.is_file():p.error("Talemate Python interpreter not found")
