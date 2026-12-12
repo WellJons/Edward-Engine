@@ -7,6 +7,39 @@ import unittest
 @unittest.skipUnless(os.environ.get("EDWARD_REQUIRE_NATIVE_REMOTE")=="1",
                      "Requires pinned real Concordia Adventure fixture")
 class NativeReviewedWorldPreludeTests(unittest.TestCase):
+    def test_story_prelude_executes_real_eligible_warm_actor_on_native_checkpoint(self):
+        from unittest.mock import patch
+        from examples.adventure.world_ledger import NpcTier
+        from scripts.native_session_rehearsal import initial,snapshot,close
+        from scripts.native_turn import complete_remote_story_step
+        from integrations.adventure_world_initiative import opportunities
+        from integrations.adventure_turn_review import stage_autonomous
+        session=initial([])
+        try:
+            sim=session[0];w=sim.ledger
+            sim.roster.rehydrate_from_cold("Oren",target_tier=NpcTier.WARM)
+            # The opening can contain a more urgent local cue. Select an
+            # actually eligible remote opportunity for this branch test;
+            # the untouched ranking is independently tested in its suite.
+            offered=opportunities(sim,scope="synthetic",limit=3)
+            remote=[o for o in offered if o["kind"]=="remote_initiative" and o["actor"]=="Oren"]
+            self.assertEqual(len(remote),1)
+            base=snapshot(session);retained=copy.deepcopy(base)
+            rumors=copy.deepcopy(w.get_rumors())
+            local=copy.deepcopy(w.get_location(w.player_location_id).to_dict())
+            with patch("integrations.adventure_world_initiative.opportunities",return_value=remote):
+                self.assertTrue(complete_remote_story_step(session,base_world=base,profile={"mode":"fixture"}))
+            after=snapshot(session)
+            candidate=stage_autonomous(after,base=base,scope="synthetic")["packet"]
+            self.assertGreater(candidate["minute"],base["packet"]["minute"])
+            self.assertEqual([],candidate["entries"])
+            self.assertEqual(base,retained)
+            self.assertEqual(0,sim.player_steps_completed)
+            self.assertEqual(rumors,w.get_rumors())
+            self.assertEqual(local,w.get_location(w.player_location_id).to_dict())
+        finally:
+            close(session)
+
     def test_real_warm_npc_world_step_precedes_next_explicit_human_turn(self):
         from examples.adventure.world_ledger import NpcTier
         from scripts.native_session_rehearsal import initial,factory,snapshot,close
