@@ -274,7 +274,7 @@ def counter_opportunity(session,action,prior_result):
     attempt=execute_npc_physical_proposal(bound,proposal,id=ident,evidence=COUNTER_SOURCE)
     if attempt is None:return False
     w.append_narrative_entry(kind="npc_resolution",actor="Mera",location_id=attempt.place,
-        text="Мера вскинула ладонь. К Эду уже летит ответный учебный импульс.\n\n"+RESPONSE_HINT)
+        text="Мера вскинула ладонь.\n\nК Эду уже летит ответный учебный импульс.")
     return True
 
 def resolve_counter(session,action):
