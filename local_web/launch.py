@@ -25,12 +25,15 @@ def commands(a):
     else:worker.append("--fixture")
     if a.astra_bridge:worker.extend(["--astra-bridge",config["bridge"]])
     if getattr(a,"astra_story_play",False):worker.append("--astra-story-play")
+    if getattr(a,"restored_data",None):
+        worker.extend(["--restored-data",str(a.restored_data.resolve()),"--restored-talemate-python",str(a.talemate_python.resolve())])
     if getattr(a,"combat_catalog",None):
         if not getattr(a,"astra_story_play",False):raise ValueError("Combat catalog requires synthetic story play")
         worker.extend(["--combat-catalog",str(a.combat_catalog.resolve())])
     return server,worker
 
 def reviewer_command(a):
+    if getattr(a,"restored_data",None):return None
     python=getattr(a,"talemate_python",None)
     fast=getattr(a,"astra_fast_play",False)
     if python is None and fast:python=talemate_python()
@@ -83,7 +86,16 @@ def preflight(a):
     """Reuse pinned installation probes; no generation, DB creation or bridge submission."""
     native=Path(a.concordia_python).absolute()
     tale=Path(a.talemate_python or a.history_python or talemate_python()).absolute()
-    preflight_local(concordia=native,talemate=tale)
+    if getattr(a,"restored_data",None):
+        # Reuse an existing pinned installation even if the current Git
+        # checkout has no separate vendor trees or virtual environments.
+        from scripts.native_session import ALLOWED_ENV
+        env={k:v for k,v in os.environ.items() if k.upper() in ALLOWED_ENV}
+        env.update(PYTHONUTF8="1",PYTHONHASHSEED="0",PYTHONPATH=os.pathsep.join(map(str,(ROOT,native.parents[2]/"vendor"/"concordia")))))
+        subprocess.run([str(native),"-c","import sys; assert sys.version_info[:2]==(3,12); from examples.adventure.adventure_prefab import AdventureSimulation"],cwd=ROOT,env=env,check=True,timeout=120)
+        env["PYTHONPATH"]=str(ROOT)
+        subprocess.run([str(tale),"-c","from talemate.tale_mate import Scene"],cwd=tale.parents[2],env=env,check=True,timeout=120)
+    else:preflight_local(concordia=native,talemate=tale)
     # Strict source history and publication may use different interpreters.
     if a.history_python and Path(a.history_python).absolute()!=tale:
         preflight_local(concordia=native,talemate=Path(a.history_python).absolute())
@@ -116,6 +128,26 @@ def preflight(a):
     print("Preflight passed: pinned engines, configured local model tags and Astra heartbeat (if requested). No generation or canon verification.",flush=True)
 
 
+
+def initialize_restored(a):
+    """Create the stopped initial checkpoint once; resume without importing again."""
+    from scripts.native_session import ALLOWED_ENV
+    from local_web.native_publication import restored_boundary
+    seed=a.data.resolve()/"restored-initial.json"
+    if not seed.is_file():
+        python=a.concordia_python.resolve()
+        env={k:v for k,v in os.environ.items() if k.upper() in ALLOWED_ENV}
+        env.update(PYTHONUTF8="1",PYTHONHASHSEED="0",PYTHONPATH=os.pathsep.join(map(str,(ROOT,python.parents[2]/"vendor"/"concordia")))))
+        subprocess.run([str(python),"-m","scripts.assemble_chronicles_preview",
+            "--data",str(a.restored_data.resolve()),"--out",str(seed),
+            "--astra-bridge",str(a.astra_bridge.resolve()),"--allow-shared-director"],
+            cwd=ROOT,env=env,check=True,timeout=300)
+    value=json.loads(seed.read_text(encoding="utf-8-sig"))
+    restored_boundary(value)
+    report=json.loads((a.restored_data/"capture.json").read_text(encoding="utf-8-sig"))
+    if value["plan"]["packet"]["capture"]!=report["hash"]:raise ValueError("Restored initial session belongs to another capture")
+    return value
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--data",type=Path,default=Path.home()/".edward-rehearsal")
@@ -133,6 +165,8 @@ def main():
     mode.add_argument("--chronicles",action="store_true",help="Story-first preset: existing native world, memory, combat and direct publication, synthetic only")
     p.add_argument("--embedding-model");p.add_argument("--astra-bridge",type=Path)
     p.add_argument("--combat-catalog",type=Path,help="Local synthetic authored encounter catalog")
+    p.add_argument("--restored-data",type=Path,help="Already prepared private Notion/Supabase source directory")
+    p.add_argument("--allow-shared-director",action="store_true",help="Explicit fictional director context in shared Astra chat")
     p.add_argument("--critic-model",help="Optional installed local Ollama critic for strict quality rehearsal")
     p.add_argument("--planner-model",help="Optional installed local Ollama planner for strict quality rehearsal")
     p.add_argument("--source-direction",action="store_true",help="Plan editorial emphasis from approved visible sources before Astra")
@@ -147,8 +181,15 @@ def main():
     a=p.parse_args()
     if a.chronicles:
         a.astra_world=True
-        a.astra_fast_play=True
-        a.astra_story_play=True
+        if a.restored_data is None:
+            a.astra_fast_play=True
+            a.astra_story_play=True
+    if a.restored_data is not None:
+        if (not a.chronicles or not a.allow_shared_director or not a.talemate_python
+            or not a.restored_data.is_dir() or a.restored_data.resolve().is_relative_to(ROOT)
+            or a.astra_fast_play or a.astra_story_play or a.quality or a.combat_catalog or a.source_direction):
+            p.error("Restored Chronicles needs --chronicles --allow-shared-director, private sources and installed Talemate; no fixture/strict local model mode")
+    elif a.allow_shared_director:p.error("Shared director requires restored Chronicles data")
     if a.lan_pin and not a.lan:p.error("--lan-pin requires --lan")
     if a.astra_story_play and not a.astra_fast_play:p.error("--astra-story-play requires --astra-fast-play")
     if a.astra_fast_play and (not a.astra_world or a.quality or a.source_direction or a.world_model or a.planner_model or a.critic_model or a.final_review_model):p.error("Fast play is only for non-strict Astra synthetic rehearsal")
@@ -174,12 +215,17 @@ def main():
     except (ValueError,OSError,RuntimeError,subprocess.SubprocessError) as exc:
         p.error("Launch preflight failed: "+str(exc))
     if a.check:return
-    if a.astra_world:print("Astra world SYNTHETIC ONLY: shared context, up to 32 paid model requests per human action; "+("fast foreground publication, no semantic review" if a.astra_fast_play else "manual review required")+"; no canonical migration.",flush=True)
+    if a.restored_data:print("Restored Chronicles: private local rehearsal; shared Astra director, no independent isolation or canonical publication.",flush=True)
+    elif a.astra_world:print("Astra world SYNTHETIC ONLY: shared context, up to 32 paid model requests per human action; "+("fast foreground publication, no semantic review" if a.astra_fast_play else "manual review required")+"; no canonical migration.",flush=True)
     password=os.environ.get("EDWARD_WEB_PASSWORD") or getpass.getpass("PIN домашнего сайта (6 цифр): " if a.lan_pin else "Пароль локального сайта (от 12 символов): ")
     try:validate_password(password,a.lan_pin)
     except ValueError as exc:p.error(str(exc))
     with process_lock(a.data/"launch.lock"):
         store=Store(a.data/"chat.sqlite3");store.enable_native()
+        if a.restored_data:
+            seed=initialize_restored(a)
+            store.enable_restored(seed)
+        elif store.native_status().get("restored_local"):p.error("Use --restored-data to resume this timeline")
         if a.quality:store.enable_quality()
         if world_critic is not None:store.enable_world_review()
         from local_web.source_direction import enable as enable_direction,enabled as direction_enabled
@@ -200,7 +246,14 @@ def main():
             # Browser password is passed only to the server, not the native
             # process or optional Astra provider.
             children.append(subprocess.Popen(server,cwd=ROOT,env=worker_env(ROOT,{"EDWARD_WEB_PASSWORD":password})))
-            children.append(subprocess.Popen(worker,cwd=ROOT,env=worker_env(ROOT)))
+            if a.restored_data:
+                from scripts.native_session import ALLOWED_ENV
+                native_env={k:v for k,v in os.environ.items() if k.upper() in ALLOWED_ENV}
+                native_env.update(PYTHONUTF8="1",PYTHONHASHSEED="0",PYTHONPATH=str(ROOT))
+                token=os.environ.get("EDWARD_NOTION_TOKEN","").strip()
+                if token:native_env["EDWARD_NOTION_TOKEN"]=token
+            else:native_env=worker_env(ROOT)
+            children.append(subprocess.Popen(worker,cwd=ROOT,env=native_env))
             if reviewer is not None:
                 print("Synthetic story play: direct native prose, no additional model rewrite; structural publication only." if a.astra_story_play else "Synthetic fast play: native foreground text, no additional model call." if a.astra_fast_play else "Exact-source publication enabled; world review and rewritten prose still require trusted review.",flush=True)
                 children.append(subprocess.Popen(reviewer,cwd=ROOT,env=worker_env(ROOT)))
