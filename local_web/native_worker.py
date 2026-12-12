@@ -30,7 +30,7 @@ def policy(*,python,model=None,embedding=None,bridge=None,astra_world=False,astr
         "model":model,"embedding":embedding,"narrator":"astra" if bridge else "source_only",
         "bridge":str(Path(bridge).resolve()) if bridge else None,"narrator_style":2}
     if astra_world:config["astra_world"]=True
-    if astra_story_play:config.update(astra_story_play=True,story_context_version=1)
+    if astra_story_play:config.update(astra_story_play=True,story_context_version=2)
     return config
 
 def propose_local(row,base,config,*,timeout=300,preparation=None):
@@ -45,7 +45,7 @@ def propose_local(row,base,config,*,timeout=300,preparation=None):
         if config.get("astra_world"):
             request["astra_bridge"]=config["bridge"]
             request["astra_request"]=row["request_id"]
-            if config.get("story_context_version")==1:request["story_context_version"]=1
+            if config.get("story_context_version") in (1,2):request["story_context_version"]=config["story_context_version"]
         if config.get("astra_story_play") and action is not None:
             from local_web.story_routes import resolve
             route=resolve(base,action)
@@ -111,7 +111,8 @@ def step(store,config,*,timeout=300):
         # All other model/bridge/interpreter settings must still match.
         legacy={k:v for k,v in config.items() if k!="story_context_version"}
         older={k:v for k,v in legacy.items() if k!="narrator_style"}
-        if row["policy"]==legacy or (row["policy"]==older and config.get("narrator_style")==2):
+        prior_story=config|{"story_context_version":1} if config.get("story_context_version")==2 else None
+        if row["policy"]==legacy or row["policy"]==prior_story or (row["policy"]==older and config.get("narrator_style")==2):
             config=row["policy"]
         else:return "configuration_mismatch"
     try:
