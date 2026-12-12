@@ -33,7 +33,7 @@ class NativeProposalRejected(ValueError):
         super().__init__("Native proposal rejected; retain previous approved save")
 
 
-def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,training=None,recall_cue="",arc_anchors=()):
+def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,training=None,recall_cue="",arc_anchors=(),allow_cast_request=False):
     """Read native state for the GM only; no new generation or world mutation.
 
     Shared Astra is still synthetic. Do not pass hidden actor profiles,
@@ -61,6 +61,7 @@ def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,tra
             # NPC's decision prompt. Never use Ed's equipment as theirs.
             result.pop("player_inventory",None)
             result["acting_capability"]=own_physical_report(w,actor)
+            if allow_cast_request:result["allow_cast_request"]=True
         if training is not None and player_turn:
             result["resolved_training_exchange"]=training
         if prior_turns is not None:
@@ -364,7 +365,7 @@ def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None,arc
     session=restore(copy.deepcopy(old["world"]),factory=lambda:factory([],model=model,embedder=default_embedder),scope="synthetic")
     try:
         sim=session[0];w=sim.ledger
-        model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,prior_turns=old["turns"],arc_anchors=arc_anchors))
+        model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,prior_turns=old["turns"],arc_anchors=arc_anchors,allow_cast_request=True))
         if deceased(w,w.player_name) or not any(
             r.tier.value=="hot" and sim.roster.get_live_entity(r.name) is not None
             and not deceased(w,r.name) for r in w.npcs_at_location(w.player_location_id)):
@@ -372,6 +373,7 @@ def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None,arc
         # Local salient/addressed work retains priority. Background activity
         # can win only through the existing native HOT/WARM ordering.
         # With no local encounter, this publication path remains blocked.
+        cast_boundary=max((e["id"] for e in w.get_narrative_log()),default=0)
         complete_remote_story_step(session,base_world=old["world"],profile=p)
         from integrations.adventure_turn_review import next_local_initiative
         from integrations.adventure_military import prepare_selected_commander
@@ -383,6 +385,8 @@ def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None,arc
         else:
             advance_world_step(sim,actor=actor,story_initiative=True,scope="synthetic")
         complete_npc_exchange(sim,actor=actor,previous_addresses=before_addresses,after_id=last_id)
+        from integrations.adventure_native_cast_requests import complete_new_cast
+        complete_new_cast(sim,model=model,after_id=cast_boundary,scope="synthetic")
         from integrations.adventure_formation_travel import complete_due_offscreen_arrival
         complete_due_offscreen_arrival(session)
         world=snapshot(session)
