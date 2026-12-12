@@ -80,6 +80,49 @@ class PhysicalTests(unittest.TestCase):
             if fresh is not None:close(fresh)
             close(session)
 
+    def test_story_counter_waits_for_actual_player_decision_across_restore(self):
+        from examples.adventure.runner import RichLocalMockModel
+        from scripts.native_session_rehearsal import initial,factory,snapshot,close
+        from integrations.adventure_story_combat import (resolve_training,counter_opportunity,
+            resolve_counter,pending_counter,FREE_ACTION,DEFEND_ACTION,COUNTER,DEFENSE)
+        class ChoiceModel(RichLocalMockModel):
+            counter=True
+            def sample_choice(self,prompt,responses,**kwargs):
+                options=list(responses)
+                preferred=("Attempt technique: "+COUNTER if self.counter else "Decline all listed techniques.")
+                for wanted in (preferred,"Attempt technique: "+DEFENSE):
+                    if wanted in options:return options.index(wanted),wanted,{}
+                return super().sample_choice(prompt,responses,**kwargs)
+        model=ChoiceModel();session=initial([],story_combat=True,model=model);fresh=None
+        try:
+            sim,res,routes,_,_=session
+            sim.roster.get_live_entity("Mera").get_act_component()._randomize_choices=False
+            result=resolve_training(session,FREE_ACTION)
+            sim.ledger.advance_clock(1)
+            minute=sim.ledger.clock_minutes
+            self.assertTrue(counter_opportunity(session,FREE_ACTION,result))
+            saved=snapshot(session)
+            incoming=pending_counter(saved["packet"])
+            self.assertIsNotNone(incoming)
+            self.assertEqual(minute,incoming["minute"])
+            self.assertIsNone(routes.physical.response(incoming["id"]))
+            remaining=res.ledger.stock("body:mera","mana")
+            fresh=restore(json.loads(json.dumps(saved)),factory=lambda:factory([],model=model),scope="synthetic")
+            game,stock,rt,_,_=fresh
+            self.assertEqual(minute,game.ledger.clock_minutes)
+            with self.assertRaisesRegex(ValueError,"ответный учебный импульс"):
+                resolve_counter(fresh,"Продолжай")
+            self.assertEqual("blocked",resolve_counter(fresh,DEFEND_ACTION)["result"])
+            self.assertEqual(3,stock.ledger.stock("body:player","mana"))
+            self.assertEqual(remaining,stock.ledger.stock("body:mera","mana"))
+            self.assertEqual(minute,game.ledger.clock_minutes)
+            self.assertIsNone(pending_counter(snapshot(fresh)["packet"]))
+            self.assertIsNone(resolve_counter(fresh,DEFEND_ACTION))
+            self.assertTrue(stock.ledger.is_conserved())
+        finally:
+            if fresh is not None:close(fresh)
+            close(session)
+
     def test_story_free_sparring_uses_native_npc_choice_and_only_spends_if_chosen(self):
         from examples.adventure.runner import RichLocalMockModel
         from scripts.native_session_rehearsal import initial,close
