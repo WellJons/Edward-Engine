@@ -166,4 +166,24 @@ class NotionProfileMigrationTests(unittest.TestCase):
             character_index(changed)
 
 
+    def test_existing_database_card_identity_resolves_without_name_matching(self):
+        from integrations.canon_migration_notion_profiles import prepare_bound_profiles
+        data=legacy_fixture()
+        for row in data["canon_character_state"]+data["canon_agent_grounding"]:
+            if row["actor"]=="n1":row["source_id"]=CARD
+        for row in data["canon_source_snapshots"]:
+            if row["source_id"]=="n1-card":row["source_id"]=CARD
+        capture=pack_legacy(data)
+        capture["packet"]["boundary"].update(source_id=SCENE,source_scene=294)
+        capture["hash"]=digest(capture["packet"])
+        identities=prepare_mapping(capture,identities=self.identities["packet"]["identities"],reviewer="fixture")
+        profiles=prepare_bound_profiles(capture,identities,self.memory,reviewer="fixture")
+        self.assertEqual(profiles["packet"]["mappings"][0]["actor"],"n1")
+        self.assertEqual(profiles["packet"]["mappings"][0]["page_id"],CARD)
+        self.assertEqual(profiles["packet"]["coverage"]["unmapped_actor_ids"],["human","n2"])
+        self.assertEqual(validate_notion_profiles(capture,identities,self.memory,profiles)["current_scene_id"],SCENE)
+        with self.assertRaises(ArchiveError):
+            prepare_bound_profiles(self.capture,self.identities,self.memory,reviewer="fixture")
+
+
 if __name__=="__main__":unittest.main()
