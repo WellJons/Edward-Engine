@@ -12,6 +12,7 @@ class AgendaRotationTests(unittest.TestCase):
         rows=[option(1,"native_economic_initiative"),option(2,"formation_arrival"),
               option(3,"native_timed_boundary"),option(4,"local_initiative"),
               option(5,"native_journey_arrival")]
+        rows[4]["args"]["minutes"]=30
         ranked=prioritize_options(rows,cursor=0)
         self.assertEqual([x["kind"] for x in ranked[:3]],
             ["formation_arrival","native_timed_boundary","native_journey_arrival"])

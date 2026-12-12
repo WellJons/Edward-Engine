@@ -513,3 +513,8 @@ All five workflows on ede03671 completed successfully (engine tests, native cont
 ## 12.12.2026 — preserve native journey urgency semantics
 
 Follow-up review of the fair agenda rotation found that long-distance native journeys (>60 minutes) were being promoted to the urgent lane along with arrivals due within the next hour. Preserve the existing arrival policy: carry the native scheduler's exact remaining minutes in the private option; <=60 minute arrivals stay urgent, longer trips rotate in their own travel lane. The original stage still receives only actor and exact due time; no clock changes or guessed ETA. Added regression coverage for near vs distant journeys. CI pending.
+
+
+## 12.12.2026 — urgent journey regression test aligned
+
+The full engine suite exposed one stale assertion from the initial agenda rotation commit: its urgent-order fixture omitted the remaining-minute field and therefore represented a distant journey under the corrected policy. Updated the fixture to mark the journey as 30 minutes away; the separate regression verifies a 180-minute journey rotates in the travel lane. No production code change. CI rerun pending.
