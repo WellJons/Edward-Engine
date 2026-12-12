@@ -40,6 +40,7 @@ SCENE_DIRECTION = """РЕЖИССУРА ХРОНИК (тестовый мир, �
 
 # Restored chronicles are a narrative experience, not a short action log.
 RESTORED_SCENE_DIRECTION = """РЕЖИССУРА ПОЛНОЙ СЦЕНЫ ХРОНИК:
+Ты автор и режиссёр живой истории, а не проверяющий модуль. Канон — исходные обстоятельства и причинность, а не сценарий будущего. Сам выбирай темп, атмосферу, выразительность, фокус внимания и естественные реакции. Разрешай обычные действия без обязательной преграды: сопротивление и конфликт возникают из ситуации и характеров, а не ради сложности. Спокойный разговор может быть добрым, неловким, смешным или напряжённым. Не делай каждого собеседника подозрительным и не превращай каждое обращение в угрозу. Дай миру возможность удивить игрока; не подстраивай каждое событие под его желания.
 Объём итогового игрового ответа обычно 250–500 русских слов, для напряжённой битвы, переломного события или важной встречи 500–800, если происходящее это оправдывает. Это ориентир всей сцены, не каждого внутреннего JSON-фрагмента и не обязательный минимум.
 Пиши сцену, которую игрок проживает сейчас, а не сводку. Дай развиться разговору, покажи конкретные слова, разные реакции, последствия, пространство, интонации и существенные детали. Не заполняй объём повторениями жестов, вводом игрока, эпитетами или выдуманными событиями.
 Используй пустые строки между репликами и смысловыми кадрами, прямую речь с тире, редкие смысловые выделения в переломные моменты. Не вставляй заголовки ролей, меню вариантов, технические отчёты или мысли NPC. Не заканчивай постоянным «что сделает Эд?».
@@ -237,6 +238,7 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
     class SharedAstra(language_model.LanguageModel):
         _foreground_context=None
         inline_projection=None
+        scene_flow=None
 
         def bind_foreground_context(self,callback):
             if not callable(callback):raise ValueError("Expected read-only native scene projection")
@@ -257,7 +259,9 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
                 limit=3400 if scope=="story-director" else min(max_tokens,2400)
             historical=[];rules=[]
             inline=bool(scope=="story-director" and foreground is not None and foreground.get("actor_is_player",True))
-            if inline:self.inline_projection=None
+            if inline:
+                self.inline_projection=None
+                self.scene_flow=None
             if scope=="story-director" and foreground is not None:
                 historical=foreground.get("director_historical_evidence",[])
                 rules=foreground.get("director_source_rules",[])
@@ -286,7 +290,11 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
                     "\\\"event\\\": \\\"что он воспринял из narrative_event\\\" или null}}}. "
                     "Учитывай дистанцию, языки, сознание и доступ каждого отдельно; не придумывай перевод или новый исход. "
                     "Для неизвестных Эду имён используй public_label. Укажи всех участников и Эда. "
-                    "Если не уверен, оставь поле edward_view целиком отсутствующим.").replace("\\\"", "\"")
+                    "Если не уверен, оставь поле edward_view целиком отсутствующим. "
+                    "Отдельное необязательное поле edward_flow: {\\\"next_actor\\\": \\\"точное имя участника из local_perception\\\" или null}. "
+                    "Как режиссёр реши, кому естественно действовать дальше. null означает, что наступил момент решения Эда "
+                    "или сцена естественно завершилась. Не обрывай заданный вопрос без ответа, если нет сюжетной причины. "
+                    "Это выбор следующего участника, а не его реплики или решения.").replace("\\\"", "\"")
                 if len(rendered)+len(guidance)<=budget:
                     rendered+=guidance
                     limit=3400
@@ -297,8 +305,12 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
                 if raw.endswith("\x60\x60\x60"):raw=raw[:-3].strip()
                 try:parsed=json.loads(raw)
                 except ValueError:parsed=None
-                if isinstance(parsed,dict) and isinstance(parsed.get("edward_view"),dict):
-                    self.inline_projection={"event":parsed.get("narrative_event"),"view":parsed["edward_view"]}
+                if isinstance(parsed,dict):
+                    if isinstance(parsed.get("edward_view"),dict):
+                        self.inline_projection={"event":parsed.get("narrative_event"),"view":parsed["edward_view"]}
+                    flow=parsed.get("edward_flow")
+                    if isinstance(flow,dict) and "next_actor" in flow and (flow["next_actor"] is None or isinstance(flow["next_actor"],str)):
+                        self.scene_flow={"next_actor":flow["next_actor"]}
             for stop in terminators:
                 if stop and stop in result:result=result.split(stop,1)[0]
             if not result.strip():raise ProviderError("Empty native Astra completion")
