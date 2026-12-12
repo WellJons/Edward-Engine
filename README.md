@@ -456,3 +456,27 @@ py -3.12 -m local_web.launch --fixture --check
 Реальные модели и каноническая игра требуют отдельной квалификации.
 Подробности: [локальный сайт](local_web/README.md), [Astra maintenance](docs/astra-maintenance.md),
 [журнал](DEVELOPMENT_LOG.md).
+
+
+### Подготовка продолжения настоящих Хроник одним запуском
+
+Приватный resume kit содержит существующий reviewed draft ZIP (boundary,
+encounter, historical excerpts) и `notion_config.json` с идентификаторами
+пяти существующих страниц методологии/текущей точки и `canon_world`.
+Из обновлённого checkout:
+
+```powershell
+py -3.12 -m scripts.prepare_chronicles_resume --kit "C:\PRIVATE\edward-resume-kit.zip" --out "C:\PRIVATE\resume-preparation"
+```
+
+Используйте установленный Python с psycopg, если системный Python не имеет
+зависимостей. Команда берёт Notion token из EDWARD_NOTION_TOKEN или
+запрашивает локально, затем использует существующий запрос пароля БД.
+Сверяет настоящую текущую сцену и конечную секунду, выполняет существующий
+read-only source capture и формирует прежние migration projections,
+сохраняя также private Notion cache. Все материалы вне Git; выводит только
+агрегированные статусы. Не стартует новый мир, не меняет канон, не вызывает
+Astra и не разрешает автоматическую активацию. Для полноценной игры ещё
+потребуются заполнение нерешённых mappings, native assembly и живой
+локальный прогон. Не используйте синтетический режим как продолжение
+настоящего сюжета.
