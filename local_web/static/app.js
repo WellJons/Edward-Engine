@@ -106,7 +106,26 @@ function render(){
     const pin=el("button","",r.bookmarked?"★ Избранное":"☆ Запомнить");pin.type="button";pin.setAttribute("aria-pressed",String(!!r.bookmarked));pin.addEventListener("click",()=>toggleBookmark(r));tools.append(pin);
     turn.append(tools);
     turn.append(bubble("user",r.user_text,formatDate(r.created_at)));
-    if(r.status==="done")turn.append(bubble("assistant",r.reply,formatDate(r.updated_at),r.native_revision));
+    if(r.status==="done"){
+      turn.append(bubble("assistant",r.reply,formatDate(r.updated_at),r.native_revision));
+      if(channel==="chronicles"&&r.native_revision){
+        const feedback=el("div","turn-tools");
+        if(r.style_feedback)feedback.append(el("span","meta","Оценка стиля сохранена"));
+        else{
+          const select=el("select","");select.setAttribute("aria-label","Оценить стиль сцены");
+          const options=[["","Оценить повествование…"],["too_bookish","Слишком книжно"],["empty_phrases","Много пустых фраз"],["flat_npcs","NPC невыразительные"],["forced_drama","Натянутая драма"],["excessive_praise","Лишнее восхищение Эдом"],["slow_pacing","Медленный темп"],["agency_violation","Решили за Эда"],["weak_consequences","Слабые последствия"],["good_dialogue","Живые диалоги"],["earned_tension","Убедительное напряжение"],["natural_rhythm","Хороший ритм"],["immersive_presence","Ощущение присутствия"],["meaningful_aftermath","Хорошие последствия"]];
+          for(const [value,label] of options){const o=el("option","",label);o.value=value;select.append(o);}
+          select.addEventListener("change",async()=>{
+            if(!select.value)return;select.disabled=true;
+            try{const saved=await api("/api/story-feedback",{id:r.id,tag:select.value});
+              const current=rows.get(r.id);if(current)rows.set(r.id,{...current,style_feedback:saved.tag});
+              feedback.replaceChildren(el("span","meta","Оценка стиля сохранена"));
+            }catch(e){feedback.append(el("span","meta",e.message));select.disabled=false;select.value="";}
+          });feedback.append(select);
+        }
+        turn.append(feedback);
+      }
+    }
     else{
       const block=el("div","state "+r.status);
       block.append(el("div","",r.status==="queued"&&channel==="chronicles"?
