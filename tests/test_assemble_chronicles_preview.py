@@ -149,3 +149,28 @@ class ChroniclesPreviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):cast_policy(original,[row,row])
         with self.assertRaises(ValueError):validate_cast_extension([row],[],w,original)
         with self.assertRaises(ValueError):validate_cast_extension([], [row|{"source_hash":"wrong"}],w,original)
+
+
+    def test_offscreen_thread_uses_game_clock_and_keeps_future_unresolved(self):
+        from integrations.adventure_local_threads import propose,validate_state
+        remote={"Mera":"river_station"}
+        args={"now":10,"remote":remote,"source_id":1,"source_hash":"a"*64}
+        idea={"op":"open","actor":"Mera","note":"Хочет найти пропавшего гонца.","next_in_minutes":1440}
+        state,thread=propose([],idea,**args)
+        self.assertEqual(thread["next_minute"],1450)
+        self.assertIsNone(thread["latest"])
+        self.assertEqual(validate_state(state),state)
+        self.assertIsNone(propose(state,idea,**args))
+        self.assertIsNone(propose([],idea|{"actor":"Ed"},**args))
+        change={"op":"advance","id":thread["id"],"note":"Нашла свидетеля исчезновения.","next_in_minutes":2880}
+        self.assertIsNone(propose(state,change,**(args|{"now":1449})))
+        next_state,row=propose(state,change,**(args|{"now":1450,"source_id":2}))
+        self.assertEqual(row["next_minute"],4330)
+        self.assertEqual(row["revision"],1)
+        self.assertEqual(row["premise"],thread["premise"])
+        self.assertIsNone(state[0]["latest"])
+        self.assertIsNone(propose(next_state,change,**(args|{"now":4330,"remote":{}})))
+        closed,row=propose(next_state,change|{"next_in_minutes":None},**(args|{"now":4330,"source_id":3}))
+        self.assertIsNone(row["next_minute"])
+        self.assertEqual(validate_state(closed),closed)
+        self.assertIsNone(propose(closed,change,**(args|{"now":5000})))
