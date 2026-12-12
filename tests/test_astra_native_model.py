@@ -537,3 +537,13 @@ class AstraNativeTests(unittest.TestCase):
             self.assertNotIn("--embedding-model",worker)
             with self.assertRaises(ValueError):policy(python=a.concordia_python,astra_world=True)
             with self.assertRaises(ValueError):policy(python=a.concordia_python,model="x",embedding="y",bridge=a.astra_bridge,astra_world=True)
+
+
+    def test_restored_prose_removes_native_demo_sentence_limits(self):
+        from providers.astra.native_model import restored_prose_prompt,RESTORED_SCENE_DIRECTION
+        prompt='World context\nCONCISE MODE (ACTIVE — STRICT LENGTH & CLARITY RULES):\nMAXIMUM 40 WORDS TOTAL\nAdjudication Rules:\nKeep actual physical outcome.\n2-4 complete vivid sentences describing what happened, tangible consequences, friction/resistance, and sensory details.'
+        result=restored_prose_prompt(prompt)
+        self.assertNotIn("MAXIMUM 40 WORDS TOTAL",result)
+        self.assertNotIn("2-4 complete vivid sentences",result)
+        self.assertIn("Keep actual physical outcome.",result)
+        self.assertIn("250–500",RESTORED_SCENE_DIRECTION)
