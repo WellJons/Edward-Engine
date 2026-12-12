@@ -7,6 +7,7 @@ facts or unearned canonical story obligations are used.
 """
 from __future__ import annotations
 
+import re
 from core.direction import director_brief,validate_direction
 from core.turns import digest
 
@@ -15,6 +16,28 @@ _BEATS={
     "npc_resolution":"Передать совершённое действие и реплику NPC дословно. Не додумывать его мысли или необъявленные намерения.",
     "arrival":"Передать достигнутую точку и непосредственное восприятие; нельзя добавлять незафиксированную встречу или опасность.",
 }
+_BATTLE_ACTION = re.compile(
+    r"\b(?:attacks?|attacked|attacking|strikes?|struck|hits?|parries?|parried|"
+    r"blocks?|blocked|dodges?|dodged|stabs?|stabbed|slashes?|slashed|fires?|fired|"
+    r"shoots?|shot|charges?|charged|retreats?|retreated|fights?|fought|clashes?|clashed|"
+    r"ambushes?|ambushed)\b|"
+    r"(?:атак\w*|напал\w*|напад\w*|удар\w*|парир\w*|блокир\w*|отраз\w*|"
+    r"уклон\w*|разруб\w*|пронз\w*|выстрел\w*|стрел\w*|сраж\w*|схват\w*|"
+    r"отступ\w*|наступ\w*|окруж\w*|преслед\w*|обстрел\w*|прорыв\w*|"
+    r"прорвал\w*|залп\w*|осад\w*)",
+    re.IGNORECASE,
+)
+
+_BATTLE_CRAFT = {
+    "exchange": "В каждом существенном подтверждённом обмене сохрани причинную цепочку: что создало возможность или угрозу → какое действие действительно произошло → как на него ответили → что изменилось после ответа.",
+    "space": "Не сбрасывай геометрию между ударами: удерживай только установленные дистанции, направления, укрытия, линии атаки, препятствия и положение участников. Не выдумывай точные метры.",
+    "impact": "Дай почувствовать подтверждённый контакт через звук, отдачу, баланс, сопротивление, жар, давление или повреждение окружения. Не объявляй рану, смерть, расход маны или разрушение, которых нет в источнике.",
+    "group": "Союзники и противники не стоят очередью: показывай их уже совершённые тактические ответы и то, как прикрытие, приказ, строй или помощь меняют доступные действия.",
+    "stakes": "Каждый важный обмен должен менять подтверждённое положение дел — инициативу, дистанцию, строй, укрытие, доступ к цели или риск. Не повторяй одинаковый обмен без изменения.",
+    "agency": "Не выбирай за Эда следующую добровольную атаку, способность, цель, отступление или сдачу. Заверши на реальном изменении и оставь следующий осознанный выбор игроку.",
+    "evidence": "Не добавляй новых ударов, контратак, участников или исходов ради зрелищности. Если источник не подтверждает результат, сохрани неопределённость.",
+}
+
 _STYLE={
     "perspective":"Присутствие внутри сцены глазами Эда; живые действия и реплики, не обзорный пересказ книги.",
     "npc":"Разные характеры обнаруживаются через поступки и речь; не надо объявлять черту характера или заранее объяснять мотив.",
@@ -29,6 +52,11 @@ _STYLE={
 
 def _mode(events):
     # This is presentation emphasis, not an NPC goal or plot prediction.
+    # Only an approved physical scene-resolution cue can select battle;
+    # dialogue about a past fight is not enough.
+    if any(e["kind"]=="scene_resolution" and _BATTLE_ACTION.search(e["text"])
+           for e in events):
+        return "battle"
     if any(e["kind"]=="npc_resolution" for e in events):
         return "relationship"
     if any(e["kind"]=="arrival" for e in events):
@@ -53,7 +81,7 @@ def direction(view):
                    for e in events],
           "stop_reason":stop}
     approved=validate_direction(plan,brief)
-    return {"contract":"grounded_dramatic_direction_v1",
+    result={"contract":"grounded_dramatic_direction_v1",
             "source_turn_hash":view["turn_hash"],
             "brief_hash":brief["hash"],
             "plan_hash":approved["hash"],
@@ -67,6 +95,9 @@ def direction(view):
             "craft_rules":_STYLE.copy(),
             "role":"delivery_only_not_authority",
             "requires_independent_review":True}
+    if plan["mode"]=="battle":
+        result["battle_choreography"]=_BATTLE_CRAFT.copy()
+    return result
 
 
 def older_visible_echoes(turns,now,*,max_items=4):

@@ -58,6 +58,26 @@ class StorycraftTests(unittest.TestCase):
                              "text":"The gate is still."}]
         })["mode"])
 
+    def test_confirmed_combat_resolution_selects_battle_before_relationship(self):
+        view={"turn_hash":"b"*64,"revision":7,"viewer":"Ed","recent_history":[],
+              "consequences":[
+                  event(71,"scene_resolution","guard",
+                        "The raider strikes Ed's shield and drives him back."),
+                  event(72,"npc_resolution","Oren","— Hold the line! —")]}
+        plan=direction(view)
+        self.assertEqual("battle",plan["mode"])
+        self.assertIn("battle_choreography",plan)
+        for key in ("exchange","space","impact","group","stakes","agency","evidence"):
+            self.assertTrue(plan["battle_choreography"][key])
+
+    def test_dialogue_about_a_past_fight_does_not_turn_the_scene_into_battle(self):
+        view={"turn_hash":"c"*64,"revision":8,"viewer":"Ed","recent_history":[],
+              "consequences":[
+                  event(81,"npc_resolution","Oren","— I fought there years ago. —")]}
+        plan=direction(view)
+        self.assertEqual("relationship",plan["mode"])
+        self.assertNotIn("battle_choreography",plan)
+
     def test_distant_approved_npc_remembered_but_secret_truth_not_transmitted(self):
         view=public_view(self.pair)
         old=view["earlier_witnessed_encounters"]

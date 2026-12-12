@@ -58,3 +58,7 @@ A scene directed with mode `battle` uses the existing native scene-quality pipel
 The validator checks exact quotations, order, nonempty causal/response/spatial explanations, and the final boundary. The reviewer must still judge whether tactics, distance, stakes, damage, scale and individual reactions are believable. A passing schema is not proof of good combat writing.
 
 Non-battle scenes do not receive this contract or extra review fields. No hit, wound, ability, resource cost or combat outcome is created by the quality gate. Physical outcomes remain subject to the existing reviewed PhysicalBinding/source rules; the player's major attack, target change, retreat and other deliberate choices remain player-owned.
+
+## Astra battle delivery
+
+The existing Astra delivery direction now selects `battle` only from an approved physical `scene_resolution` containing a concrete combat-action cue. Dialogue about a previous battle does not switch the current scene into combat mode. In battle mode, the existing `direction(view)` payload adds the battle choreography rules consumed by the Astra narrator: causal exchange, spatial continuity, felt but evidence-bound impact, independent group tactics, changing stakes, player agency and no invented outcomes. This is writing direction only; the native combat resolver and the post-draft V5 `combat_performance` review remain authoritative.
