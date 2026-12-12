@@ -180,7 +180,7 @@ EMOTIONAL_KEYS=("RelevantMemories","WorkingMemory","EmotionalExperience",
 def make_emotional_adventure(*, model, player_act_component, bible, scope,
                               embedder=None, player_name="Diagnostic traveler",
                               max_hot_npcs=2,max_warm_npcs=1,physical_context=False,
-                              reviewed_resume_observation=None,reviewed_resume_status=None,batched_emotions=False):
+                              reviewed_resume_observation=None,reviewed_resume_status=None,batched_emotions=False,combined_npc_action=False):
     """Build a fresh synthetic simulation; use the same factory on restore.
 
     This pinned Adventure version has extra_components on NpcEntity but
@@ -282,6 +282,104 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
             # write it as a new past event. Actual actions enter native memory.
             return f"Expressing: {self._current_narrative_expression}"
 
+
+    class PriorExperience(emotions.EmotionalExperience):
+        def _make_pre_act_value(self):
+            return "\n".join(self._emotion_history or [])
+
+    class PriorExpression(emotions.EmotionalExpression):
+        def _make_pre_act_value(self):
+            return self._current_narrative_expression or ""
+
+    class PriorWorkingMemory(PeriodicWorkingMemory):
+        def _make_pre_act_value(self):
+            return self._working_memory_narrative
+
+    class PriorSelfPerception(question_of_recent_memories.SelfPerception):
+        def _make_pre_act_value(self):
+            memory=self.get_entity().get_component(self._memory_component_key)
+            rows=memory.scan(lambda m:m.startswith("[self reflection] "))
+            return rows[-1] if rows else ""
+
+    def attach_combined_action(npc):
+        """Keep native act lifecycle, component state and memory bank.
+
+        All pre-act components return existing context; one generation
+        produces the new private mental state and the actual NPC action.
+        """
+        import json
+        from concordia.typing import entity as entity_lib
+        from examples.adventure.roster_manager import clean_npc_act_output
+        act=npc.get_act_component()
+        original=act.get_action_attempt
+
+        def combined(contexts,spec):
+            if spec.output_type not in entity_lib.FREE_ACTION_TYPES:
+                return original(contexts,spec)
+            prompt=("EDWARD_NPC_COMBINED_ACTION\n"
+                "Ты действуешь только за указанного NPC, не за рассказчика и не за Эда. "
+                "Учитывай собственный характер, цели, личную память, эмоции, физические возможности, "
+                "язык, внутренние противоречия и фактически полученные наблюдения. "
+                "Не выдумывай чужие действия, мысли или уже совершившиеся последствия. "
+                "Реши, как поступить или что сказать сейчас. Не повторяй прошлые реплики. "
+                "Если вопрос адресован тебе, ответь, уклонись или откажись по личной причине. "
+                "Верни только JSON: {\"action\":\"поступок и произнесённые слова на естественном русском\","
+                "\"experience\":\"личное чувство от первого лица\","
+                "\"expression\":\"возможная внешняя манера\","
+                "\"modalities\":{\"facial_expression\":\"...\",\"prosody\":\"...\",\"posture\":\"...\","
+                "\"gestures\":\"...\",\"other_cues\":\"...\"},"
+                "\"working_memory\":\"личная ситуация, цели, гипотезы и неизвестное\","
+                "\"self_perception\":\"личное самовосприятие\"}. "
+                "Поле action — единственная публичная попытка; остальное остаётся внутренним контекстом. "
+                "Не включай внутренний монолог в action. Не меняй скрытое знание на наблюдённый факт. "
+                "Неизвестные модальности можно опустить.\n"
+                "NPC: "+npc.name+"\n"+act._context_for_action(contexts)+
+                "\nТекущая задача: "+spec.call_to_action.replace("{name}",npc.name))
+            raw=model.sample_text(prompt,max_tokens=2200,terminators=()).strip()
+            if raw.startswith("\x60\x60\x60json"):raw=raw[7:].strip()
+            if raw.endswith("\x60\x60\x60"):raw=raw[:-3].strip()
+            try:result=json.loads(raw)
+            except ValueError:result=None
+            action=result.get("action") if isinstance(result,dict) else None
+            if not isinstance(action,str) or not action.strip():
+                # Exceptional compatibility path; never turn malformed
+                # private JSON into publicly spoken dialogue.
+                return original(contexts,spec)
+            experience=npc.get_component("EmotionalExperience")
+            expression=npc.get_component("EmotionalExpression")
+            working=npc.get_component("WorkingMemory")
+            bank=npc.get_component(components.memory.DEFAULT_MEMORY_COMPONENT_KEY)
+            mood=result.get("experience")
+            if isinstance(mood,str) and mood.strip():
+                mood=mood.strip()
+                experience._current_experience=mood
+                experience._emotion_history=[*(experience._emotion_history or []),mood][-experience._emotion_history_length:]
+                bank.add(text=mood)
+            outer=result.get("expression")
+            if isinstance(outer,str) and outer.strip():
+                expression._current_narrative_expression=outer.strip()
+                modalities=result.get("modalities")
+                if not isinstance(modalities,dict):modalities={}
+                expression._expression_modalities={k:modalities[k] if isinstance(modalities.get(k),str) else "Not specified"
+                    for k in expression._expression_modality_keys}
+            summary=result.get("working_memory")
+            if isinstance(summary,str) and summary.strip():
+                working._working_memory_narrative=summary.strip()
+            working._tick_counter+=1
+            self_image=result.get("self_perception")
+            if isinstance(self_image,str) and self_image.strip():
+                entry="[self reflection] "+self_image.strip()
+                if not bank.scan(lambda m:m==entry):bank.add(text=entry)
+            # Avoid the upstream English hatch-seal fallback on short
+            # intentional replies such as "Нет." or "Уходи."
+            action=action.strip()
+            body=action[len(npc.name):].strip(" .,:;-—") if action.startswith(npc.name) else action
+            if len(body.split())>=2:action=clean_npc_act_output(npc.name,action)
+            act._logging_channel({"Summary":"Combined NPC action","Value":action})
+            return action
+
+        act.get_action_attempt=combined
+
     class PerceivedCueMemories(components.all_similar_memories.AllSimilarMemories):
         """Use native private associative retrieval on actual recent cues.
 
@@ -348,17 +446,17 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
                 extra={
                     "RelevantMemories":PerceivedCueMemories(
                         model=model,components=[observation_key],num_memories_to_retrieve=12),
-                    "WorkingMemory":(BatchedWorkingMemory if batched_emotions else PeriodicWorkingMemory)(
+                    "WorkingMemory":(PriorWorkingMemory if combined_npc_action else BatchedWorkingMemory if batched_emotions else PeriodicWorkingMemory)(
                         model=model,components=[observation_key,"RelevantMemories"],
                         num_memories_to_retrieve=20,update_interval_ticks=4),
-                    "EmotionalExperience":(BatchedExperience if batched_emotions else emotions.EmotionalExperience)(
+                    "EmotionalExperience":(PriorExperience if combined_npc_action else BatchedExperience if batched_emotions else emotions.EmotionalExperience)(
                         model=model,agent_name=record.name,emotion_history_length=8),
-                    "EmotionalExpression":(BatchedExpression if batched_emotions else emotions.EmotionalExpression)(
+                    "EmotionalExpression":(PriorExpression if combined_npc_action else BatchedExpression if batched_emotions else emotions.EmotionalExpression)(
                         model=model,agent_name=record.name),
                     # DailySelfPerception parses a fixed modern calendar.
                     # Use the original generic SelfPerception instead; the
                     # periodic working-memory narrative is the durable part.
-                    "SelfPerception":(BatchedSelfPerception if batched_emotions else question_of_recent_memories.SelfPerception)(
+                    "SelfPerception":(PriorSelfPerception if combined_npc_action else BatchedSelfPerception if batched_emotions else question_of_recent_memories.SelfPerception)(
                         model=model,components=["WorkingMemory"],num_memories_to_retrieve=10),
                 }
                 if physical_context:
@@ -372,6 +470,7 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
                 }).build(model=model,memory_bank=bank)
                 # The only initial observation is already grounded in the
                 # native record. Rehydration restores actual saved memories.
+                if combined_npc_action:attach_combined_action(npc)
                 npc.observe(f"I am {record.name}, at {record.location_id}.")
                 return npc
             self.roster._entity_builder=build
