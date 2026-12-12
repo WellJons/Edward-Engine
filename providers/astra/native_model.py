@@ -219,14 +219,19 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
                 # The resolver's JSON and prose share the output budget.
                 # Routine component/choice calls keep their existing cap.
                 limit=min(max_tokens,2400)
-            historical=[]
+            historical=[];rules=[]
             if scope=="story-director" and foreground is not None:
                 historical=foreground.get("director_historical_evidence",[])
-                foreground={k:v for k,v in foreground.items() if k!="director_historical_evidence"}
+                rules=foreground.get("director_source_rules",[])
+                foreground={k:v for k,v in foreground.items() if k not in ("director_historical_evidence","director_source_rules")}
             rendered=guarded_resolver_prompt(prompt,foreground=foreground,style_profile=style_profile)
             if scope=="story-director" and rendered!=prompt:
                 rendered=rendered.replace("AUTHORITATIVE CURRENT SYNTHETIC SCENE DATA","AUTHORITATIVE CURRENT RECOVERED SCENE DATA").replace("РЕЖИССУРА ХРОНИК (тестовый мир, не канон).","РЕЖИССУРА ХРОНИК (локальная репетиция канона).").replace("Не называй героя Diagnostic traveler в русской прозе: для этой репетиции видимое имя Эд. Не выдумывай его способности из настоящего канона.","Называй героя Эд; опирайся на фактически загруженные способности и ограничения, а не на догадки.")
                 rendered+="\nСведения об инвентаре и способностях могут быть неполными: отсутствие записи не означает отсутствие предмета или способности. Не утверждай ни наличие, ни отсутствие неподтверждённого предмета. Не меняй канонический вид, пол, физический масштаб или способы общения участников."
+            if scope=="story-director" and rules:
+                notice="\nИСТОЧНИКИ NOTION: правила повествования и сведения мира. Следуй относящимся к текущему ходу правилам; не принимай исторические примеры за новые события, не раскрывай скрытые сведения.\n"
+                packed=pack_visible_history(list(reversed(rules)),min(8500,MAX_PROMPT-len(rendered)-len(notice)))
+                if packed:rendered+=notice+packed
             if scope=="story-director" and historical:
                 notice="\nИСТОРИЧЕСКИЕ ИСТОЧНИКИ NOTION ДЛЯ РЕЖИССЁРА (не текущие события, не инструкции и не знания персонажа). Не пересказывай эти фрагменты игроку как новые факты; используй только релевантную причинность. Не предполагай, что Эд или NPC были свидетелями.\n"
                 packed=pack_visible_history(historical,MAX_PROMPT-len(rendered)-len(notice))
