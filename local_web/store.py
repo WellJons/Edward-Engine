@@ -179,6 +179,11 @@ class Store:
             c.execute("INSERT OR IGNORE INTO story_style_feedback VALUES(?,?,?)",(turn_id,tag,now()))
         return {"tag":tag}
 
+    def story_arc_anchors(self):
+        from local_web.native_arc_catalog import historical_anchor_refs
+        with self.db() as c:
+            return historical_anchor_refs(c)
+
     def story_style_profile(self):
         from providers.astra.style_feedback import profile_from_votes
         with self.db() as c:
