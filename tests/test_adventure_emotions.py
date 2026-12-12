@@ -35,7 +35,7 @@ class ScopeTests(unittest.TestCase):
 
 @unittest.skipUnless(native,"Native Concordia dependency in dedicated CI")
 class EmotionalNpcTests(unittest.TestCase):
-    def factory(self,actions=None,*,embedder=None,batched_emotions=False):
+    def factory(self,actions=None,*,embedder=None,batched_emotions=False,combined_npc_action=False):
         from examples.adventure import runner,story_state
         from concordia.components.agent.human_act_component import HumanActComponent
         class Model(runner.RichLocalMockModel):
@@ -44,7 +44,13 @@ class EmotionalNpcTests(unittest.TestCase):
                 self.emotion_prompts=[]
                 self.action_prompts=[]
                 self.batched_prompts=[]
+                self.combined_prompts=[]
             def sample_text(self,prompt,**kwargs):
+                if prompt.startswith("EDWARD_NPC_COMBINED_ACTION\n"):
+                    self.combined_prompts.append(prompt)
+                    return json.dumps({"action":"— Нет.","experience":"I am feeling cautious.","expression":"quiet voice",
+                        "modalities":{"prosody":"quiet"},"working_memory":"I remember my obligation.",
+                        "self_perception":"I am responsible for the workers."})
                 if "Определи эмоциональную реакцию только этого персонажа" in prompt:
                     self.batched_prompts.append(prompt)
                     return json.dumps({"experience":"I am feeling cautious.","expression":"quiet voice",
@@ -86,8 +92,35 @@ class EmotionalNpcTests(unittest.TestCase):
                 raise AssertionError("Unexpected human input")
             return actions.pop(0)
         sim=make_emotional_adventure(model=model,
-            player_act_component=HumanActComponent(input_reader=read),bible=bible,scope="synthetic",embedder=embedder,batched_emotions=batched_emotions)
+            player_act_component=HumanActComponent(input_reader=read),bible=bible,scope="synthetic",embedder=embedder,batched_emotions=batched_emotions,combined_npc_action=combined_npc_action)
         return sim,model
+
+    def test_combined_npc_action_preserves_private_state_and_short_reply(self):
+        from concordia.typing.entity import free_action_spec
+        from examples.adventure.roster_manager import extract_entity_memories
+        sim,model=self.factory(combined_npc_action=True)
+        other=None
+        try:
+            a=sim.roster.get_live_entity("Tarin")
+            a.observe("The damaged ferry is still closed.")
+            spec=free_action_spec(call_to_action="EDWARD_EMOTIONAL_TEST: What does {name} do?",tag="diagnostic")
+            self.assertEqual(a.act(spec),"— Нет.")
+            self.assertEqual(len(model.combined_prompts),1)
+            self.assertFalse(model.batched_prompts or model.emotion_prompts or model.action_prompts)
+            self.assertEqual(a.get_component("WorkingMemory").get_narrative(),"I remember my obligation.")
+            self.assertEqual(a.get_component("EmotionalExpression").get_expression_modalities()["prosody"],"quiet")
+            self.assertIn("[self reflection] I am responsible for the workers.",extract_entity_memories(a))
+            other,restored=self.factory(combined_npc_action=True)
+            other.load_from_checkpoint(json.loads(json.dumps(sim.make_checkpoint_data(),allow_nan=False)))
+            a=other.roster.get_live_entity("Tarin")
+            self.assertEqual(a.get_component("WorkingMemory").get_narrative(),"I remember my obligation.")
+            a.observe("The ferry is still closed.")
+            self.assertEqual(a.act(spec),"— Нет.")
+            self.assertEqual(len(restored.combined_prompts),1)
+            self.assertIn("I remember my obligation.",restored.combined_prompts[0])
+        finally:
+            if other:other.stop()
+            sim.stop()
 
     def test_batched_npc_context_one_inference_and_restore(self):
         from concordia.typing.entity import free_action_spec
