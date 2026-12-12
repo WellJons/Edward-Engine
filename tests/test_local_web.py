@@ -25,7 +25,7 @@ class LocalStoreTests(unittest.TestCase):
         from local_web.jobs import Jobs
         from local_web.native_publication import restored_boundary
         def seal(p):return {"packet":p,"hash":digest(p)}
-        plan=seal({"boundary":{"source_scene":7,"endpoint":"A known opening."}})
+        plan=seal({"player":"Player","boundary":{"source_scene":7,"endpoint":"A known opening."}})
         binding=seal({"plan":plan["hash"],"hidden":[],
             "review":{"packet":{"actors":[{"native_name":"Private Name",
                 "public_label":"Guard","access":"same_room"}]}}})
