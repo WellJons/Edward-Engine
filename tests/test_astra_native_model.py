@@ -105,6 +105,56 @@ class AstraNativeTests(unittest.TestCase):
             self.assertIn("natural Russian",prompt)
             self.assertIn("next voluntary decision",prompt)
 
+    def test_story_remote_prelude_uses_native_fairness_and_validates_private_state(self):
+        from unittest.mock import Mock
+        from scripts.native_turn import complete_remote_story_step
+        from integrations.adventure_checkpoint import _digest
+        sim=Mock();session=(sim,)
+        base={"approved":"previous checkpoint"}
+        profile={"mode":"astra_shared_synthetic"}
+        after={"packet":{"minute":42},"sha256":"old"}
+        with patch("integrations.adventure_world_initiative.opportunities") as options, \
+             patch("integrations.adventure_turn_review.advance_world_step") as advance, \
+             patch("scripts.native_turn.snapshot",return_value=after) as snapshot, \
+             patch("integrations.adventure_turn_review.stage_autonomous",return_value={"packet":{"entries":[]}}) as stage:
+            # Empty roster and personally salient local opportunity never
+            # trigger another model request for a distant NPC.
+            for selection in ([],[{"kind":"local_initiative","actor":"Mera"}]):
+                options.return_value=selection
+                self.assertFalse(complete_remote_story_step(session,base_world=base,profile=profile))
+            advance.assert_not_called()
+            snapshot.assert_not_called()
+            stage.assert_not_called()
+            options.return_value=[{"kind":"remote_initiative","actor":"Oren"}]
+            self.assertTrue(complete_remote_story_step(session,base_world=base,profile=profile))
+            options.assert_called_with(sim,scope="synthetic",limit=1)
+            advance.assert_called_once_with(sim,actor="Oren",scope="synthetic")
+            snapshot.assert_called_once_with(session)
+            self.assertEqual(after["packet"]["diagnostic_model_profile"],profile)
+            self.assertEqual(after["sha256"],_digest(after["packet"]))
+            stage.assert_called_once_with(after,base=base,scope="synthetic")
+
+    def test_story_remote_prelude_does_not_hide_local_or_terminal_consequence(self):
+        from scripts.native_turn import complete_remote_story_step
+        from integrations.adventure_turn_review import WorldContinuationRequiresReview
+        session=(object(),)
+        profile={"mode":"astra_shared_synthetic"}
+        with patch("integrations.adventure_world_initiative.opportunities",return_value=[
+                {"kind":"remote_initiative","actor":"Oren"}]), \
+             patch("integrations.adventure_turn_review.advance_world_step"), \
+             patch("scripts.native_turn.snapshot") as snapshot, \
+             patch("integrations.adventure_turn_review.stage_autonomous") as stage:
+            for entries,physical in (([{"entry":{"kind":"npc_resolution"}}],{}),
+                                     ([],{"deaths":[{"actor":"Player"}]})):
+                snapshot.return_value={"packet":{"player":"Player","physical":physical}}
+                stage.return_value={"packet":{"entries":entries}}
+                with self.assertRaises(WorldContinuationRequiresReview) as error:
+                    complete_remote_story_step(session,base_world={},profile=profile)
+                self.assertEqual(error.exception.code,"specialist_review_required")
+            stage.side_effect=ValueError("Unreviewed change to player-controlled state")
+            with self.assertRaisesRegex(ValueError,"player-controlled state"):
+                complete_remote_story_step(session,base_world={},profile=profile)
+
     def test_explicit_route_does_not_authorize_ordinary_dialogue(self):
         from local_web.story_routes import requested_destination,resolve
         self.assertIsNone(requested_destination("Эд спросил, как перейти в город"))
