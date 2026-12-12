@@ -384,6 +384,9 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
             sim.scene_resolver._resolve_foreground_turn(actor,action,time.perf_counter())
         else:
             sim.scene_resolver._resolve_warm_turn(actor,action,move,loc,time.perf_counter())
+    if minutes is None and move is not None:
+        from integrations.adventure_military import remember_own_formation_resolution
+        remember_own_formation_resolution(sim,actor=actor,after_id=last)
     if (routes.last_rejection is not None or sim.player_steps_completed!=before
         or any(e["id"]>last and e["kind"]=="player_action" for e in w.get_narrative_log())):
         raise ValueError("Autonomous step attempted a rejected or invented human action")
