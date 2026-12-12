@@ -525,7 +525,7 @@ def recall_archive(data,reader,query,*,limit=6,max_new=8,refresh_index=False):
         "fetched_count":fetched,"excerpts":matches}
 
 
-def recall_for_scene(data,reader,*,source_id,source_scene,player_input,events):
+def recall_for_scene(data,reader,*,source_id,source_scene,player_input,events,max_new=4):
     """Use actual player input and observed events to recall historical sources.
 
     Invoked by the existing prepared-context path when private Notion memory
@@ -572,7 +572,7 @@ def recall_for_scene(data,reader,*,source_id,source_scene,player_input,events):
     from core.archive import ArchivePending
     status="ready"
     try:
-        archive=recall_archive(data,reader,query,limit=8,max_new=4)
+        archive=recall_archive(data,reader,query,limit=8,max_new=max_new)
     except (ArchivePending,TimeoutError):
         # Optional historical recall should not block an already prepared
         # scene on temporary network failure. Only use the exact same anchor.
