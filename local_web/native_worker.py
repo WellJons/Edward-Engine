@@ -113,9 +113,54 @@ def narrative_local(row,base,config,*,source_plan=None):
         "blocks":[{"id":e["id"],"kind":e["kind"],"text":e["text"],"verbatim":e["kind"]=="npc_resolution"} for e in t["consequences"]],
         "status":"needs_review","world_changed":False,"history_committed":False}
 
+def restored_step(store,config,*,timeout=1800):
+    """Drive the same existing web queue using the migrated native session."""
+    from core.native_session_store import _atomic_json
+    from scripts.native_session import ALLOWED_ENV
+    jobs=Jobs(store);row=jobs.current()
+    if row is None:return "idle"
+    req=row["request_id"];stage=row["stage"]
+    if row["policy"] is not None and row["policy"]!=config:return "configuration_mismatch"
+    if stage not in (None,"retry_proposal","proposing"):return stage
+    revision,base=store.restored_base()
+    folder=store.path.parent/"restored-work"/req
+    folder.mkdir(parents=True,exist_ok=True)
+    inp=folder/"base.json";out=folder/"result.json"
+    pending=out.with_name(out.name+".pending")
+    if stage=="proposing" and not out.is_file() and not pending.is_file():
+        jobs.move(req,"proposing","failed",error_code="proposal_interrupted")
+        return "failed"
+    if stage is None and not jobs.begin(req,config):return "changed"
+    if stage=="retry_proposal" and not jobs.consume_retry(req):return "changed"
+    try:
+        _atomic_json(inp,base,immutable=True)
+        if not out.is_file():
+            python=Path(config["python"])
+            env={k:v for k,v in os.environ.items() if k.upper() in ALLOWED_ENV}
+            env.update(PYTHONUTF8="1",PYTHONHASHSEED="0",PYTHONPATH=os.pathsep.join(map(str,(ROOT,python.parents[2]/"vendor"/"concordia")))))
+            token=os.environ.get("EDWARD_NOTION_TOKEN")
+            if token:env["EDWARD_NOTION_TOKEN"]=token
+            cmd=[str(python),"-m","scripts.assemble_chronicles_preview","--data",config["restored_data"],
+                "--out",str(out),"--resume-session",str(inp),"--astra-bridge",config["bridge"],
+                "--allow-shared-director","--talemate-python",config["talemate_python"]]
+            if row.get("command")=="continue_world":cmd.append("--world-step")
+            else:cmd.extend(["--action="+row["user_text"]])
+            # Keep raw engine output in the private work directory, not HTTP.
+            with (folder/"worker.log").open("ab") as log:
+                subprocess.run(cmd,cwd=ROOT,env=env,stdout=log,stderr=log,check=True,timeout=timeout)
+        saved=json.loads(out.read_text(encoding="utf-8-sig"))
+        store.restored_publish(req,saved)
+        return "idle"
+    except Conflict:return "changed"
+    except Exception:
+        jobs.move(req,"proposing","failed",error_code="proposal_failed")
+        return "failed"
+
+
 def step(store,config,*,timeout=300):
     """Advance at most one expensive stage, with durable before/after state."""
     from providers.astra.client import ProviderPending
+    if config.get("restored_data"):return restored_step(store,config,timeout=timeout)
     jobs=Jobs(store);row=jobs.current()
     if row is None:return "idle"
     req=row["request_id"];stage=row["stage"]
@@ -198,6 +243,8 @@ def main():
     p.add_argument("--embedding-model");p.add_argument("--astra-bridge",type=Path)
     p.add_argument("--astra-story-play",action="store_true")
     p.add_argument("--combat-catalog",type=Path,help="Local synthetic authored encounter catalog")
+    p.add_argument("--restored-data",type=Path)
+    p.add_argument("--restored-talemate-python",type=Path)
     p.add_argument("--timeout",type=int,default=300);p.add_argument("--once",action="store_true")
     a=p.parse_args()
     if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
@@ -206,10 +253,19 @@ def main():
     if not 1<=a.timeout<=1800:p.error("Invalid timeout")
     try:config=policy(python=a.concordia_python,model=a.model,embedding=a.embedding_model,bridge=a.astra_bridge,astra_world=a.astra_world,astra_story_play=a.astra_story_play,combat_catalog=a.combat_catalog)
     except (ValueError,OSError) as exc:p.error(str(exc))
-    if a.astra_bridge:print("Astra synthetic narrator: shared context, possible credit use. Disable tools in separate test chat.",flush=True)
+    if a.restored_data is not None:
+        if (not a.astra_world or not a.astra_bridge or a.restored_talemate_python is None
+            or not a.restored_talemate_python.is_file() or a.restored_data.resolve().is_relative_to(ROOT)
+            or not a.restored_data.is_dir() or a.astra_story_play or a.combat_catalog):
+            p.error("Restored mode requires Astra-only, existing sources and Talemate environment")
+        config.update(restored_data=str(a.restored_data.resolve()),talemate_python=str(a.restored_talemate_python.resolve()))
+    elif a.restored_talemate_python is not None:p.error("Restored Talemate requires restored data")
+    if a.astra_bridge:print("Astra narrator: shared context, possible credit use. Disable tools in separate test chat.",flush=True)
     with process_lock(a.data/"native-worker.lock"):
         store=Store(a.data/"chat.sqlite3")
-        if store.native_status()["mode"]!="native_rehearsal":p.error("Enable native rehearsal first")
+        status=store.native_status()
+        if status["mode"]!="native_rehearsal":p.error("Enable native rehearsal first")
+        if status.get("restored_local",False)!=bool(a.restored_data):p.error("Worker mode must match the saved timeline")
         jobs=Jobs(store);stop=threading.Event();health=["starting"]
         def pulse():
             while not stop.is_set():
