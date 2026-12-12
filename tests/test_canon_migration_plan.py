@@ -15,8 +15,10 @@ from integrations.canon_migration_physical import prepare_physical,review_profil
 from integrations.canon_migration_plan import prepare_plan,plan_summary,native_traits
 from integrations.canon_migration_notion_profiles import CHARACTER_FIELDS,DYNAMIC_STATE_FIELDS,REQUIRED_PERSONALITY_FIELDS
 
-def fixture_inputs(*,include_economy=False,include_perception=False,notion_boundary=False):
+def fixture_inputs(*,include_economy=False,include_perception=False,notion_boundary=False,player_injury=None):
     data=physical_fixture()
+    if player_injury is not None:
+        data["actors"][0]["condition"]={"injuries":player_injury}
     geography=geography_fixture()
     for k in ("places","factions","canon_place_bindings","canon_polity_bindings","canon_world_calibrations",
               "live_polity_models","affiliations","canon_polity_constituents","travel_routes","journeys","canon_travel_memories"):
@@ -260,3 +262,44 @@ class IntegratedPlanTests(unittest.TestCase):
             self.assertTrue(summary["notion_profiles_applied"])
             self.assertEqual(saved["packet"]["notion_profiles_hash"],receipt["hash"])
             self.assertFalse((root/"chat.sqlite3").exists())
+
+
+    def test_player_prior_condition_is_bound_separately_from_npcs(self):
+        args,placements=fixture_inputs(player_injury="Healing arm injury; recovery time unknown")
+        capture,identities,_,_,physical=args
+        source=next(x for x in physical["packet"]["conditions"] if x["actor"]=="human")
+        origin={"actor":"human","field":"injuries","value":source["physical_fields"]["injuries"],"actor_hash":source["actor_hash"]}
+        condition=review_condition(capture,identities,physical,actor="human",field="injuries",
+            source_hash=digest(origin),blocks=[],prevents_movement=False,min_recovery_minutes=None,
+            evidence="fixture: present injury, no proven movement prohibition",reviewer="fixture")
+        profile=review_profile(capture,identities,physical,actor="human",holder="body:player",reviews=[],reviewer="fixture")
+        human={"profile":profile,"conditions":[condition]}
+        plan=prepare_plan(*args,placements=placements,reviewer="fixture",player_physical=human)
+        self.assertEqual(plan["packet"]["player_physical"],human)
+        self.assertEqual(plan_summary(plan)["physical_profiles"],2)
+        pending=next(x for x in plan["packet"]["pending_actor_fields"] if x["actor"]=="human")
+        self.assertEqual(pending["unmapped_physical_fields"],[])
+        self.assertEqual(plan["packet"]["seeds"][0]["native_name"],"Моряк")
+        self.assertFalse(plan["packet"]["canonical_activation_allowed"])
+        with self.assertRaises(ValueError):
+            prepare_plan(*args,placements=placements,reviewer="fixture",
+                player_physical={"profile":placements[0]["profile"],"conditions":[condition]})
+        with self.assertRaises(ValueError):
+            prepare_plan(*args,placements=placements,reviewer="fixture",
+                player_physical={"profile":profile,"conditions":placements[0]["conditions"]})
+        try:
+            from examples.adventure.world_ledger import WorldLedger
+        except ImportError:
+            return
+        from integrations.adventure_migration_assembly import assemble
+        world,guard,resources=assemble(*args,plan,scope="synthetic")
+        try:
+            injuries=guard.physical.injuries("Путник")
+            self.assertEqual(len(injuries),1)
+            self.assertEqual(injuries[0].description,origin["value"])
+            self.assertIsNone(injuries[0].earliest_recovery)
+            self.assertFalse(guard.physical.movement_blocked("Путник"))
+        finally:
+            guard.close()
+            resources.close()
+            world.bus.close()
