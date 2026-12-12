@@ -10,18 +10,20 @@ from integrations.canon_migration_mapping import _seal
 from integrations.canon_migration_plan import prepare_plan,native_traits
 from integrations.adventure_migration_assembly import assemble
 
-def review_resume(plan,*,observation,inventory,status,evidence,reviewer,scope):
-    if (scope!="synthetic" or digest(plan["packet"])!=plan["hash"]
+def review_resume(plan,*,observation,inventory,status,evidence,reviewer,scope,inventory_complete=True):
+    if (scope!="synthetic" or type(inventory_complete) is not bool or digest(plan["packet"])!=plan["hash"]
         or plan["packet"]["status"]!="private_integrated_rehearsal_plan"
         or not isinstance(inventory,list) or len(inventory)>256
         or any(not isinstance(v,str) or not v.strip() or v!=v.strip() or len(v)>256 for v in inventory)
         or any(not isinstance(v,str) or not v.strip() or len(v)>limit
                for v,limit in ((observation,12000),(status,2000),(evidence,2000),(reviewer,500)))):
         raise ValueError("Exact explicit reviewed local resume data required")
-    return _seal({"scope":scope,"plan":plan["hash"],"boundary":plan["packet"]["boundary"],
+    packet={"scope":scope,"plan":plan["hash"],"boundary":plan["packet"]["boundary"],
         "observation":observation,"inventory":inventory,"player_status":status,
         "reviewer":reviewer,"evidence":evidence,"status":"private_resume_review",
-        "canonical_activation_allowed":False})
+        "canonical_activation_allowed":False}
+    if not inventory_complete:packet["inventory_complete"]=False
+    return _seal(packet)
 
 def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope,
                    macro_attachment=None,encounter=None,notion_profiles=None,astra_director=None):
@@ -59,7 +61,8 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
         raise ValueError("Exact integrated plan required")
     q=resume["packet"]
     if resume!=review_resume(plan,observation=q["observation"],inventory=q["inventory"],
-            status=q["player_status"],evidence=q["evidence"],reviewer=q["reviewer"],scope=scope):
+            status=q["player_status"],evidence=q["evidence"],reviewer=q["reviewer"],scope=scope,
+            inventory_complete=q.get("inventory_complete",True)):
         raise ValueError("Changed resume review")
     if not p["seeds"] or not any(a["location"]==p["player_location"] for a in p["seeds"]):
         raise ValueError("Diagnostic requires at least one reviewed local NPC")
@@ -128,6 +131,7 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
             raise ValueError("Unexpected player opening observation")
         sim._edward_migration_origin=(plan["hash"],resume["hash"])
         sim._edward_migration_director_profile=director_profile
+        sim._edward_inventory_complete=q.get("inventory_complete",True)
         if encounter is not None:
             from integrations.canon_migration_perception import verify_bound_encounter
             from integrations.adventure_reviewed_observations import ReviewedObservations
@@ -190,6 +194,7 @@ def snapshot_local(session,*,scope):
             "native_adventure":native,"resources":res,"routes":guard.snapshot_routes(),
             "physical":guard.physical.snapshot() if guard.physical else None,
             "canonical_activation_allowed":False}
+        if not getattr(sim,"_edward_inventory_complete",True):payload["inventory_complete"]=False
         if getattr(sim,"_edward_migration_director_profile",None) is not None:
             payload["astra_director_profile"]=sim._edward_migration_director_profile
         macro=getattr(sim,"_edward_migration_macro",None)
@@ -228,6 +233,8 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
         or p["resume"]!=resume["hash"] or p["player"]!=plan["packet"]["player"]
         or type(p["minute"]) is not int or p["minute"]<0):
         raise ValueError("Local snapshot belongs to another reviewed origin")
+    if p.get("inventory_complete",True)!=resume["packet"].get("inventory_complete",True):
+        raise ValueError("Saved inventory knowledge differs")
     if ("astra_director_profile" in p)!=(astra_director is not None):
         raise ValueError("Restore requires the original director mode")
     if astra_director is not None:
@@ -380,6 +387,9 @@ def _bind_astra_context(sim,model,plan,policy,profiles):
             "source":row["notion_page_id"],"version":row["notion_source_version"],"facts":fields})
     def context(actor):
         result=foreground_context(sim,actor=actor)
+        result["inventory_complete"]=sim._edward_inventory_complete
+        if not sim._edward_inventory_complete and "player_inventory" in result:
+            result["confirmed_inventory_items"]=result.pop("player_inventory")
         result["recovered_scene"]={"source_scene":p["boundary"]["source_scene"],
             "endpoint":p["boundary"]["endpoint"],"local_perception":facts}
         return result
