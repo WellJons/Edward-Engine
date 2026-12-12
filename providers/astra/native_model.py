@@ -32,8 +32,21 @@ SCENE_DIRECTION = """РЕЖИССУРА ХРОНИК (тестовый мир, �
 У важного персонажа сначала дай читаемый поступок, жест или манеру занять пространство, если это следует из его уже выбранного действия; не начинай знакомство со справки о биографии. Не делай всех одинаково разговорчивыми. В момент клятвы, власти, утраты или перелома допустима весомая запоминающаяся речь, когда она соответствует самому персонажу; в быту не заставляй всех говорить афоризмами.
 Если старое событие действительно вернулось в текущую сцену, покажи изменение поведения и отношений, а не пересказ предыстории. У каждого свидетеля собственный доступный опыт. Большое раскрытие должно менять настоящее, но не закрывать остальные тайны автоматически. Не возвращай обещание только ради красивой цитаты.
 Разделяй кадры и говорящих пустыми строками; короткий отдельный абзац или **редкое смысловое выделение** уместны в переломный момент. Не дроби всю сцену на однострочные фразы и не повторяй постоянно конструкцию «не X, а Y». 
-Не добавляй событий ради красивого текста. Закончи на ясном изменении ситуации, не повторяй вопрос игроку и не перечисляй варианты действий.
+Не добавляй событий ради красивого текста. В пределах разрешаемого действия доводи конфликт или разговор до содержательного результата: не откладывай каждый исход на следующий ход. Показывай самостоятельное действие NPC через доступную ему инициативу, а не только реакцию на Эда. Если механика уже дала результат, не заменяй его очередным ожиданием. Закончи на ясном изменении ситуации, не повторяй вопрос игроку и не перечисляй варианты действий.
 """
+
+def pack_visible_history(history,room):
+    """Preserve full historical rows within the remaining prompt budget."""
+    def encode(rows):
+        return json.dumps(rows,ensure_ascii=False,separators=(",",":"),allow_nan=False)
+    complete=encode(history)
+    if len(complete)<=room:return complete
+    chosen=[]
+    for row in reversed(history):
+        proposed=[row,*chosen]
+        if len(encode(proposed))<=room:chosen=proposed
+    return encode(chosen) if chosen else ""
+
 
 def guarded_resolver_prompt(prompt,*,foreground=None,style_profile=None):
     # The upstream foreground GM schema invites a player_status string, but
@@ -120,8 +133,13 @@ Keep the foreground result proportional to the event: short for routine, several
                 "A distant remembered episode may explain the player's concern, not the current site's state. "
                 "Let an established consequence change the scene through actions, dialogue and actual choices, not a forced callback. "
                 "Never pass this director context as individual NPC knowledge.\n")
-        payload=notice+json.dumps(history,ensure_ascii=False,separators=(",",":"),allow_nan=False)
-        if len(result)+len(payload)<=MAX_PROMPT:result+=payload
+        # Keep as many complete historical source rows as fit. A crowded
+        # foreground must not silently erase all earlier context. Prefer the
+        # newest observed encounter, then retain other selected evidence in
+        # chronological order. No summaries, invented facts or extra calls.
+        room=MAX_PROMPT-len(result)-len(notice)
+        payload=pack_visible_history(history,room)
+        if payload:result+=notice+payload
     return result
 
 def profile(bridge,*,client=None):
