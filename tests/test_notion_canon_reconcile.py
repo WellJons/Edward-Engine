@@ -111,3 +111,38 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(r["status"],"pending_backlinks")
         self.assertEqual(h.pointer_writes,0)
         self.assertEqual(h.prev_status,"Текущая")
+
+
+class CommittedPlanTests(unittest.TestCase):
+    def setUp(self):
+        self.payload=envelope()["payload"]
+        self.metadata={k:self.payload[k] for k in ("title","world_date","location","relations","deltas")}
+        self.committed={k:v for k,v in self.payload.items() if k not in self.metadata}
+
+    def connection(self,review,*,prose=None):
+        from unittest.mock import Mock
+        p=self.committed
+        conn=Mock()
+        conn.execute.return_value.fetchall.return_value=[(p["previous_source"],p["previous_scene"],
+            p["receipt"],p["endpoint"],p["prose"] if prose is None else prose,p["endpoint"],
+            p["event_ids"],"request-1",review)]
+        return conn
+
+    def test_saved_plan_roundtrip(self):
+        from integrations.notion_canon_reconcile import attach_publication_plan,committed_publication_plan
+        original={"canon":True}
+        review=attach_publication_plan(original,self.committed,self.metadata,changes())
+        self.assertNotIn("notion_projection",original)
+        conn=self.connection(review)
+        e,u=committed_publication_plan(conn,self.committed["world"])
+        self.assertEqual(e,envelope())
+        self.assertEqual(u,changes())
+        self.assertIn("a.review",conn.execute.call_args.args[0])
+
+    def test_missing_or_changed_committed_scene_is_not_published(self):
+        from integrations.notion_canon_reconcile import attach_publication_plan,committed_publication_plan
+        with self.assertRaises(ArchiveError):
+            committed_publication_plan(self.connection({}),self.committed["world"])
+        review=attach_publication_plan({"canon":True},self.committed,self.metadata,changes())
+        with self.assertRaises(ArchiveError):
+            committed_publication_plan(self.connection(review,prose="Different scene"),self.committed["world"])
