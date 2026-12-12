@@ -156,12 +156,14 @@ def prepare_plan(capture,identities,geography,routes,physical,*,placements,revie
                 if len(emotional)>12000:
                     raise ValueError("Notion emotional-memory summary exceeds the native field budget")
                 memories.append("Canonical subjective emotional-memory summary from Notion (not a new event): "+emotional.strip())
-        if len(set(memories))!=len(memories):
-            raise ValueError("Duplicate reviewed personal recollection")
+        # Multiple reviewed source records may describe the same recollection.
+        # Preserve every source receipt and selection, but give the native
+        # memory bank one copy of each identical rendered recollection.
+        memories=list(dict.fromkeys(memories))
         relations={}
         for m in mp["relationships"]:
             if m["key"]=="relationship_note":
-                if m["native_other"] in relations:
+                if m["native_other"] in relations and relations[m["native_other"]]!=m["text"]:
                     raise ValueError("Ambiguous reviewed relationship note")
                 relations[m["native_other"]]=m["text"]
         pr=review["profile"]
