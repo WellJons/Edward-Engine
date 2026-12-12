@@ -411,7 +411,7 @@ class NotionCanonReader:
         }
         return {"packet": packet, "hash": digest(packet)}
 
-    def read_story_context(self, *, current_point_id, current_scene_id,
+    def read_story_context(self, *, current_point_id, current_scene_id=None,
                            relation_names=DEFAULT_SCENE_RELATIONS,
                            predecessor_limit=3):
         if (not isinstance(relation_names, dict)
@@ -420,6 +420,11 @@ class NotionCanonReader:
             or type(predecessor_limit) is not int or not 1 <= predecessor_limit <= 3):
             raise ValueError("Invalid relation-first story context request")
         point = self.read_page(current_point_id)
+        if current_scene_id is None:
+            pointer=active_point_block(point)
+            if pointer is None:
+                raise ArchiveError("Automatic resume requires an explicit active scene pointer")
+            current_scene_id=pointer["mentions"][0]
         scene = self.read_page(current_scene_id)
         if scene["id"] not in active_point_references(point):
             raise ArchiveError("Current point does not reference the configured current scene")
