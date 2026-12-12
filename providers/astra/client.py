@@ -28,8 +28,10 @@ class ProviderPending(ProviderError):
 class AstraClient:
     isolated_context = False
 
-    def __init__(self, bridge_dir, *, allow_shared_narrator=False):
+    def __init__(self, bridge_dir, *, allow_shared_narrator=False, allow_shared_director=False):
         self.allow_shared_narrator = allow_shared_narrator is True
+        # Explicit opt-in for one fictional-world director, not isolated NPCs.
+        self.allow_shared_director = allow_shared_director is True
         self.root = Path(bridge_dir)
         self.requests = self.root / 'requests'
 
@@ -104,7 +106,8 @@ class AstraClient:
 
     def submit(self, ident, prompt, *, scope):
         self._id(ident)
-        if scope != 'synthetic' and not (scope == 'story-visible' and self.allow_shared_narrator):
+        if (scope != 'synthetic' and not (scope == 'story-visible' and self.allow_shared_narrator)
+                and not (scope == 'story-director' and self.allow_shared_director)):
             raise ProviderError('Shared provider context: private/canonical requests disabled')
         if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>100000:
             raise ProviderError('Invalid prompt')
