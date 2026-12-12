@@ -55,15 +55,19 @@ def _pages(packet):
         result[ident]=page
     return list(result.values())
 
-def prepare(reader,*,runbook,protocol,v5,narrative_package,current_point,current_scene,predecessors=3):
+def prepare(reader,*,runbook,protocol,v5,narrative_package,current_point,current_scene=None,predecessors=3):
     methods=[uuid_id(x) for x in (runbook,protocol,v5,narrative_package)]
-    if len(set(methods+[uuid_id(current_point),uuid_id(current_scene)]))!=6:
+    base_ids=[*methods,uuid_id(current_point)]
+    if current_scene is not None:base_ids.append(uuid_id(current_scene))
+    if len(set(base_ids))!=len(base_ids):
         raise ArchiveError("Distinct methodological and scene pages required")
     # Order matters: the project protocol precedes the narrative sources.
     methodology=[reader.read_page(ident) for ident in methods]
     story=reader.read_story_context(current_point_id=current_point,
         current_scene_id=current_scene,predecessor_limit=predecessors)
     scene=story["packet"]["current_scene"]
+    if scene["id"] in base_ids[:5]:
+        raise ArchiveError("Distinct methodological and scene pages required")
     world=scene["relations"].get("Объекты мира",[])
     arcs=scene["relations"].get("Арка",[])
     if len(world)>16 or len(arcs)>8:
