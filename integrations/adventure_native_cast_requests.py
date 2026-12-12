@@ -176,4 +176,4 @@ def complete_new_cast(sim,*,model,after_id,scope):
     # available. Unexpected native insertion failure discards the fork.
     return apply_debut(sim,source_id=offer["source_id"],source_hash=offer["source_hash"],
         profile=projected,reviewer="Synthetic native request and generated profile; no independent semantic review",
-        scope=scope)
+        scope=scope,independent_review=False)
