@@ -100,6 +100,13 @@ class Contact:
     injury: InjuryEffect | None = None
 
 @dataclass(frozen=True)
+class DefenseOption:
+    ability: str
+    source: str
+    contact: Contact
+
+
+@dataclass(frozen=True)
 class Exchange:
     attack: str
     defense: str
@@ -112,6 +119,32 @@ class Exchange:
     exhausted: Contact | None = None
     exhausted_reason: str = "insufficient_resources"
     declined: Contact | None = None  # enables an actual native voluntary choice
+    alternatives: tuple[DefenseOption,...] = ()
+
+
+def defense_options(exchange):
+    """Exact authored options; an alternative is never a guessed counter."""
+    from integrations.adventure_physical import CONTACT_RESULTS
+    if not isinstance(exchange,Exchange):
+        raise TypeError("Expected authored exchange")
+    if (not isinstance(exchange.alternatives,tuple) or len(exchange.alternatives)>19
+        or any(not isinstance(o,DefenseOption) for o in exchange.alternatives)
+        or (exchange.alternatives and exchange.declined is None)):
+        raise ValueError("Multiple defenses require an authored voluntary encounter")
+    options=(DefenseOption(exchange.defense,exchange.defense_source,exchange.defended),*exchange.alternatives)
+    if (any(not isinstance(o.ability,str) or not o.ability.strip()
+            or not isinstance(o.source,str) or not o.source.strip()
+            or not isinstance(o.contact,Contact) for o in options)
+        or len({o.ability for o in options})!=len(options)):
+        raise ValueError("Distinct source-backed defense options required")
+    for contact in (*[o.contact for o in options],exchange.exhausted,exchange.declined):
+        if contact is not None and (not isinstance(contact,Contact)
+            or contact.result not in CONTACT_RESULTS
+            or not isinstance(contact.visible,str) or not contact.visible.strip()
+            or (contact.injury is not None and (not isinstance(contact.injury,InjuryEffect)
+                or contact.result not in ("contact","partial_contact")))):
+            raise ValueError("Invalid authored contact consequence")
+    return options
 
 TRAINING={
     "Mera":Exchange(ATTACK,DEFENSE,SOURCE,SOURCE,SOURCE,"training_pulse",
@@ -136,21 +169,17 @@ def resolve_authored_exchange(session,*,actor,target,action,exchange,witnesses=(
     retains attempts, reactions, outcomes, injuries and witness receipts.
     Caller must discard the whole disposable fork on unexpected failure.
     """
-    from integrations.adventure_physical import (InteractionRule,deceased,CONTACT_RESULTS,
+    from integrations.adventure_physical import (InteractionRule,deceased,
         propose_npc_physical_attempt,execute_npc_physical_proposal)
     sim,_,routes,_,_=session
     w=sim.ledger;bound=routes.physical
-    if not isinstance(exchange,Exchange):
-        raise TypeError("Expected authored exchange")
-    for contact in (exchange.defended,exchange.exhausted,exchange.declined):
-        if contact is not None and (contact.result not in CONTACT_RESULTS or
-            (contact.injury is not None and contact.result not in ("contact","partial_contact"))):
-            raise ValueError("Invalid authored contact consequence")
+    options=defense_options(exchange)
     player=w.player_name
     controller="player" if actor==player else "world"
     known=bound._profiles.get(actor,{}).get("abilities",{}).get(exchange.attack,{})
-    guard=bound._profiles.get(target,{}).get("abilities",{}).get(exchange.defense,{})
-    if known.get("source")!=exchange.attack_source or guard.get("source")!=exchange.defense_source:
+    guards=bound._profiles.get(target,{}).get("abilities",{})
+    if known.get("source")!=exchange.attack_source or any(
+            guards.get(o.ability,{}).get("source")!=o.source for o in options):
         return {"result":"unavailable","visible":"Необходимая техника пока не установлена в данном сохранении."}
     # This adapter only covers actual world-controlled trained defenders.
     # A conscious player defense must remain a separate explicit decision.
@@ -162,10 +191,12 @@ def resolve_authored_exchange(session,*,actor,target,action,exchange,witnesses=(
         return {"result":"unavailable","visible":"Участники столкновения сейчас не находятся в подходящей позиции."}
     if bound.eligibility(actor,exchange.attack,controller)["status"]!="eligible":
         return {"result":"unavailable","visible":"Не удалось применить технику: сейчас она недоступна."}
-    status=bound.eligibility(target,exchange.defense,"world")
-    can_defend=status["status"]=="eligible"
+    statuses={o.ability:bound.eligibility(target,o.ability,"world") for o in options}
+    eligible=[o.ability for o in options if statuses[o.ability]["status"]=="eligible"]
+    can_defend=bool(eligible)
     contact=exchange.defended if can_defend else exchange.exhausted
-    if contact is None or (not can_defend and status.get("reason")!=exchange.exhausted_reason):
+    if contact is None or (not can_defend and any(
+            v.get("reason")!=exchange.exhausted_reason for v in statuses.values())):
         return {"result":"unavailable","visible":"Защитная техника сейчас недоступна. Это столкновение не началось."}
     if can_defend and exchange.declined is None and not any(r["cue_kind"]==exchange.cue_kind and r["ability"]==exchange.defense
         for r in bound._profiles[target].get("reflexes",{}).values()):
@@ -180,9 +211,12 @@ def resolve_authored_exchange(session,*,actor,target,action,exchange,witnesses=(
                   action=action,evidence=exchange.source)
     if can_defend and exchange.declined is not None:
         proposal=propose_npc_physical_attempt(sim,id=reaction_id,actor=target,target=actor,
-            allowed=[exchange.defense],scope="synthetic",reaction_to=ident,cue=exchange.cue)
+            allowed=eligible,scope="synthetic",reaction_to=ident,cue=exchange.cue)
         response=execute_npc_physical_proposal(bound,proposal,id=reaction_id,evidence=exchange.source)
-        if response.ability is None:contact=exchange.declined
+        if response.ability is None:
+            contact=exchange.declined
+        else:
+            contact=next(o.contact for o in options if o.ability==response.ability)
     elif can_defend:
         response=bound.react_to_perceived_cue(incoming=ident,id=reaction_id,actor=target,
             cue_kind=exchange.cue_kind,cue=exchange.cue,perceived=True,evidence=exchange.source)

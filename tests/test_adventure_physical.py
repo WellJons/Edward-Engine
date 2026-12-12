@@ -184,6 +184,47 @@ class PhysicalTests(unittest.TestCase):
         finally:
             close(session)
 
+    def test_authored_multi_defense_uses_actual_npc_choice_and_distinct_contact(self):
+        from dataclasses import replace
+        from examples.adventure.runner import RichLocalMockModel
+        from scripts.native_session_rehearsal import initial,close
+        from integrations.adventure_story_combat import (DefenseOption,Contact,FREE_TRAINING,FREE_ACTION,
+            COUNTER,COUNTER_SOURCE,DEFENSE,resolve_authored_exchange)
+        class ChoiceModel(RichLocalMockModel):
+            def sample_choice(self,prompt,responses,**kwargs):
+                options=list(responses)
+                for i,key in enumerate(options):
+                    if f"({key}) Attempt technique: {COUNTER}\n" in prompt:
+                        return i,key,{}
+                return super().sample_choice(prompt,responses,**kwargs)
+        session=initial([],story_combat=True,model=ChoiceModel())
+        try:
+            sim,res,routes,_,_=session
+            sim.roster.get_live_entity("Mera").get_act_component()._randomize_choices=False
+            # This is a separate synthetic authored collision, not a rule
+            # that an arbitrary counter always defeats another technique.
+            exchange=replace(FREE_TRAINING,alternatives=(DefenseOption(COUNTER,COUNTER_SOURCE,
+                Contact("avoided","The two test pulses miss each other.")),))
+            result=resolve_authored_exchange(session,actor=sim.ledger.player_name,
+                target="Mera",action=FREE_ACTION,exchange=exchange)
+            self.assertEqual(result["result"],"avoided")
+            self.assertEqual(res.ledger.stock("body:player","mana"),4)
+            self.assertEqual(res.ledger.stock("body:mera","mana"),2)
+            physical=routes.physical.snapshot()
+            self.assertEqual(len(physical["reactions"]),1)
+            self.assertEqual(physical["reactions"][0]["ability"],COUNTER)
+            self.assertEqual(physical["outcomes"][0]["rule"]["defense"],COUNTER)
+            self.assertFalse(physical["injuries"])
+            sim.ledger.advance_clock(1)
+            before=routes.physical.snapshot()
+            invalid=replace(exchange,alternatives=(replace(exchange.alternatives[0],source="wrong"),))
+            refused=resolve_authored_exchange(session,actor=sim.ledger.player_name,
+                target="Mera",action=FREE_ACTION,exchange=invalid)
+            self.assertEqual(refused["result"],"unavailable")
+            self.assertEqual(routes.physical.snapshot(),before)
+        finally:
+            close(session)
+
     def test_authored_exchange_reuses_other_techniques_and_persists_harm(self):
         from integrations.adventure_story_combat import Exchange,Contact,InjuryEffect,resolve_authored_exchange
         session=self.session();fresh=None

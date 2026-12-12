@@ -79,3 +79,18 @@ class NaturalCombatInputTests(unittest.TestCase):
         self.assertIn("Не повторяй прошедший удар",actual)
         self.assertIn("The attempt was blocked.",actual)
         self.assertNotIn("Уже разрешённые столкновения в этом ходе",guarded_resolver_prompt(p))
+
+
+    def test_authored_alternatives_require_distinct_sources_and_explicit_decline(self):
+        from dataclasses import replace
+        from integrations.adventure_story_combat import (DefenseOption,Contact,TRAINING,
+            FREE_TRAINING,defense_options,DEFENSE)
+        alt=DefenseOption("other defense","fixture:other",Contact("avoided","The attack misses."))
+        self.assertEqual([o.ability for o in defense_options(replace(FREE_TRAINING,alternatives=(alt,)))],
+                         [DEFENSE,"other defense"])
+        for exchange in (replace(TRAINING["Mera"],alternatives=(alt,)),
+            replace(FREE_TRAINING,alternatives=(replace(alt,ability=DEFENSE),)),
+            replace(FREE_TRAINING,alternatives=(replace(alt,source=""),)),
+            replace(FREE_TRAINING,alternatives=(replace(alt,contact=Contact("invented","Bad")),))):
+            with self.assertRaises(ValueError):
+                defense_options(exchange)
