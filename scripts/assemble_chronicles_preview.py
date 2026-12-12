@@ -190,6 +190,7 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action,t
         if action is None or consumed:raise RuntimeError("Unexpected human input request")
         consumed.append(action)
         return action
+    print("[phase] restore native session",flush=True)
     session=restore_local(base,*args,old["resume"],input_reader=read_action,model=None,scope="synthetic",
         encounter={"source":review["source"],"binding":binding},notion_profiles=profiles,
         astra_director=director,notion_memory=memory)
@@ -197,15 +198,19 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action,t
         # The same Notion source cache is authoritative for the resumed
         # scene. Optional live archive retrieval uses the configured token,
         # not a user-authored context document or another model.
+        print("[phase] Notion historical recall",flush=True)
         recalled=recall_local_history(data,memory,plan,action)
+        print("[phase] Notion recall complete: "+recalled["status"],flush=True)
         session[0]._edward_director_history=recalled["excerpts"]
         session[0]._edward_director_rules=director_source_rules(memory,action)
+        print("[phase] native action resolution",flush=True)
         if action is None:
             step=advance_world_step(session[0],local_initiative=True,story_initiative=True,scope="synthetic")
         else:
             step=advance_local_player(session,action,scope="synthetic")
             if consumed!=[action]:raise ValueError("Human action was not consumed once")
         client=AstraClient(bridge,allow_shared_director=True)
+        print("[phase] project observations",flush=True)
         checkpoint,projection=project_with_astra(session,base,args[0],args[1],plan,
             review["source"],binding,client=client,request=request,scope="synthetic")
         # A player sentence must not require another browser message just to
@@ -213,6 +218,7 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action,t
         # first, then reuse the existing native local-response scheduler.
         if action is not None:
             from scripts.native_turn import complete_local_response
+            print("[phase] native NPC reply",flush=True)
             if complete_local_response(session[0]):
                 # Review the entire turn for the final public transcript, but
                 # the pending queue contains only the newly added observations.
@@ -291,6 +297,7 @@ def recall_local_history(data,memory,plan,action):
 
 def finish_local_archive(data,target,previous,saved,talemate_python):
     """Reuse the existing isolated native archive worker; no model replay."""
+    print("[phase] Talemate archive",flush=True)
     import os
     import subprocess
     from scripts.native_session import ALLOWED_ENV
