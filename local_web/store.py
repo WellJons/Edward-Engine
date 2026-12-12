@@ -127,18 +127,22 @@ class Store:
             if command is not None:self._require_world_boundary(c)
             elif ch=="chronicles" and self._native_enabled(c):
                 from local_web.story_routes import requested_destination,resolve
-                from integrations.adventure_story_combat import pending_counter,response_choice,RESPONSE_HINT
+                from integrations.adventure_story_combat import response_choice,RESPONSE_HINT
                 story=c.execute("SELECT 1 FROM settings WHERE key='astra_story_play' AND value='1'").fetchone()
                 destination=requested_destination(text)
                 if destination is not None and not story:
                     raise Conflict("Маршруты доступны в режиме истории Astra")
                 if story:
-                    from local_web.archive_storage import unpack
-                    last=c.execute("SELECT private_json,bundle_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
-                    base=unpack(c,last["private_json"],last["bundle_digest"])["pair"] if last else None
-                    if base and pending_counter(base["packet"]["world"]["packet"]) and response_choice(text) is None:
+                    # The atomically published public scene already indicates
+                    # the visible decision boundary. Ordinary input need not
+                    # decompress the private history before it is queued.
+                    ref=c.execute("SELECT body FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
+                    if ref and json.loads(ref["body"])["scene"]["description"]==RESPONSE_HINT and response_choice(text) is None:
                         raise Conflict(RESPONSE_HINT)
                     if destination is not None:
+                        from local_web.archive_storage import unpack
+                        last=c.execute("SELECT private_json,bundle_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+                        base=unpack(c,last["private_json"],last["bundle_digest"])["pair"] if last else None
                         try:resolve(base,text)
                         except ValueError as exc:raise Conflict(str(exc)) from exc
             if command is None and ch=="chronicles" and self._native_enabled(c) and text.casefold()=="продолжай":
