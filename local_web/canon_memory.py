@@ -16,6 +16,8 @@ from integrations.notion_canon_reader import public_summary
 MAX_BYTES=32*1024*1024
 ROOT=Path(__file__).resolve().parents[1]
 METHOD_NAMES=("runbook","protocol","v5","narrative_package")
+SCENE_LINKS=("Сцены","Эталонные сцены","Причинные предшественники")
+EXPANSION_RELATIONS=(*SCENE_LINKS,"Мир","Нарративные нити","Объекты мира","Связанные статьи","Персонажи","Арка")
 
 def _path(data):
     data=Path(data).resolve()
@@ -37,6 +39,20 @@ def _pages(packet):
             if ident in result and result[ident]!=page:
                 raise ArchiveError("Conflicting copies of source page")
             result.setdefault(ident,page)
+    # Optional on-demand expansions use the existing sealed snapshot and
+    # retain the exact relation that established each source's relevance.
+    for entry in packet.get("linked_sources",[]):
+        if not isinstance(entry,dict) or set(entry)!={"entity","relation","page"}:
+            raise ArchiveError("Invalid linked source")
+        origin=result.get(entry["entity"])
+        page=entry["page"]
+        ident=uuid_id(page["id"])
+        if (origin is None or entry["relation"] not in EXPANSION_RELATIONS
+            or ident not in origin["relations"].get(entry["relation"],[])
+            or ident in result
+            or page["source_hash"]!=digest({k:v for k,v in page.items() if k!="source_hash"})):
+            raise ArchiveError("Changed or unrelated linked source")
+        result[ident]=page
     return list(result.values())
 
 def prepare(reader,*,runbook,protocol,v5,narrative_package,current_point,current_scene,predecessors=3):
@@ -74,10 +90,9 @@ def validate(memory):
         raise ArchiveError("Changed methodology or story context")
     return _pages(p)
 
-def refresh(data,reader,**kwargs):
+def _save(data,memory):
     path=_path(data)
-    # Fetch and serialize everything before replacing the previous snapshot.
-    memory=prepare(reader,**kwargs)
+    validate(memory)
     raw=canonical_json(memory).encode("utf-8")
     if len(raw)>MAX_BYTES:
         raise ArchiveError("Private Notion memory exceeds file budget")
@@ -90,6 +105,11 @@ def refresh(data,reader,**kwargs):
     finally:
         if os.path.exists(tmp):os.unlink(tmp)
     return summary(memory)
+
+def refresh(data,reader,**kwargs):
+    # A full explicit refresh starts a new capture; old linked pages are
+    # not silently carried across changed scene/relationship boundaries.
+    return _save(data,prepare(reader,**kwargs))
 
 def load(data):
     with _path(data).open("rb") as stream:
@@ -111,6 +131,73 @@ def summary(memory):
         "world_count":len(p["related_world"]),"arc_count":len(p["related_arcs"]),
         "scene_source_hash":s["current_scene"]["source_hash"],
         "freshness":"last_explicit_refresh","canonical_activation_allowed":False}
+
+def related_index(memory,entity_id,relation):
+    """List actual cached relation IDs without fetching hundreds of scenes."""
+    pages={p["id"]:p for p in validate(memory)}
+    ident=uuid_id(entity_id)
+    if ident not in pages or relation not in EXPANSION_RELATIONS:
+        raise ArchiveError("Unknown cached entity or supported relation")
+    ids=pages[ident]["relations"].get(relation,[])
+    return {"scope":"private_director","snapshot_hash":memory["hash"],
+        "entity":ident,"relation":relation,
+        "sources":[{"id":i,"cached":i in pages,
+                    **({"title":pages[i]["title"]} if i in pages else {})} for i in ids],
+        "model_export_allowed":False}
+
+
+def expand(data,reader,*,entity_id,relation,page_ids):
+    """Fetch only explicitly selected actual links; persist once, not per turn.
+
+    Cached links establish selection, not temporal truth or actor knowledge.
+    Expanded pages are private evidence and never enter a model automatically.
+    """
+    memory=load(data)
+    index=related_index(memory,entity_id,relation)
+    if not isinstance(page_ids,(list,tuple)) or not 1<=len(page_ids)<=16:
+        raise ValueError("Select 1–16 related page IDs")
+    ids=[uuid_id(i) for i in page_ids]
+    eligible={row["id"]:row["cached"] for row in index["sources"]}
+    if len(set(ids))!=len(ids) or any(i not in eligible for i in ids):
+        raise ArchiveError("Selection contains duplicate or unrelated sources")
+    packet=memory["packet"]
+    added=[]
+    for ident in ids:
+        if eligible[ident]:continue
+        page=reader.read_page(ident)
+        added.append({"entity":index["entity"],"relation":relation,"page":page})
+    if added:
+        packet["linked_sources"]=[*packet.get("linked_sources",[]),*added]
+        memory={"packet":packet,"hash":digest(packet)}
+        result=_save(data,memory)
+    else:
+        result=summary(memory)
+    return {**result,"added_count":len(added),
+            "linked_source_count":len(packet.get("linked_sources",[]))}
+
+
+def _scene_order(page):
+    value=page["properties"].get("Порядок")
+    if type(value) not in (int,float) or not 0<=value<10**9 or int(value)!=value:
+        return None
+    return int(value)
+
+
+def _historical_scene(memory,scene_id):
+    """Use only a captured earlier scene, not a future/cancelled card."""
+    p=memory["packet"];story=p["story"]["packet"]
+    current=story["current_scene"]
+    scenes={x["id"]:x for x in story["causal_predecessors"]}
+    for e in p.get("linked_sources",[]):
+        if e["relation"] in SCENE_LINKS:scenes[e["page"]["id"]]=e["page"]
+    scene=scenes.get(uuid_id(scene_id))
+    stop=_scene_order(current)
+    order=_scene_order(scene) if scene else None
+    if (scene is None or scene["id"]==current["id"] or stop is None or order is None
+        or order>=stop or scene["properties"].get("Статус")!="Канон"):
+        raise ArchiveError("Not a captured earlier canonical scene")
+    return scene
+
 
 def excerpts(memory,query,*,limit=6):
     """Reuse exact existing source retrieval locally; never send to shared Astra."""
@@ -144,7 +231,7 @@ def resume_anchor(memory,scene_id,quote,*,block_id=None):
     scenes={p["id"]:p for p in [story["current_scene"],*story["causal_predecessors"]]}
     page=scenes.get(ident)
     if page is None:
-        raise ArchiveError("Scene is not in the captured causal source set")
+        page=_historical_scene(memory,ident)
     def ordered(blocks):
         for block in blocks:
             yield block
@@ -173,3 +260,22 @@ def resume_anchor(memory,scene_id,quote,*,block_id=None):
         "prefix_hash":digest(prefix),"following_block_count":len(blocks)-index-1,
         "following_character_count_in_block":len(block["text"])-end,
         "canonical_activation_allowed":False,"model_export_allowed":False}
+
+
+def history_document(memory,scene_id,quote,*,block_id=None):
+    """Exact excerpt document for the EXISTING prepare_live_history pipeline.
+
+    Explicit human/director review is still needed for scope, stopping point
+    and provenance. A page order/status alone cannot establish that appended
+    text belongs to the old moment or that the protagonist witnessed it.
+    """
+    validate(memory)
+    page=_historical_scene(memory,scene_id)
+    anchor=resume_anchor(memory,page["id"],quote,block_id=block_id)
+    if not page.get("last_edited_time"):
+        raise ArchiveError("Historical scene has no source version")
+    return {"source_id":page["id"],
+        "page_url":"https://app.notion.com/p/"+page["id"].replace("-",""),
+        "source_version":page["last_edited_time"],"scene_order":_scene_order(page),
+        "canon_status":"Канон","excerpt":quote,
+        "evidence":f"Cached Notion source {page['source_hash']}; block {anchor['block_id']}; offsets {anchor['start']}:{anchor['end']}; snapshot {memory['hash']}. Exact excerpt; chronology and audience require review."}

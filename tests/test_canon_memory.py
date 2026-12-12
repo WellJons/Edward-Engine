@@ -112,3 +112,71 @@ class CanonMemoryTests(unittest.TestCase):
         with self.assertRaises(ArchiveError):
             canon_memory.resume_anchor(loaded,SCENE,"Стой.")
         self.assertEqual(canon_memory.resume_anchor(loaded,SCENE,"Стой.",block_id=two)["block_id"],two)
+
+
+    def test_selective_related_history_expansion_and_migration_document(self):
+        older="00000000-0000-4000-8000-000000000260"
+        later="00000000-0000-4000-8000-000000000261"
+        text_id="00000000-0000-4000-8000-000000000262"
+        self.http.pages[SCENE]["properties"]["Порядок"]={"type":"number","number":294}
+        self.http.pages[P1]["properties"]["Сцены"]=relation("","scenes",[older,later])
+        for sid,order in ((older,215.0),(later,295)):
+            self.http.pages[sid]=page(sid,"Historical",{
+                "Статус":{"type":"select","select":{"name":"Канон"}},
+                "Порядок":{"type":"number","number":order}})
+            self.http.blocks[(sid,None)]={"results":[block(text_id,"paragraph",
+                "Древнее обещание. Поздняя запись.")],"has_more":False}
+        canon_memory.refresh(self.data,NotionCanonReader(self.http),**PARAMS)
+        before=list(self.http.calls)
+        ix=canon_memory.related_index(canon_memory.load(self.data),P1,"Сцены")
+        self.assertEqual([older,later],[r["id"] for r in ix["sources"]])
+        self.assertTrue(all(not r["cached"] for r in ix["sources"]))
+        self.assertEqual(before,self.http.calls)
+        result=canon_memory.expand(self.data,NotionCanonReader(self.http),
+            entity_id=P1,relation="Сцены",page_ids=[older])
+        self.assertEqual(result["added_count"],1)
+        self.assertEqual([f"/pages/{older}",f"/blocks/{older}/children?page_size=100"],
+            [path for _,path in self.http.calls[len(before):]])
+        cached=canon_memory.load(self.data)
+        self.assertTrue(any(x["id"]==older for x in canon_memory.excerpts(cached,"Древнее обещание")["excerpts"]))
+        doc=canon_memory.history_document(cached,older,"Древнее обещание.")
+        self.assertEqual(doc["source_id"],older)
+        self.assertEqual(doc["scene_order"],215)
+        self.assertEqual(doc["excerpt"],"Древнее обещание.")
+        self.assertNotIn("Поздняя запись",json.dumps(doc,ensure_ascii=False))
+        self.assertEqual(set(doc),{"source_id","page_url","source_version","scene_order","canon_status","excerpt","evidence"})
+        self.assertFalse(canon_memory.resume_anchor(cached,older,"Древнее обещание.")["canonical_activation_allowed"])
+        calls=list(self.http.calls)
+        self.assertEqual(canon_memory.expand(self.data,NotionCanonReader(self.http),
+            entity_id=P1,relation="Сцены",page_ids=[older])["added_count"],0)
+        self.assertEqual(calls,self.http.calls)
+        with self.assertRaises(ArchiveError):
+            canon_memory.expand(self.data,NotionCanonReader(self.http),
+                entity_id=P1,relation="Сцены",page_ids=[THREAD])
+        self.assertEqual(cached,canon_memory.load(self.data))
+        canon_memory.expand(self.data,NotionCanonReader(self.http),
+            entity_id=P1,relation="Сцены",page_ids=[later])
+        with self.assertRaises(ArchiveError):
+            canon_memory.history_document(canon_memory.load(self.data),later,"Древнее обещание.")
+        with self.assertRaises(ArchiveError):
+            canon_memory.history_document(canon_memory.load(self.data),SCENE,"Древнее обещание.")
+        self.assertFalse((self.data/"chat.sqlite3").exists())
+
+    def test_failed_related_expansion_preserves_snapshot_and_refresh_resets_links(self):
+        older="00000000-0000-4000-8000-000000000263"
+        archived="00000000-0000-4000-8000-000000000264"
+        self.http.pages[P1]["properties"]["Мир"]=relation("","world",[older,archived])
+        self.http.pages[older]=page(older,"World")
+        self.http.pages[archived]=page(archived,"Unavailable",archived=True)
+        for sid in (older,archived):add_empty_blocks(self.http,sid)
+        canon_memory.refresh(self.data,NotionCanonReader(self.http),**PARAMS)
+        before=canon_memory.load(self.data)
+        with self.assertRaises(ArchiveError):
+            canon_memory.expand(self.data,NotionCanonReader(self.http),
+                entity_id=P1,relation="Мир",page_ids=[older,archived])
+        self.assertEqual(before,canon_memory.load(self.data))
+        canon_memory.expand(self.data,NotionCanonReader(self.http),
+            entity_id=P1,relation="Мир",page_ids=[older])
+        self.assertTrue(canon_memory.related_index(canon_memory.load(self.data),P1,"Мир")["sources"][0]["cached"])
+        canon_memory.refresh(self.data,NotionCanonReader(self.http),**PARAMS)
+        self.assertFalse(canon_memory.related_index(canon_memory.load(self.data),P1,"Мир")["sources"][0]["cached"])

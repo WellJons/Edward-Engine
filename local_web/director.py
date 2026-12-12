@@ -26,6 +26,19 @@ def main():
     anchor.add_argument("--scene",required=True)
     anchor.add_argument("--block")
     anchor.add_argument("--quote-file",required=True,type=Path)
+    index=sub.add_parser("canon-memory-relations",help="List cached entity relation IDs privately, without network")
+    index.add_argument("--entity",required=True)
+    index.add_argument("--relation",required=True)
+    index.add_argument("--out",type=Path,required=True)
+    expand=sub.add_parser("canon-memory-expand",help="Fetch selected linked pages into private cached memory")
+    expand.add_argument("--entity",required=True)
+    expand.add_argument("--relation",required=True)
+    expand.add_argument("--page",action="append",required=True)
+    history=sub.add_parser("canon-history-document",help="Export exact earlier scene excerpt for prepare_live_history review")
+    history.add_argument("--scene",required=True)
+    history.add_argument("--block")
+    history.add_argument("--quote-file",required=True,type=Path)
+    history.add_argument("--out",required=True,type=Path)
     sub.add_parser("pending")
     sub.add_parser("native-enable")
     sub.add_parser("native-status")
@@ -59,7 +72,8 @@ def main():
             p.error("Notion preview failed: "+str(exc))
         return
     if a.data.resolve().is_relative_to(Path(__file__).resolve().parents[1]): p.error("Data must be outside repository")
-    if a.command in ("canon-refresh","canon-memory-status","canon-memory-find","canon-resume-anchor"):
+    if a.command in ("canon-refresh","canon-memory-status","canon-memory-find","canon-resume-anchor",
+                      "canon-memory-relations","canon-memory-expand","canon-history-document"):
         from core.archive import ArchiveError
         from local_web import canon_memory
         from integrations.notion_canon_reader import NotionCanonReader
@@ -73,12 +87,35 @@ def main():
                     current_scene=a.current_scene,predecessors=a.predecessors)
             elif a.command=="canon-memory-status":
                 result=canon_memory.summary(canon_memory.load(a.data))
-            elif a.command=="canon-resume-anchor":
+            elif a.command=="canon-memory-expand":
+                token=os.environ.get("EDWARD_NOTION_TOKEN")
+                if not token:p.error("Set EDWARD_NOTION_TOKEN in this shell")
+                result=canon_memory.expand(a.data,NotionCanonReader.from_token(token),
+                    entity_id=a.entity,relation=a.relation,page_ids=a.page)
+            elif a.command in ("canon-resume-anchor","canon-history-document"):
                 if a.quote_file.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
                     p.error("Use a private quote file outside checkout")
                 if a.quote_file.stat().st_size>16000:p.error("Scene quote file too large")
                 quote=a.quote_file.read_text(encoding="utf-8-sig").rstrip("\r\n")
-                result=canon_memory.resume_anchor(canon_memory.load(a.data),a.scene,quote,block_id=a.block)
+                cached=canon_memory.load(a.data)
+                if a.command=="canon-resume-anchor":
+                    result=canon_memory.resume_anchor(cached,a.scene,quote,block_id=a.block)
+                else:
+                    if a.out.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
+                        p.error("Use a private output file outside checkout")
+                    doc=canon_memory.history_document(cached,a.scene,quote,block_id=a.block)
+                    a.out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+                    fd=os.open(a.out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+                    with os.fdopen(fd,"w",encoding="utf-8") as f:json.dump([doc],f,ensure_ascii=False,allow_nan=False)
+                    result={"status":"private_history_document_saved","review_required":True}
+            elif a.command=="canon-memory-relations":
+                if a.out.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
+                    p.error("Use a private output file outside checkout")
+                result=canon_memory.related_index(canon_memory.load(a.data),a.entity,a.relation)
+                a.out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+                fd=os.open(a.out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+                with os.fdopen(fd,"w",encoding="utf-8") as f:json.dump(result,f,ensure_ascii=False,allow_nan=False)
+                result={"status":"private_relation_index_saved","count":len(result["sources"])}
             else:
                 if a.out.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
                     p.error("Use a private output file outside checkout")
