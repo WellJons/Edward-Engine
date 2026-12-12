@@ -144,7 +144,22 @@ def _visible_excerpt(text,terms,*,limit=700):
     return excerpt,{"start":start,"end":end,"original_length":len(text)},len(_cue_terms(excerpt)&terms)
 
 
-def encounter_sources(turns,*,viewer,location,participants,cue="",actor_only=False):
+def checked_anchor_refs(refs):
+    """Small optional source-reference list, not a private plan packet."""
+    import re
+    if not isinstance(refs,(list,tuple)) or len(refs)>12:
+        raise ValueError("Expected bounded historical anchor references")
+    seen=set()
+    for ref in refs:
+        if (not isinstance(ref,dict) or set(ref)!={"id","hash"}
+            or type(ref["id"]) is not int or ref["id"]<1 or ref["id"] in seen
+            or not isinstance(ref["hash"],str) or not re.fullmatch(r"[a-f0-9]{64}",ref["hash"])):
+            raise ValueError("Invalid historical anchor reference")
+        seen.add(ref["id"])
+    return list(refs)
+
+
+def encounter_sources(turns,*,viewer,location,participants,cue="",actor_only=False,anchor_refs=()):
     """Bounded player-visible causal context BEFORE native foreground resolution.
 
     Preserve earliest/latest actual encounters and reserve space for a cue-
@@ -159,7 +174,8 @@ def encounter_sources(turns,*,viewer,location,participants,cue="",actor_only=Fal
     terms=_cue_terms(cue[:4000])
     names=set(participants)-{viewer}
     groups={}
-    relevant=[]
+    relevant=[];anchored=[]
+    anchors={x["id"]:x["hash"] for x in checked_anchor_refs(anchor_refs)}
     for raw in turns:
         old=checked_turn(raw)
         if old["viewer"]!=viewer:
@@ -187,6 +203,8 @@ def encounter_sources(turns,*,viewer,location,participants,cue="",actor_only=Fal
             else:groups[group][1]=row
             if score:
                 relevant.append((score,group[0]=="actor",row))
+            if anchors.get(e["id"])==event["source_hash"]:
+                anchored.append(row)
     ordered=sorted(groups,key=lambda g:(g[0]!="actor",-groups[g][1]["event"]["id"],g[1]))
     selected=[];used=set()
     import json
@@ -199,6 +217,12 @@ def encounter_sources(turns,*,viewer,location,participants,cue="",actor_only=Fal
     # Reserve one current and one founding encounter before older recall.
     if ordered:
         add(groups[ordered[0]][1]);add(groups[ordered[0]][0])
+    # A reviewed plan can point us back to a real earlier scene. Do not
+    # transmit its proposed payoff, status or private significance. One
+    # relevant anchor shares the original history budget with normal recall.
+    for row in sorted(anchored,key=lambda x:x["event"]["id"],reverse=True):
+        before=len(selected);add(row)
+        if len(selected)>before:break
     for _,_,row in sorted(relevant,key=lambda x:(-x[0],not x[1],-x[2]["event"]["id"]))[:2]:
         add(row)
     for index in (1,0):
