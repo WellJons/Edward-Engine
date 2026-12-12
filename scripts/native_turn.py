@@ -137,7 +137,7 @@ def complete_combat_witness_response(sim,training):
 
 
 def propose(action,*,base=None,model_name=None,embedding_model=None,destination=None,preparation=None,
-            reviewed_remote_world=None,astra_bridge=None,astra_request=None,story_context_version=0):
+            reviewed_remote_world=None,astra_bridge=None,astra_request=None,story_context_version=0,style_profile=None):
     if type(story_context_version) is not int or story_context_version not in (0,1,2) or (story_context_version and astra_bridge is None):
         raise ValueError("Versioned story context requires Astra")
     if not isinstance(action,str) or not action.strip() or len(action)>16000:
@@ -164,7 +164,7 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         models,embedders=factories(model_name,embedding_model)
         model,embedder=models("diagnostic-world"),embedders("diagnostic-world")
     if astra_bridge is not None:
-        model=make_model(astra_bridge,astra_request,scope="synthetic")
+        model=make_model(astra_bridge,astra_request,scope="synthetic",style_profile=style_profile)
         from examples.adventure.adventure_prefab import default_embedder
         embedder=default_embedder
     if preparation is not None and reviewed_remote_world is not None:
@@ -299,7 +299,7 @@ def complete_remote_story_step(session,*,base_world=None,profile):
     return True
 
 
-def propose_astra_world(*,base,astra_bridge,astra_request):
+def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None):
     """Explicit local world step, no dummy player action and no new engine.
 
     A fairly scheduled remote initiative may precede the local beat.
@@ -317,7 +317,7 @@ def propose_astra_world(*,base,astra_bridge,astra_request):
     p=profile(astra_bridge)
     if model_profile(old["world"]["packet"])!=p:
         raise ValueError("Saved model profile differs")
-    model=make_model(astra_bridge,astra_request,scope="synthetic")
+    model=make_model(astra_bridge,astra_request,scope="synthetic",style_profile=style_profile)
     session=restore(copy.deepcopy(old["world"]),factory=lambda:factory([],model=model,embedder=default_embedder),scope="synthetic")
     try:
         sim=session[0];w=sim.ledger
