@@ -10,23 +10,21 @@ from integrations.canon_migration_mapping import _seal
 from integrations.canon_migration_plan import prepare_plan,native_traits
 from integrations.adventure_migration_assembly import assemble
 
-def review_resume(plan,*,observation,inventory,status,evidence,reviewer,scope,inventory_complete=True):
-    if (scope!="synthetic" or type(inventory_complete) is not bool or digest(plan["packet"])!=plan["hash"]
+def review_resume(plan,*,observation,inventory,status,evidence,reviewer,scope):
+    if (scope!="synthetic" or digest(plan["packet"])!=plan["hash"]
         or plan["packet"]["status"]!="private_integrated_rehearsal_plan"
         or not isinstance(inventory,list) or len(inventory)>256
         or any(not isinstance(v,str) or not v.strip() or v!=v.strip() or len(v)>256 for v in inventory)
         or any(not isinstance(v,str) or not v.strip() or len(v)>limit
                for v,limit in ((observation,12000),(status,2000),(evidence,2000),(reviewer,500)))):
         raise ValueError("Exact explicit reviewed local resume data required")
-    packet={"scope":scope,"plan":plan["hash"],"boundary":plan["packet"]["boundary"],
+    return _seal({"scope":scope,"plan":plan["hash"],"boundary":plan["packet"]["boundary"],
         "observation":observation,"inventory":inventory,"player_status":status,
         "reviewer":reviewer,"evidence":evidence,"status":"private_resume_review",
-        "canonical_activation_allowed":False}
-    if not inventory_complete:packet["inventory_complete"]=False
-    return _seal(packet)
+        "canonical_activation_allowed":False})
 
 def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope,
-                   macro_attachment=None,encounter=None,notion_profiles=None,local_models=None):
+                   macro_attachment=None,encounter=None,notion_profiles=None):
     """Build original human/GM/NPC agents using only reviewed local seed data.
 
     The caller supplies a trusted offline fixture model. A zero relative
@@ -40,29 +38,15 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
     from integrations.adventure_routes import RouteBinding,Route
     from integrations.adventure_physical import PhysicalBinding
     from examples.adventure.roster_manager import extract_entity_memories
-    if scope!="synthetic" or not callable(input_reader):
-        raise ValueError("Explicit local rehearsal and human reader required")
-    embedder=None
-    model_profile=None
-    if local_models is None:
-        if not isinstance(model,runner.RichLocalMockModel):
-            raise ValueError("Explicit offline fixture or configured local models required")
-    else:
-        if model is not None or not isinstance(local_models,(tuple,list)) or len(local_models)!=2:
-            raise ValueError("Configure local model and embedding; never pass a shared Astra model")
-        from integrations.concordia_local import installed_profile,factories
-        model_profile=installed_profile(*local_models)
-        models,embedders=factories(*local_models)
-        model=models("private-migration")
-        embedder=embedders("private-migration")
+    if scope!="synthetic" or not callable(input_reader) or not isinstance(model,runner.RichLocalMockModel):
+        raise ValueError("Explicit offline fixture and human reader required")
     p=plan["packet"]
     if plan!=prepare_plan(capture,identities,geography,routes,physical,
             placements=p["placements"],reviewer=p["reviewer"],notion_profiles=notion_profiles,player_physical=p.get("player_physical")):
         raise ValueError("Exact integrated plan required")
     q=resume["packet"]
     if resume!=review_resume(plan,observation=q["observation"],inventory=q["inventory"],
-            status=q["player_status"],evidence=q["evidence"],reviewer=q["reviewer"],scope=scope,
-            inventory_complete=q.get("inventory_complete",True)):
+            status=q["player_status"],evidence=q["evidence"],reviewer=q["reviewer"],scope=scope):
         raise ValueError("Changed resume review")
     if not p["seeds"] or not any(a["location"]==p["player_location"] for a in p["seeds"]):
         raise ValueError("Diagnostic requires at least one reviewed local NPC")
@@ -87,7 +71,7 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
         starting_location=story_state.StartingLocation(name=p["player_location"],exits={}),
         starting_inventory=q["inventory"],seed_npcs=seeds)
     sim=make_emotional_adventure(model=model,player_act_component=HumanActComponent(input_reader=input_reader),
-        bible=bible,scope=scope,physical_context=True,player_name=p["player"],embedder=embedder,
+        bible=bible,scope=scope,physical_context=True,player_name=p["player"],
         max_hot_npcs=max(1,len(seeds)),max_warm_npcs=1,
         reviewed_resume_observation=q["observation"],reviewed_resume_status=q["player_status"])
     resources=guard=None
@@ -130,8 +114,6 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
         if queued.get(p["player"],[])!=[q["observation"]]:
             raise ValueError("Unexpected player opening observation")
         sim._edward_migration_origin=(plan["hash"],resume["hash"])
-        sim._edward_migration_model_profile=model_profile
-        sim._edward_inventory_complete=q.get("inventory_complete",True)
         if encounter is not None:
             from integrations.canon_migration_perception import verify_bound_encounter
             from integrations.adventure_reviewed_observations import ReviewedObservations
@@ -192,9 +174,6 @@ def snapshot_local(session,*,scope):
             "native_adventure":native,"resources":res,"routes":guard.snapshot_routes(),
             "physical":guard.physical.snapshot() if guard.physical else None,
             "canonical_activation_allowed":False}
-        if getattr(sim,"_edward_migration_model_profile",None) is not None:
-            payload["local_model_profile"]=sim._edward_migration_model_profile
-        if not getattr(sim,"_edward_inventory_complete",True):payload["inventory_complete"]=False
         macro=getattr(sim,"_edward_migration_macro",None)
         if macro is not None:
             # Snapshot never advances politics/economy implicitly. The
@@ -214,7 +193,7 @@ def snapshot_local(session,*,scope):
         return {"packet":payload,"hash":_digest(payload)}
 
 def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope,
-                  macro_attachment=None,encounter=None,notion_profiles=None,local_models=None):
+                  macro_attachment=None,encounter=None,notion_profiles=None):
     """Fresh local native restore; no macro-world invented for missing data."""
     from integrations.adventure_checkpoint import _digest,_json,verify_native_roster
     from integrations.adventure_resources import ResourceBinding
@@ -231,14 +210,6 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
         or p["resume"]!=resume["hash"] or p["player"]!=plan["packet"]["player"]
         or type(p["minute"]) is not int or p["minute"]<0):
         raise ValueError("Local snapshot belongs to another reviewed origin")
-    if p.get("inventory_complete",True)!=resume["packet"].get("inventory_complete",True):
-        raise ValueError("Saved inventory knowledge differs")
-    if local_models is None:
-        if "local_model_profile" in p:raise ValueError("Restore requires the saved local model configuration")
-    else:
-        from integrations.concordia_local import installed_profile
-        if p.get("local_model_profile")!=installed_profile(*local_models):
-            raise ValueError("Local model artifacts changed; explicit migration required")
     macro_options=None
     if ("macro" in p)!=("macro_attachment" in p) or ("macro" in p)!=(macro_attachment is not None):
         raise ValueError("Exact reviewed diagnostic macro attachment required on restore")
@@ -253,7 +224,7 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
     if encounter is not None and p["encounter"]!=encounter["binding"]["hash"]:
         raise ValueError("Saved encounter differs from reviewed source")
     sim,res,guard=open_rehearsal(capture,identities,geography,routes,physical,plan,resume,
-        input_reader=input_reader,model=model,scope=scope,encounter=encounter,notion_profiles=notion_profiles,local_models=local_models)
+        input_reader=input_reader,model=model,scope=scope,encounter=encounter,notion_profiles=notion_profiles)
     attached=[]
     try:
         guard.close()
