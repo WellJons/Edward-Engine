@@ -456,3 +456,45 @@ class NotionCanonReader:
             "refresh_policy": "scene_boundary_or_relevant_source_change",
         }
         return {"packet": packet, "hash": digest(packet)}
+
+
+    def history_index(self,scene_id,before,*,max_pages=40):
+        """Read scene metadata only, via Notion's nonmutating query endpoint."""
+        if type(before) is not int or before<1 or type(max_pages) is not int or not 1<=max_pages<=100:
+            raise ValueError("Invalid history index bound")
+        raw=self._get("/pages/"+uuid_id(scene_id))
+        source=uuid_id(raw.get("parent",{}).get("data_source_id"))
+        cursor=None
+        seen=set()
+        records=[]
+        for _ in range(max_pages):
+            body={"page_size":50,"filter":{"and":[
+                {"property":"Статус","select":{"equals":"Канон"}},
+                {"property":"Порядок","number":{"less_than":before}}]},
+                "sorts":[{"property":"Порядок","direction":"descending"}]}
+            if cursor:body["start_cursor"]=cursor
+            result=self.http.call("POST","/data_sources/"+source+"/query",body)
+            rows=result.get("results")
+            if not isinstance(rows,list):raise ArchiveError("Missing scene index results")
+            for row in rows:
+                ident=uuid_id(row.get("id"))
+                props=row.get("properties",{})
+                order=props.get("Порядок",{}).get("number")
+                status=props.get("Статус",{}).get("select") or {}
+                version=row.get("last_edited_time")
+                if (ident in seen or row.get("parent",{}).get("data_source_id")!=source
+                    or row.get("archived") or row.get("is_archived") or row.get("in_trash")
+                    or type(order) not in (int,float) or not 0<=order<before or int(order)!=order
+                    or status.get("name")!="Канон" or not isinstance(version,str) or not version):
+                    raise ArchiveError("Invalid or duplicate historical scene index row")
+                seen.add(ident)
+                fields={name:_rich_text(prop.get(prop["type"],[])) for name,prop in props.items()
+                        if prop.get("type") in ("title","rich_text")}
+                records.append({"id":ident,"order":int(order),"version":version,"fields":fields})
+            if not result.get("has_more"):
+                return {"source":source,"before":before,"records":records}
+            next_cursor=result.get("next_cursor")
+            if not isinstance(next_cursor,str) or not next_cursor or next_cursor==cursor:
+                raise ArchiveError("Scene index cursor lost or repeated")
+            cursor=next_cursor
+        raise ArchiveError("History index exceeds pagination budget")
