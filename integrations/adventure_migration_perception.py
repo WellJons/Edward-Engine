@@ -268,7 +268,10 @@ def inline_npc_projection(inputs,inline):
     event=events[0]
     action=inline.get("action")
     if not isinstance(action,str) or not action.strip():return None
-    if event["text"] not in (action,event["actor"]+" "+action):return None
+    # Native sanitize_narrative_text flattens whitespace. The public view
+    # can retain paragraph breaks without triggering another inference.
+    normalized=lambda text:" ".join(text.split())
+    if normalized(event["text"]) not in (normalized(action),normalized(event["actor"]+" "+action)):return None
     cast={a["native_name"]:a for a in inputs["cast"]}
     actor=cast.get(event["actor"])
     if actor is None or actor["access"] not in ("same_room","adjacent_visible"):return None
