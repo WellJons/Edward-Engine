@@ -52,14 +52,20 @@ def relevant_developments(memory, cues, *, limit=4):
             if item in available and item not in selected:
                 selected.append(item)
                 if len(selected) == limit:
-                    return selected
-    # Keep one current personal obligation salient when possible, even if an
-    # unrelated stream of daily events has filled the most recent memories.
-    if len(selected) < limit:
-        for item in retained:
-            if item not in selected and '"topic": "commitment:' in item:
-                selected.append(item)
-                break
+                    break
+        if len(selected) == limit:
+            break
+    # Reserve one currently retained personal obligation even when all
+    # associative slots were filled by routine beliefs. A newer reviewed
+    # interpretation of the same topic has already superseded the old one.
+    import json
+    commitments=[item for item in retained
+                 if json.loads(item[len(DEVELOPMENT_TAG):])["topic"].startswith("commitment:")]
+    if commitments and not any(item in commitments for item in selected):
+        if len(selected)==limit:
+            selected[-1]=commitments[0]
+        else:
+            selected.append(commitments[0])
     selected.extend(item for item in retained if item not in selected)
     return selected[:limit]
 
