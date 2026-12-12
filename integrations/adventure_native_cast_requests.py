@@ -169,6 +169,7 @@ def complete_new_cast(sim,*,model,after_id,scope,diagnostic=False):
         a=profile["attributes"]
         projected=validate_profile({"name":profile["name"],
             "role_summary":profile["description"]+" Age: "+a["age"]+"; height: "+a["height"]+"; occupation: "+a["occupation"],
+            "goal":a["goal"],
             "traits":a["temperament"]+"; Speech: "+profile["dialogue_instructions"]+
                 "; Fear of loss: "+a["fear_of_loss"]+"; Moral boundary: "+a["moral_boundary"],
             "location_id":offer["location_id"],"tier":"cold",
