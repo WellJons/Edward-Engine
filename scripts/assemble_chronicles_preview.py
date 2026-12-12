@@ -16,7 +16,7 @@ from integrations.canon_migration_mapping import material_candidates
 from scripts.native_turn import write_new
 
 
-def build_preview(directory):
+def build_preview(directory,*,notion_profiles=None):
     directory=Path(directory).resolve()
     root=Path(__file__).resolve().parents[1]
     if directory.is_relative_to(root):
@@ -62,7 +62,7 @@ def build_preview(directory):
     profile=review_profile(capture,identities,physical,actor=player["actor"],holder="preview:player",
         reviews=[],reviewer=reviewer)
     plan=prepare_plan(capture,identities,geography,routes,physical,placements=placements,reviewer=reviewer,
-        player_physical={"profile":profile,"conditions":conditions})
+        player_physical={"profile":profile,"conditions":conditions},notion_profiles=notion_profiles)
     binding=bind_encounter(capture,identities,plan,encounter["source"],encounter["review"],scope="synthetic")
     return (capture,identities,geography,routes,physical,plan),binding
 
@@ -76,9 +76,11 @@ def main():
     target=a.out.resolve()
     if target.is_relative_to(root) or target.exists():
         parser.error("Use a new private output file outside checkout")
-    args,binding=build_preview(a.data)
+    profiles_path=a.data/"notion_profiles.json"
+    notion_profiles=json.loads(profiles_path.read_text(encoding="utf-8-sig")) if profiles_path.is_file() else None
+    args,binding=build_preview(a.data,notion_profiles=notion_profiles)
     from integrations.adventure_migration_assembly import assemble
-    world,guard,resources=assemble(*args,scope="synthetic")
+    world,guard,resources=assemble(*args,scope="synthetic",notion_profiles=notion_profiles)
     try:
         # Store only in the private local file, never print the hidden
         # identities or personal state to the terminal.
