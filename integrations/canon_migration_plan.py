@@ -58,7 +58,7 @@ def _notion_profile_reference(profile):
         "excluded_dynamic_state_fields":profile["excluded_dynamic_state_fields"],
         "has_named_abilities":bool(profile["profile_fields"].get("Именованные техники / навыки")),
         "has_power_scale":bool(profile["profile_fields"].get("Масштаб силы"))}
-def prepare_plan(capture,identities,geography,routes,physical,*,placements,reviewer,notion_profiles=None):
+def prepare_plan(capture,identities,geography,routes,physical,*,placements,reviewer,notion_profiles=None,player_physical=None):
     """One exact input revision and explicit per-actor reviewed placement.
 
     Legacy capture supplies runtime state. When a Notion profile receipt is
@@ -194,6 +194,28 @@ def prepare_plan(capture,identities,geography,routes,physical,*,placements,revie
                 "additional":mp["characterization"]},"notion_profile_source":notion_ref,
             "profile":pr,"conditions":conditions,"claim_review":claims["hash"],
             "material_review":material["hash"],"evidence":review["evidence"]}
+    human_physical=None
+    if player_physical is not None:
+        if not isinstance(player_physical,dict) or set(player_physical)!={"profile","conditions"}:
+            raise ValueError("Exact reviewed player physical state required")
+        pr=player_physical["profile"]
+        q=pr["packet"]
+        aid=player["actor"]
+        if q["actor"]!=aid or pr!=review_profile(capture,identities,physical,actor=aid,
+                holder=q["profile"]["holder"],reviews=q["reviews"],reviewer=q["reviewer"]):
+            raise ValueError("Physical profile belongs to a different player or source")
+        if q["profile"]["holder"] in holders:
+            raise ValueError("Player physical holder collision")
+        conditions=player_physical["conditions"]
+        if not isinstance(conditions,list):raise ValueError("Explicit reviewed player conditions required")
+        seen=set()
+        for cond in conditions:
+            c=cond["packet"]
+            fields=("actor","field","source_hash","blocks","prevents_movement","min_recovery_minutes","evidence","reviewer")
+            if c["actor"]!=aid or c["field"] in seen or cond!=review_condition(capture,identities,physical,**{k:c[k] for k in fields}):
+                raise ValueError("Player condition belongs to a different actor or source")
+            seen.add(c["field"])
+        human_physical={"profile":pr,"conditions":conditions}
     disposition=[]
     for aid,a in sorted(actors.items()):
         status=("human_boundary" if aid==player["actor"] else "reviewed_detached_npc" if aid in selected
@@ -205,7 +227,7 @@ def prepare_plan(capture,identities,geography,routes,physical,*,placements,revie
     # a confirmed absence of capability, condition, relationship or person.
     pending=[]
     for aid,a in sorted(actors.items()):
-        s=selected.get(aid)
+        s=human_physical if aid==player["actor"] else selected.get(aid)
         pr=s["profile"]["packet"] if s and s["profile"] else None
         codes={c["code"] for c in p["capabilities"] if c["actor"]==aid}
         fields=next(x["physical_fields"] for x in p["conditions"] if x["actor"]==aid)
@@ -235,7 +257,7 @@ def prepare_plan(capture,identities,geography,routes,physical,*,placements,revie
             pending_world.append("notion_player_profile_not_mapped")
         else:
             pending_world.append("notion_player_profile_and_ability_reconciliation")
-    return _seal({"capture":capture["hash"],"identities":identities["hash"],"geography":geography["hash"],
+    packet={"capture":capture["hash"],"identities":identities["hash"],"geography":geography["hash"],
         "routes":routes["hash"],"physical":physical["hash"],"boundary":i["boundary"],
         "placements":placements,"reviewer":reviewer,"actor_disposition":disposition,
         "seeds":[selected[k] for k in sorted(selected)],"pending_actor_fields":pending,
@@ -246,7 +268,9 @@ def prepare_plan(capture,identities,geography,routes,physical,*,placements,revie
         "player_profile_source":_notion_profile_reference(player_profile) if player_profile is not None else None,
         "player":player["native_name"],
         "player_location":r["locations"][player["source_location"]],
-        "status":"private_integrated_rehearsal_plan","canonical_activation_allowed":False})
+        "status":"private_integrated_rehearsal_plan","canonical_activation_allowed":False}
+    if human_physical is not None:packet["player_physical"]=human_physical
+    return _seal(packet)
 
 def plan_summary(plan):
     p=plan["packet"]
@@ -257,7 +281,7 @@ def plan_summary(plan):
         counts[a["status"]]=counts.get(a["status"],0)+1
     return {"actors":len(p["actor_disposition"]),"dispositions":counts,"reviewed_seeds":len(p["seeds"]),
         "selected_memory_count":sum(len(a["memories"]) for a in p["seeds"]),
-        "physical_profiles":sum(a["profile"] is not None for a in p["seeds"]),
+        "physical_profiles":sum(a["profile"] is not None for a in p["seeds"])+int(p.get("player_physical") is not None),
         "unmapped_capabilities":sum(len(a["unmapped_capabilities"]) for a in p["pending_actor_fields"]),
         "unmapped_physical_fields":sum(len(a["unmapped_physical_fields"]) for a in p["pending_actor_fields"]),
         "unselected_claim_candidates":sum(a["unselected_claim_candidates"] for a in p["pending_actor_fields"]),
