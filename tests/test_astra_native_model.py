@@ -107,7 +107,7 @@ class AstraNativeTests(unittest.TestCase):
         self.assertEqual(plain,guarded_resolver_prompt(p,foreground=scene|{"prior_visible_encounters":[{"text":"x"*MAX_PROMPT}]}))
         self.assertEqual({"present":[{"name":"Mera"}]},scene)
         cfg=policy(python="python",bridge="bridge",astra_world=True,astra_story_play=True)
-        self.assertEqual(1,cfg["story_context_version"])
+        self.assertEqual(2,cfg["story_context_version"])
         self.assertNotIn("story_context_version",policy(python="python",bridge="bridge",astra_world=True))
 
     def test_autonomous_craft_is_not_a_replayed_player_action(self):
@@ -173,6 +173,47 @@ class AstraNativeTests(unittest.TestCase):
             stage.side_effect=ValueError("Unreviewed change to player-controlled state")
             with self.assertRaisesRegex(ValueError,"player-controlled state"):
                 complete_remote_story_step(session,base_world={},profile=profile)
+
+    def test_travel_background_requires_actual_arrival_and_elapsed_time(self):
+        from unittest.mock import Mock
+        from scripts.native_turn import complete_travel_background
+        sim=Mock();session=(sim,);w=sim.ledger;w.player_name="Player"
+        w.player_location_id="house";w.clock_minutes=115
+        profile={"mode":"fixture"}
+        with patch("integrations.adventure_physical.deceased",return_value=False) as dead, \
+             patch("scripts.native_turn.complete_remote_story_step",return_value=True) as remote:
+            for origin,destination,minute in (("gate",None,100),("house","house",100),
+                                               ("gate","other",100),("gate","house",101)):
+                self.assertFalse(complete_travel_background(session,origin=origin,
+                    destination=destination,before_minute=minute,profile=profile))
+            remote.assert_not_called()
+            self.assertTrue(complete_travel_background(session,origin="gate",
+                destination="house",before_minute=100,profile=profile))
+            remote.assert_called_once_with(session,profile=profile)
+            dead.return_value=True
+            self.assertFalse(complete_travel_background(session,origin="gate",
+                destination="house",before_minute=100,profile=profile))
+            remote.assert_called_once()
+
+    def test_travel_background_snapshots_before_remote_action_only_if_selected(self):
+        from unittest.mock import Mock
+        from scripts.native_turn import complete_remote_story_step
+        sim=Mock();session=(sim,);profile={"mode":"fixture"}
+        with patch("integrations.adventure_world_initiative.opportunities") as options, \
+             patch("scripts.native_turn.story_checkpoint",side_effect=[
+                 {"packet":{"minute":100}},{"packet":{"minute":101}}]) as checkpoint, \
+             patch("integrations.adventure_turn_review.advance_world_step") as advance, \
+             patch("integrations.adventure_turn_review.stage_autonomous",return_value={"packet":{"entries":[]}}) as stage, \
+             patch("integrations.adventure_turn_review._player_death",return_value=None):
+            options.return_value=[{"kind":"local_initiative","actor":"Mera"}]
+            self.assertFalse(complete_remote_story_step(session,profile=profile))
+            checkpoint.assert_not_called()
+            options.return_value=[{"kind":"remote_initiative","actor":"Oren"}]
+            self.assertTrue(complete_remote_story_step(session,profile=profile))
+            self.assertEqual(2,checkpoint.call_count)
+            advance.assert_called_once_with(sim,actor="Oren",scope="synthetic")
+            stage.assert_called_once_with({"packet":{"minute":101}},
+                base={"packet":{"minute":100}},scope="synthetic")
 
     def test_explicit_route_does_not_authorize_ordinary_dialogue(self):
         from local_web.story_routes import requested_destination,resolve
