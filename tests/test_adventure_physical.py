@@ -80,6 +80,39 @@ class PhysicalTests(unittest.TestCase):
             if fresh is not None:close(fresh)
             close(session)
 
+    def test_story_free_sparring_uses_native_npc_choice_and_only_spends_if_chosen(self):
+        from examples.adventure.runner import RichLocalMockModel
+        from scripts.native_session_rehearsal import initial,close
+        from integrations.adventure_story_combat import resolve_training,FREE_ACTION,DEFENSE
+        class ChoiceModel(RichLocalMockModel):
+            decline=True
+            def sample_choice(self,prompt,responses,**kwargs):
+                options=list(responses)
+                for i,text in enumerate(options):
+                    if text==("Decline all listed techniques." if self.decline else "Attempt technique: "+DEFENSE):
+                        return i,text,{}
+                return super().sample_choice(prompt,responses,**kwargs)
+        model=ChoiceModel()
+        session=initial([],story_combat=True,model=model)
+        try:
+            sim,res,routes,_,_=session
+            sim.roster.get_live_entity("Mera").get_act_component()._randomize_choices=False
+            result=resolve_training(session,FREE_ACTION)
+            self.assertEqual("contact",result["result"])
+            self.assertEqual(3,res.ledger.stock("body:mera","mana"))
+            self.assertEqual(4,res.ledger.stock("body:player","mana"))
+            self.assertIsNone(next(iter(routes.physical._reactions.values())).ability)
+            model.decline=False
+            sim.ledger.advance_clock(1)
+            result=resolve_training(session,FREE_ACTION)
+            self.assertEqual("blocked",result["result"])
+            self.assertEqual(2,res.ledger.stock("body:mera","mana"))
+            self.assertEqual(2,res.ledger.stock("body:player","mana"))
+            self.assertEqual(2,len(routes.physical._outcomes))
+            self.assertTrue(res.ledger.is_conserved())
+        finally:
+            close(session)
+
     def test_authored_exchange_reuses_other_techniques_and_persists_harm(self):
         from integrations.adventure_story_combat import Exchange,Contact,InjuryEffect,resolve_authored_exchange
         session=self.session();fresh=None
