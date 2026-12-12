@@ -49,6 +49,75 @@ def validate_profile(profile):
     return copy.deepcopy(profile)
 
 
+def apply_debut(sim, *, source_id, source_hash, profile, reviewer, scope):
+    """Reuse the original native roster creation on an already live fork.
+
+    This is still a synthetic character origin, never an actual public
+    introduction. The caller owns approval and discards a failed fork.
+    """
+    from examples.adventure.world_ledger import NpcRecord, NpcTier, normalize_location_id
+    w=sim.ledger
+    if (scope != "synthetic" or type(source_id) is not int or source_id <= 0
+        or not isinstance(source_hash, str) or len(source_hash) != 64
+        or not _text(reviewer, 500)):
+        raise ValueError("Exact source and independent review required")
+    npc = validate_profile(profile)
+    if (normalize_location_id(npc["location_id"]) != npc["location_id"]
+        or npc["name"] == w.player_name):
+        raise ValueError("Canonical native location ID and distinct character required")
+    journal=w.get_narrative_log()
+    records = [_entry(e) for e in journal if e["id"] == source_id]
+    if (len(records) != 1 or records[0]["kind"] not in _PROVENANCE
+        or digest(records[0]) != source_hash):
+        raise ValueError("New individual needs one exact retained causal world event")
+    source = records[0]
+    if source["location_id"] != npc["location_id"]:
+        raise ValueError("New NPC location must match reviewed origin event")
+    name = npc["name"]
+    identity = digest({"source": source_id, "name": name})
+    marker = "edward.npc.debut." + identity
+    with w.lock:
+        facts = w.to_dict()["world_facts"]
+        if marker in facts or name == w.player_name:
+            raise ValueError("NPC origin already accepted")
+        if any(k.casefold() == name.casefold() for k in w.all_npcs()):
+            raise ValueError("Native NPC identity collision")
+        if w.get_location(npc["location_id"]) is None:
+            raise ValueError("No established location for native NPC")
+        if (npc["tier"] == "hot") != (npc["location_id"] == w.player_location_id):
+            if npc["tier"] != "cold":
+                raise ValueError("HOT must be local and WARM must be remote")
+        if npc["faction"] and npc["faction"] not in w.story.factions:
+            raise ValueError("Unestablished faction cannot be assigned")
+        known = set(w.all_npcs()) | {w.player_name}
+        if any(target not in known for target in npc["relationships"]):
+            raise ValueError("Relationship must refer to an established individual")
+        tier = NpcTier(npc["tier"])
+        record = NpcRecord(name=name, role_summary=npc["role_summary"],
+            goal=npc["goal"], traits=npc["traits"],
+            location_id=npc["location_id"], tier=tier,
+            relationships=npc["relationships"],
+            formative_memories=npc["formative_memories"],
+            faction=npc["faction"], secret=npc["secret"], wound=npc["wound"])
+        sim.roster.spawn_npc(record, initial_tier=tier, rebalance=True)
+        actual = w.get_npc(name)
+        if (actual is None or actual.location_id != npc["location_id"]
+            or actual.goal != npc["goal"] or not actual.sub_minds
+            or actual.formative_memories != npc["formative_memories"]):
+            raise RuntimeError("Original native roster failed to retain personal identity")
+        sim.all_engine_entities()
+        receipt = {"source_id": source_id, "source_hash": source_hash,
+            "name": name, "location_id": npc["location_id"],
+            "profile_hash": digest(npc), "minute": w.clock_minutes,
+            "reviewer": reviewer, "status": "reviewed_new_individual"}
+        w.set_world_fact(marker, digest(receipt))
+        # Private metadata: no instant player exposition or invented scene.
+        w.append_narrative_entry(kind="npc_debut_review", actor=name,
+            text=json.dumps(receipt, sort_keys=True, ensure_ascii=False),
+            location_id=npc["location_id"])
+    return receipt
+
+
 def stage(base, *, source_id, source_hash, profile, reviewer, scope, factory=None):
     """Add one sourced candidate through the native roster on a restored fork.
 
@@ -60,72 +129,16 @@ def stage(base, *, source_id, source_hash, profile, reviewer, scope, factory=Non
     from integrations.adventure_talemate_checkpoint import native_journal
     from integrations.adventure_turn_review import model_profile
     from scripts.native_session_rehearsal import snapshot, close, factory as fixture_factory
-    from examples.adventure.world_ledger import NpcRecord, NpcTier, normalize_location_id
-    if (scope != "synthetic" or type(source_id) is not int or source_id <= 0
-        or not isinstance(source_hash, str) or len(source_hash) != 64
-        or not _text(reviewer, 500)):
-        raise ValueError("Exact source and independent review required")
-    npc = validate_profile(profile)
-    if (normalize_location_id(npc["location_id"]) != npc["location_id"]
-        or npc["name"] == base["packet"].get("player")):
-        raise ValueError("Canonical native location ID and distinct character required")
-    state, journal = native_journal(base)
-    if model_profile(state) != {"mode": "fixture"}:
+    state, _ = native_journal(base)
+    if scope != "synthetic" or model_profile(state) != {"mode": "fixture"}:
         raise ValueError("Only fixture Adventure NPC creation is qualified")
-    records = [_entry(e) for e in journal if e["id"] == source_id]
-    if (len(records) != 1 or records[0]["kind"] not in _PROVENANCE
-        or digest(records[0]) != source_hash):
-        raise ValueError("New individual needs one exact retained causal world event")
-    source = records[0]
-    if source["location_id"] != npc["location_id"]:
-        raise ValueError("New NPC location must match reviewed origin event")
-    name = npc["name"]
-    identity = digest({"source": source_id, "name": name})
-    marker = "edward.npc.debut." + identity
     session = restore(copy.deepcopy(base),
                       factory=factory or (lambda: fixture_factory([])), scope=scope)
     try:
         sim = session[0]
         w = sim.ledger
-        with w.lock:
-            facts = w.to_dict()["world_facts"]
-            if marker in facts or name == w.player_name:
-                raise ValueError("NPC origin already accepted")
-            if any(k.casefold() == name.casefold() for k in w.all_npcs()):
-                raise ValueError("Native NPC identity collision")
-            if w.get_location(npc["location_id"]) is None:
-                raise ValueError("No established location for native NPC")
-            if (npc["tier"] == "hot") != (npc["location_id"] == w.player_location_id):
-                if npc["tier"] != "cold":
-                    raise ValueError("HOT must be local and WARM must be remote")
-            if npc["faction"] and npc["faction"] not in w.story.factions:
-                raise ValueError("Unestablished faction cannot be assigned")
-            known = set(w.all_npcs()) | {w.player_name}
-            if any(target not in known for target in npc["relationships"]):
-                raise ValueError("Relationship must refer to an established individual")
-            tier = NpcTier(npc["tier"])
-            record = NpcRecord(name=name, role_summary=npc["role_summary"],
-                goal=npc["goal"], traits=npc["traits"],
-                location_id=npc["location_id"], tier=tier,
-                relationships=npc["relationships"],
-                formative_memories=npc["formative_memories"],
-                faction=npc["faction"], secret=npc["secret"], wound=npc["wound"])
-            sim.roster.spawn_npc(record, initial_tier=tier, rebalance=True)
-            actual = w.get_npc(name)
-            if (actual is None or actual.location_id != npc["location_id"]
-                or actual.goal != npc["goal"] or not actual.sub_minds
-                or actual.formative_memories != npc["formative_memories"]):
-                raise RuntimeError("Original native roster failed to retain personal identity")
-            sim.all_engine_entities()
-            receipt = {"source_id": source_id, "source_hash": source_hash,
-                "name": name, "location_id": npc["location_id"],
-                "profile_hash": digest(npc), "minute": w.clock_minutes,
-                "reviewer": reviewer, "status": "reviewed_new_individual"}
-            w.set_world_fact(marker, digest(receipt))
-            # Private metadata: no instant player exposition or invented scene.
-            w.append_narrative_entry(kind="npc_debut_review", actor=name,
-                text=json.dumps(receipt, sort_keys=True, ensure_ascii=False),
-                location_id=npc["location_id"])
+        receipt=apply_debut(sim,source_id=source_id,source_hash=source_hash,profile=profile,
+            reviewer=reviewer,scope=scope)
         packet = {"scope": scope, "base": base["sha256"],
                   "world": snapshot(session), "receipt": receipt,
                   "status": "candidate_needs_director_review",
