@@ -168,6 +168,7 @@ def local_known_name_policy(policy,revealed=()):
     """Apply discoveries made during local play, without rewriting source canon."""
     import copy
     result=copy.deepcopy(policy)
+    if not revealed:return result
     actors=result["review"]["packet"]["actors"]
     allowed={a["actor"] for a in actors if not a["name_known"] and a["access"]=="same_room"}
     if not isinstance(revealed,(list,tuple)) or any(not isinstance(k,str) or k not in allowed for k in revealed):
@@ -190,7 +191,7 @@ def discover_local_names(policy,events,decisions,previous=()):
     future extensions; the source itself is never changed.
     """
     known=set(previous)
-    actors={a["native_name"]:a for a in policy["review"]["packet"]["actors"]}
+    actors={a["native_name"]:a for a in policy["review"]["packet"]["actors"] if "name_known" in a}
     by_id={e["id"]:e for e in events}
     chosen={}
     for d in decisions:
