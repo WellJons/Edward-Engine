@@ -109,7 +109,7 @@ function renderWorld(){
   if(!p){container.append(el("p","atlas-empty","Раздел заполнится после локального импорта проверенной перспективы. Неизвестные сведения не генерируются."));return;}
   if(worldTab==="map"){graph(p,container,query);return;}
   if(worldTab==="hero"){
-    container.append(textCard(p.hero.name,p.hero.condition,"Известное состояние героя"));
+    container.append(textCard(p.source==="Текущий тестовый мир Concordia"?"Эд (репетиция)":p.hero.name,p.hero.condition,"Известное состояние героя"));
     for(const [key,title] of [["inventory","Вещи"],["abilities","Способности"]]){
       const card=el("article","atlas-card");card.append(el("h3","",title));
       if(p.hero[key]===null)card.append(el("p","muted","Не установлено"));

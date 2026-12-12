@@ -43,6 +43,12 @@ def prepare_publication(bundle,*,base,action,previous=None):
         raise ValueError("Narrative readout differs from queued human action")
     ref=bundle["reference"]
     public=world_packet(ref)
+    if ref["source"]=="Текущий тестовый мир Concordia":
+        from local_web.native_review import fixture_reference
+        from local_web.story_routes import scene_reference
+        turn=data["turns"][-1]
+        if ref!=scene_reference(pair,turn,fixture_reference(turn)):
+            raise ValueError("Story scene projection differs from committed native state")
     if (ref["scope"]!="fixture" or ref["hero"]["name"]!=data["turns"][-1]["packet"]["viewer"]):
         raise ValueError("Native rehearsal requires matching explicitly synthetic public reference")
     # Only reviewed prose blocks, not raw journal/IDs/private checkpoint,

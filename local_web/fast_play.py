@@ -58,15 +58,22 @@ def select(candidate,base,*,world_only=False):
     destination=None
     # Arrival is accepted only with the explicit player-selected open leg
     # from the saved predecessor and actual native arrival/time evidence.
-    if base is not None and any(x["entry"]["kind"]=="arrival" and x["entry"]["actor"]=="New Location" for x in p["entries"]):
+    if base is not None:
         from local_web.story_routes import resolve
         from integrations.adventure_turn_review import _native_ledger
         route=resolve(base,p["action"])
         if route is not None:
             dest=route["id"]
-            if (_native_ledger(w)["player_location_id"]!=dest or w["minute"]-base["packet"]["world"]["packet"]["minute"]<route["minutes"]):
-                raise ValueError("Arrival differs from approved route")
-            destination=dest
+            current=_native_ledger(w)["player_location_id"]
+            arrivals=[x["entry"] for x in p["entries"]
+                      if x["entry"]["kind"]=="arrival" and x["entry"]["actor"]=="New Location"]
+            if current!=action["location_id"]:
+                if (current!=dest or len(arrivals)!=1 or arrivals[0]["location_id"]!=dest
+                    or w["minute"]-base["packet"]["world"]["packet"]["minute"]<route["minutes"]):
+                    raise ValueError("Arrival differs from approved route")
+                destination=dest
+            elif arrivals:
+                raise ValueError("Arrival without actual movement")
     for item in p["entries"]:
         e=item["entry"]
         if e["id"]<=action["id"] or e["location_id"] not in (action["location_id"],destination):continue

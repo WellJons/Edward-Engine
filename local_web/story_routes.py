@@ -60,7 +60,7 @@ def scene_reference(pair,turn,reference):
     result["scene"].update(title="Текущая сцена",place=node["name"],
         date=native["clock_formatted"])
     # Do not publish the world node description: it may be omniscient.
-    result["hero"]["name"]="Эд (репетиция)"
+    # Keep the actual native viewer identity in the saved reference.
     result["hero"]["inventory"]=list(native["player_inventory"])
     result["places"]=[{"id":origin,"name":node["name"],"description":None,"kind":"other"}]
     for route in choices(pair):
