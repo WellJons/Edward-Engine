@@ -29,6 +29,29 @@ class FakeBridge:
         return {"text":"Synthetic answer."}
 
 class AstraNativeTests(unittest.TestCase):
+    def test_explicit_director_scope_is_distinct_from_visible_narrator(self):
+        from providers.astra.client import AstraClient
+        with tempfile.TemporaryDirectory() as folder:
+            plain=AstraClient(folder,allow_shared_narrator=True)
+            with self.assertRaises(ProviderError):
+                plain.submit("director-denied","Fictional NPC context",scope="story-director")
+            with self.assertRaises(ProviderError):
+                BoundedBridge(plain,"turn",scope="story-director")
+            client=AstraClient(folder,allow_shared_director=True)
+            with self.assertRaises(ProviderError):
+                client.submit("private-denied","Fictional NPC context",scope="private")
+            client.submit("director-ok","Fictional NPC context",scope="story-director")
+            self.assertEqual(client.status("director-ok"),"queued")
+            marker=json.loads((client.requests/"director-ok.json").read_text())
+            self.assertEqual(marker["scope"],"story-director")
+            bridge=BoundedBridge(client,"turn",scope="story-director")
+            with patch.object(client,"result",return_value={"text":"Fictional choice"}):
+                self.assertEqual(bridge.ask("Choose an action.",kind="text",limit=128),"Fictional choice")
+            requests=list((Path(folder)/"inbox").glob("asw-*.json"))
+            self.assertEqual(len(requests),1)
+            prompt=json.loads(requests[0].read_text(encoding="utf-8"))["prompt"]
+            self.assertIn("Различай знания режиссёра и каждого персонажа",prompt)
+
     def test_training_recognizes_explicit_prose_not_questions_or_history(self):
         from integrations.adventure_story_combat import training_target,ACTION,DODGE_ACTION
         for action,target in ((ACTION,"Mera"),(DODGE_ACTION,"Tarin"),
