@@ -132,3 +132,27 @@ writer and retry with exactly the same reviewed plan. No automatic
 generation of that plan, runtime scheduling, SQL acknowledgement, or
 canonical live activation is claimed. No real scene has been published
 during development.
+
+
+## Whole-history recall
+
+The SQL catalog is not a full-text archive: at the observed current #294,
+only a subset of catalog scenes had imported bodies. The private director
+now offers `canon-memory-recall --archive --query "..." --out PRIVATE_FILE`.
+It resolves the actual scene data source from the current page, queries
+every earlier row marked Канон (paged read-only query), ranks its title
+and text properties, and fetches relevant full bodies on demand. The
+private index and cached source pages are stored outside Git, separately
+from the current-scene cache. On a new current scene or explicit
+`--refresh-index`, only matching source IDs, order, status and edit versions
+are carried forward; excluded pages are dropped. Routine cached recall
+does not repeat Notion requests or invoke a model. This is metadata
+search plus exact retrieval of cached/fetched bodies, not exhaustive
+search of text that has not been downloaded yet. The method is available
+to the director but not wired into the synthetic native launcher as a
+canonical play mode.
+
+The local API token and actual Windows runtime remain separate from
+ChatGPT's connected Notion and GitHub tools. The connected workspace
+schema was inspected; cloud API behavior of the local Python reader
+still needs a real local test. No story pages or world state were changed.
