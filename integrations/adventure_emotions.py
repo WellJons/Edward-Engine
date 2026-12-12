@@ -8,6 +8,7 @@ from __future__ import annotations
 
 SALIENT_TAG="[reviewed personal turning point]"
 DEVELOPMENT_TAG="Reviewed personal development: "
+DIRECT_SPEECH_TAG="[direct local speech]"
 
 
 def current_developments(memory):
@@ -43,6 +44,8 @@ def relevant_developments(memory, cues, *, limit=4):
     if not isinstance(cues, (list, tuple)) or any(not isinstance(x, str) for x in cues):
         raise ValueError("Expected individual observed narrative cues")
     retained = current_developments(memory)
+    if not retained:
+        return []
     available = set(retained)
     selected = []
     for cue in cues[:3]:
@@ -93,6 +96,22 @@ def select_turning_points(memory,observation_tag,associative,*,limit=3):
     add(retained[0])
     for item in reversed(retained):add(item)
     return selected
+
+
+def select_dialogue_memory(memory,observation_tag,associative):
+    """One actually observed conversation within the existing recall budget.
+
+    Reuse native associative results first. If ordinary retrieval lost the
+    conversation to unrelated activity, retain the latest personal dialogue.
+    No extra vector query, memory bank, or emotional judgment is required.
+    """
+    def eligible(m):
+        return (m.startswith(observation_tag) and (DIRECT_SPEECH_TAG+" " in m
+            or 'Your local action resolved: {"address":' in m))
+    for item in associative:
+        if eligible(item):return [item]
+    retained=memory.scan(eligible)
+    return list(retained)[-1:]
 
 
 SALIENT_KINDS=("extraordinary","danger","loss","revelation","relationship")
@@ -222,10 +241,11 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
             marked=select_turning_points(memory,tag,result,limit=3)
             stable=memory.scan(lambda m:m.startswith("Own temperament and voice: "))
             development=relevant_developments(memory,cues,limit=4)
+            dialogue=select_dialogue_memory(memory,tag,result)
             ordinary=[m for m in result if m not in marked and m not in stable
-                      and not m.startswith(DEVELOPMENT_TAG)]
+                      and m not in dialogue and not m.startswith(DEVELOPMENT_TAG)]
             identity=stable[-1:]  # existing native persona, not a second profile
-            kept=identity+marked+development
+            kept=list(dict.fromkeys(identity+marked+development+dialogue))
             kept=kept[:limit]+ordinary[:max(0,limit-len(kept))]
             text="\n".join(kept)+"\n"
             self._logging_channel({"Key":self.get_pre_act_label(),"Value":text,

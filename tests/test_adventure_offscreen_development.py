@@ -68,5 +68,26 @@ class RemotePersonalGrowthTests(unittest.TestCase):
             pending_sources(log,{},self.actors,self.fired,limit=2)])
 
 
+    def test_addressed_dialogue_is_independent_personal_source_for_both_participants(self):
+        from integrations.adventure_offscreen_development import dialogue_participants
+        line=event(8,"offscreen_address",json.dumps({"address":{"recipient":"Mera",
+            "words":"I refuse to finance this order."}}))
+        self.assertEqual(dialogue_participants(line),("Oren","Mera"))
+        actors={"Oren","Mera","Tarin"}
+        rows=pending_sources([line],{},actors,{})
+        self.assertEqual([x["actor"] for x in rows],["Oren","Mera"])
+        self.assertTrue(all(x["source_hash"]==digest(line) for x in rows))
+        facts={"edward.psychology.disposition."+digest({"actor":"Oren","source":8}):"review"}
+        self.assertEqual(["Mera"],[x["actor"] for x in pending_sources([line],facts,actors,{})])
+        newer=event(9,"offscreen_address",json.dumps({"address":{"recipient":"Oren",
+            "words":"Then explain your proposal."}}),actor="Mera")
+        rows=pending_sources([line,newer],{},actors,{})
+        self.assertEqual([9,9],[x["source_id"] for x in rows])
+        self.assertEqual(["Mera","Oren"],[x["actor"] for x in rows])
+        self.assertEqual([],pending_sources([line,newer],{},{"Tarin"},{}))
+        self.assertEqual((),dialogue_participants(line|{"kind":"offscreen_intention"}))
+        self.assertEqual((),dialogue_participants(line|{"text":"not a receipt"}))
+
+
 if __name__=="__main__":
     unittest.main()

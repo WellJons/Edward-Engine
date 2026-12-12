@@ -456,7 +456,8 @@ def local_report(world,actor,result,location):
             or entry["location_id"]!=location or entry["text"]!=result
             or entry["tick"]!=world.tick or entry["clock"]!=world.format_clock()):
             return None
-        return speech["recipient"],(f"{actor} says directly to you: "+speech["words"]+
+        from integrations.adventure_emotions import DIRECT_SPEECH_TAG
+        return speech["recipient"],(f"{DIRECT_SPEECH_TAG} {actor} says directly to you: "+speech["words"]+
             " (Their spoken words, not verification of the claims or your agreement.)")
     p=data.get("political",{})
     kind=p.get("kind")

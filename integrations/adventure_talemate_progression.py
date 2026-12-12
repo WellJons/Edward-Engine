@@ -68,6 +68,9 @@ def prepare(world,*,actor,reviewed_hashes,reviewer,scope):
         # everybody else and must never become player knowledge by proximity.
         personal=(e["actor"]==actor and
             (e["kind"]==allowed or (not is_player and e["kind"]=="offscreen_resolution")))
+        if not is_player and e["kind"]=="offscreen_address":
+            from integrations.adventure_offscreen_development import dialogue_participants
+            personal=actor in dialogue_participants(e)
         if not personal and not is_player and e["kind"] in ("scene_resolution","npc_resolution","revelation"):
             # Exact existing reviewed witness receipt, not co-location or
             # inferred global knowledge. Reviewer rationale stays private.
@@ -168,6 +171,9 @@ async def propose(world,brief,*,scene,scope):
         "For durable NPC development, use a named add_attribute or update_attribute with "
         "prefix belief:, relationship: or commitment: and a specific subject. "
         "Describe the NPC\'s own interpretation, not a new external fact or another mind. "
+        "An offscreen_address source records actual spoken words, not their truth, assent, "
+        "the listener's reply or a completed promise. A speaker and a listener may interpret "
+        "the same utterance differently; no forced emotion or relationship change. "
         "For a potential new ability use add_attribute with name 'ability: NAME' and describe "
         "what changed, its limits and causal basis. Existing power has no arbitrary level cap, "
         "but extraordinary transformations require explicit evidence and do not imply immortality. "

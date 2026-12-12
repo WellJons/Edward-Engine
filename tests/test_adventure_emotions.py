@@ -13,6 +13,21 @@ if os.getenv("EDWARD_REQUIRE_NATIVE_CONCORDIA")=="1" and not native:
 
 
 class ScopeTests(unittest.TestCase):
+    def test_personal_dialogue_reuses_associative_results_or_latest_private_observation(self):
+        from types import SimpleNamespace
+        from integrations.adventure_emotions import select_dialogue_memory,DIRECT_SPEECH_TAG,relevant_developments
+        tag="[observation] "
+        old=tag+DIRECT_SPEECH_TAG+" Mera says directly to you: I remember the oath."
+        recent=tag+'Your local action resolved: {"address":{"recipient":"Mera","words":"I remember."}}'
+        ignored="Director note: "+DIRECT_SPEECH_TAG+" Not an observed utterance."
+        rows=[old,recent,ignored]
+        memory=SimpleNamespace(scan=lambda f:[r for r in rows if f(r)])
+        self.assertEqual(select_dialogue_memory(memory,tag,[old]),[old])
+        self.assertEqual(select_dialogue_memory(memory,tag,[]),[recent])
+        self.assertEqual(relevant_developments(memory,["ordinary cue"]),[])
+        rows[:]=[ignored]
+        self.assertEqual(select_dialogue_memory(memory,tag,[]),[])
+
     def test_canon_disabled(self):
         with self.assertRaises(ValueError):
             make_emotional_adventure(model=None,player_act_component=None,bible=None,scope="canonical")
