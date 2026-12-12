@@ -310,3 +310,36 @@ def migration_documents(memory,boundary,selections):
         documents.append(history_document(memory,sid,selection["quote"],
             block_id=selection.get("block_id")))
     return documents
+
+
+def reviewed_resume_boundary(memory,status):
+    """Match the stopped runtime against the exact cached current scene.
+
+    Only used once during migration preparation. A matching scene number alone
+    is insufficient: old branches can reuse the same number. Notion's exact
+    endpoint is the cross-source anchor; the database hash is retained in its
+    original format. Does not grant authority to activate or advance play.
+    """
+    validate(memory)
+    current=memory["packet"]["story"]["packet"]["current_scene"]
+    props=current["properties"]
+    if props.get("Статус")!="Текущая":
+        raise ArchiveError("Expected the current Notion scene")
+    endpoint=props.get("Конечная секунда")
+    if not isinstance(endpoint,str) or not endpoint.strip():
+        raise ArchiveError("Current Notion scene has no exact endpoint")
+    if not isinstance(status,dict):
+        raise ArchiveError("Missing stopped database runtime")
+    world,runtime=status.get("world"),status.get("runtime")
+    if not isinstance(world,dict) or not isinstance(runtime,dict):
+        raise ArchiveError("Missing stopped database runtime")
+    if (runtime.get("source_id")!=current["id"]
+        or runtime.get("source_scene")!=_scene_order(current)
+        or runtime.get("endpoint")!=endpoint):
+        raise ArchiveError("Runtime and Notion disagree on the exact current scene/endpoint")
+    boundary={"world":world["id"],"revision":world["revision"],"minute":world["minute"],
+        "source_scene":runtime["source_scene"],"source_id":runtime["source_id"],
+        "source_hash":runtime["source_hash"],"endpoint":runtime["endpoint"]}
+    from integrations.postgres_migration_source import _status
+    _status(status,boundary)
+    return boundary
