@@ -322,3 +322,43 @@ class CanonMemoryTests(unittest.TestCase):
                 "Забытая клятва",refresh_index=True)
             self.assertEqual(third["cached_body_count"],0)
             self.assertEqual(third["excerpts"],[])
+
+
+    def test_prepared_scene_recall_uses_actual_input_and_cast_for_short_reply(self):
+        self.http.pages[SCENE]["properties"]["Порядок"]={"type":"number","number":294}
+        canon_memory.refresh(self.data,NotionCanonReader(self.http),**PARAMS)
+        cached=canon_memory.load(self.data)
+        reader=NotionCanonReader(self.http)
+        response={"indexed_scene_count":310,"cached_body_count":1,"fetched_count":0,"excerpts":[]}
+        with patch.object(canon_memory,"recall_archive",return_value=response) as recall:
+            result=canon_memory.recall_for_scene(self.data,reader,source_id=SCENE,source_scene=294,
+                player_input="Да",events=[{"report":"Тарек ждёт ответа."}])
+            self.assertIn("Да",recall.call_args.args[2])
+            self.assertIn("Тарек ждёт ответа.",recall.call_args.args[2])
+            self.assertIn(cached["packet"]["story"]["packet"]["participants"][0]["title"],recall.call_args.args[2])
+            self.assertEqual(result["boundary"]["order"],294)
+            self.assertEqual(result["status"],"ready")
+            self.assertFalse(result["model_export_allowed"])
+            with self.assertRaises(ArchiveError):
+                canon_memory.recall_for_scene(self.data,reader,source_id=SCENE,source_scene=293,
+                    player_input="Да",events=[])
+            recall.assert_called_once()
+
+    def test_scene_recall_uses_only_same_anchor_offline_cache(self):
+        from core.archive import ArchivePending
+        self.http.pages[SCENE]["properties"]["Порядок"]={"type":"number","number":294}
+        canon_memory.refresh(self.data,NotionCanonReader(self.http),**PARAMS)
+        current=canon_memory.load(self.data)["packet"]["story"]["packet"]["current_scene"]
+        reader=NotionCanonReader(self.http)
+        result={"indexed_scene_count":310,"cached_body_count":1,"fetched_count":0,"excerpts":[]}
+        with patch.object(canon_memory,"recall_archive",side_effect=[ArchivePending("offline"),result]) as recall, \
+            patch.object(canon_memory,"_archive_read",return_value={"anchor":{"id":SCENE,"hash":current["source_hash"],"before":294}}):
+            r=canon_memory.recall_for_scene(self.data,reader,source_id=SCENE,source_scene=294,player_input="Да",events=[])
+            self.assertEqual(r["status"],"cached_offline")
+            self.assertEqual(recall.call_args.kwargs["max_new"],0)
+        with patch.object(canon_memory,"recall_archive",side_effect=ArchivePending("offline")) as recall, \
+            patch.object(canon_memory,"_archive_read",return_value={"anchor":{"id":SCENE,"hash":"stale","before":294}}):
+            r=canon_memory.recall_for_scene(self.data,reader,source_id=SCENE,source_scene=294,player_input="Да",events=[])
+            self.assertEqual(r["status"],"temporarily_unavailable")
+            self.assertEqual(r["excerpts"],[])
+            recall.assert_called_once()
