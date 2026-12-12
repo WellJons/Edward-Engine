@@ -89,6 +89,7 @@ class Store:
         from integrations.adventure_turn_review import model_profile
         if not Store._native_enabled(c):
             raise Conflict("Автономное продолжение требует тестовой летописи")
+        if Store._restored_enabled(c):return
         if not Store._quality_required(c):
             if not c.execute("SELECT 1 FROM settings WHERE key='astra_story_play' AND value='1'").fetchone():
                 raise Conflict("Автономное продолжение требует строгой репетиции или режима истории Astra")
@@ -126,7 +127,7 @@ class Store:
             if c.execute("SELECT 1 FROM turns WHERE channel=? AND status IN ('queued','running')",(ch,)).fetchone():
                 raise Conflict("Предыдущий ход ещё не завершён")
             if command is not None:self._require_world_boundary(c)
-            elif ch=="chronicles" and self._native_enabled(c):
+            elif ch=="chronicles" and self._native_enabled(c) and not self._restored_enabled(c):
                 from local_web.story_routes import requested_destination,resolve
                 from integrations.adventure_story_combat import response_choice,RESPONSE_HINT
                 story=c.execute("SELECT 1 FROM settings WHERE key='astra_story_play' AND value='1'").fetchone()
@@ -160,7 +161,7 @@ class Store:
     def story_routes(self):
         from local_web.story_routes import choices
         with self.db() as c:
-            if not self._native_enabled(c) or not c.execute("SELECT 1 FROM settings WHERE key='astra_story_play' AND value='1'").fetchone():
+            if self._restored_enabled(c) or not self._native_enabled(c) or not c.execute("SELECT 1 FROM settings WHERE key='astra_story_play' AND value='1'").fetchone():
                 return []
             from local_web.archive_storage import unpack
             last=c.execute("SELECT private_json,bundle_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
@@ -206,6 +207,7 @@ class Store:
                 head=c.execute("SELECT revision FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
                 result["director"]={"mode":"native_rehearsal" if self._native_enabled(c) else "draft_queue",
                     "revision":head["revision"] if head else 0,"canonical":False,"automatic_director":False}
+                result["director"]["restored_local"]=self._restored_enabled(c)
                 result["director"]["quality_required"]=self._quality_required(c)
                 from local_web.jobs import public_job,public_worker
                 result["director"]["job"]=public_job(c)
@@ -473,7 +475,7 @@ class Store:
             enabled=self._native_enabled(c)
             row=c.execute("SELECT revision FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
             from local_web.jobs import public_job,public_worker
-            job=public_job(c);worker=public_worker(c);quality=self._quality_required(c)
+            job=public_job(c);worker=public_worker(c);quality=self._quality_required(c);restored=self._restored_enabled(c)
             from local_web.quality_queue import public_quality
             quality_job=public_quality(c)
             from local_web.planner_queue import public_planner
@@ -488,7 +490,7 @@ class Store:
             delegated_world_job=world_delegate_status(c)
         return {"mode":"native_rehearsal" if enabled else "draft_queue",
                 "revision":row["revision"] if row else 0,"canonical":False,
-                "automatic_director":False,"job":job,"worker":worker,"quality_required":quality,"quality_job":quality_job,"planner_job":planner_job,"world_review_job":world_review_job,"source_direction_job":source_direction_job,"delegated_review_job":delegated_review_job,"delegated_world_job":delegated_world_job}
+                "automatic_director":False,"restored_local":restored,"job":job,"worker":worker,"quality_required":quality,"quality_job":quality_job,"planner_job":planner_job,"world_review_job":world_review_job,"source_direction_job":source_direction_job,"delegated_review_job":delegated_review_job,"delegated_world_job":delegated_world_job}
 
     def native_previous(self):
         """Private local review only; never exposed through the HTTP API."""
@@ -537,6 +539,78 @@ class Store:
         previous=self.native_previous()
         return previous["pair"] if previous else None
 
+
+    @staticmethod
+    def _restored_enabled(c):
+        return c.execute("SELECT 1 FROM settings WHERE key='restored_initial'").fetchone() is not None
+
+    def enable_restored(self,initial):
+        from local_web.native_publication import restored_boundary,restored_reference
+        from local_web.archive_storage import put,encode,hash_text
+        from local_web.world import packet
+        restored_boundary(initial)
+        if initial["status"]!="native_restored_initial_session":
+            raise ValueError("Initial stopped migrated session required")
+        reference=restored_reference(initial,0)
+        public=packet(reference)
+        ident=hash_text(encode(initial))
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            old=c.execute("SELECT value FROM settings WHERE key='restored_initial'").fetchone()
+            if old:
+                if old["value"]!=ident:raise Conflict("Restored timeline belongs to a different initial session")
+                return
+            if (not self._native_enabled(c) or self._quality_required(c)
+                or c.execute("SELECT 1 FROM turns WHERE channel='chronicles' LIMIT 1").fetchone()
+                or c.execute("SELECT 1 FROM world_reference LIMIT 1").fetchone()
+                or c.execute("SELECT 1 FROM native_publications LIMIT 1").fetchone()):
+                raise Conflict("Use a fresh private web data directory for restored Chronicles")
+            c.execute("INSERT INTO settings VALUES('restored_initial',?)",(put(c,initial),))
+            c.execute("INSERT INTO world_reference VALUES(?,?,?,?)",(0,public["digest"],
+                json.dumps(reference,ensure_ascii=False),now()))
+
+    def restored_base(self):
+        from local_web.archive_storage import get,unpack
+        with self.db() as c:
+            c.execute("BEGIN")
+            row=c.execute("SELECT value FROM settings WHERE key='restored_initial'").fetchone()
+            if row is None:raise Conflict("Restored timeline not configured")
+            last=c.execute("SELECT revision,private_json,bundle_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+            if not last:return 0,get(c,row["value"])
+            bundle=unpack(c,last["private_json"],last["bundle_digest"])
+            if bundle.get("restored_local") is not True:raise Conflict("Mixed native timeline")
+            return last["revision"],bundle["pair"]
+
+    def restored_publish(self,request_id,saved):
+        """One atomic chat + native checkpoint + archive commit, no fixture conversion."""
+        from local_web.native_publication import prepare_restored_publication
+        revision,base=self.restored_base()
+        with self.db() as c:
+            row=c.execute("SELECT t.user_text,t.status,n.base_pair,n.base_world FROM turns t JOIN native_requests n ON n.request_id=t.request_id WHERE t.request_id=? AND t.channel='chronicles'",(request_id,)).fetchone()
+            if not row or row["status"]!="queued":raise Conflict("No exact pending restored request")
+            command=self._world_command(c,request_id)
+            action=None if command=="continue_world" else row["user_text"]
+        ready=prepare_restored_publication(saved,base=base,action=action,revision=revision+1)
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if not self._restored_enabled(c):raise Conflict("Restored timeline disabled")
+            head=c.execute("SELECT revision,pair_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+            world=c.execute("SELECT revision,digest FROM world_reference ORDER BY revision DESC LIMIT 1").fetchone()
+            job=c.execute("SELECT stage FROM native_jobs WHERE request_id=?",(request_id,)).fetchone()
+            if ((head["revision"] if head else 0)!=revision
+                or (head["pair_digest"] if head else None)!=row["base_pair"]
+                or not world or world["digest"]!=row["base_world"] or world["revision"]!=revision
+                or not job or job["stage"]!="proposing" or self._world_command(c,request_id)!=command):
+                raise Conflict("Stale restored proposal")
+            stamp=now()
+            cur=c.execute("UPDATE turns SET reply=?,status='done',updated_at=? WHERE request_id=? AND channel='chronicles' AND status='queued' AND user_text=?",
+                (ready["reply"],stamp,request_id,row["user_text"]))
+            if cur.rowcount!=1:raise Conflict("Restored request no longer pending")
+            ref=ready["world"]["reference"]
+            c.execute("INSERT INTO world_reference VALUES(?,?,?,?)",(ref["revision"],ready["world"]["digest"],json.dumps(ref,ensure_ascii=False),stamp))
+            c.execute("INSERT INTO native_publications VALUES(?,?,?,?,?,?,?)",(ready["revision"],request_id,ready["pair_digest"],ready["bundle_digest"],ready["world"]["digest"],ready["private_json"],stamp))
+        return {"revision":ready["revision"],"canonical":False}
+
     def native_publish(self,request_id,bundle):
         from local_web.native_publication import prepare_publication,encode
         from local_web.archive_storage import pack,unpack,index_quality
@@ -544,7 +618,7 @@ class Store:
         # Idempotent exact replay, including after server crash. The public
         # status never includes hashes or private payloads.
         with self.db() as c:
-            if not self._native_enabled(c):raise Conflict("Native rehearsal not enabled")
+            if not self._native_enabled(c) or self._restored_enabled(c):raise Conflict("Expected original fixture publication mode")
             prior=c.execute("SELECT revision,bundle_digest FROM native_publications WHERE request_id=?",(request_id,)).fetchone()
             if prior:
                 if prior["bundle_digest"]!=sha256(encode(bundle).encode("utf-8")).hexdigest():raise Conflict("Different publication for completed request")
