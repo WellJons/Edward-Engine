@@ -19,7 +19,7 @@ def _read(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-async def archive(candidate,approval,base):
+async def archive(candidate,approval,base,*,local_data=None):
     from talemate.tale_mate import Scene
     from talemate.character import Character
     import talemate.instance as instance
@@ -53,7 +53,9 @@ async def archive(candidate,approval,base):
         def close_db(self, *args, **kwargs):
             return None
 
-    data=validate_approval(candidate,approval,base)
+    data=validate_approval(candidate,approval,base) if local_data is None else None
+    if local_data is not None and (base is None or approval is not None):
+        raise ValueError("Restored local archive requires a base and its embedded projection")
     old_agents=dict(instance.AGENTS)
     old_config,old_file=state.CONFIG,state.CONFIG_FILE
     old_scenes_dir=Scene.__dict__.get("scenes_dir")
@@ -65,6 +67,12 @@ async def archive(candidate,approval,base):
         try:
             instance.AGENTS["memory"]=SourceOnlyMemory()
             scene=Scene()
+            if local_data is not None:
+                from integrations.adventure_migration_history import archive_local_projection
+                folder=Path(local_data)
+                return await archive_local_projection(base,candidate,
+                    capture=_read(folder/"capture.json"),identities=_read(folder/"identities.json"),
+                    source=_read(folder/"encounter_review.json")["source"],scene=scene,scope="synthetic")
             if base is None:
                 viewer=data["turn"]["packet"]["viewer"]
                 scene.name="Edward synthetic integrated session"
@@ -88,14 +96,17 @@ async def archive(candidate,approval,base):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate",required=True)
-    parser.add_argument("--approval",required=True)
+    parser.add_argument("--approval")
+    parser.add_argument("--local-data",type=Path,help="Use existing restored migration projection instead of synthetic turn approval")
     parser.add_argument("--base")
     parser.add_argument("--out",required=True)
     args=parser.parse_args()
     base=_read(args.base) if args.base else None
     candidate=_read(args.candidate)
-    approval=_read(args.approval)
-    paired=asyncio.run(archive(candidate,approval,base))
+    if (args.local_data is None)==(args.approval is None):
+        parser.error("Choose exact approval or restored local data")
+    approval=_read(args.approval) if args.approval else None
+    paired=asyncio.run(archive(candidate,approval,base,local_data=args.local_data))
     from core.native_session_store import _atomic_json
     path=Path(args.out)
     if path.exists():
@@ -103,6 +114,10 @@ def main():
             raise ValueError("Refusing to overwrite an existing paired native session")
     else:
         _atomic_json(path,paired,immutable=True)
+    if args.local_data is not None:
+        print(json.dumps({"scope":"synthetic","status":"restored_local_source_archived",
+            "hash":paired["hash"],"message_count":len(paired["packet"]["native_scene"]["history"])},sort_keys=True))
+        return
     print(json.dumps({"scope":"synthetic","status":"paired_source_archived",
                       "sha256":paired["sha256"],
                       "revision":len(paired["packet"]["turns"])},sort_keys=True))
