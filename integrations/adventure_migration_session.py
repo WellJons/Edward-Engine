@@ -214,6 +214,8 @@ def snapshot_local(session,*,scope):
             approved=native["game_masters"][sim.game_master.name]["components"]["context_components"][DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY]["queue"]
             if _json(approved)!=_json(inbox.validate_approved_queue()):
                 raise ValueError("Approved native observation queue changed during snapshot")
+            revealed=getattr(sim,"_edward_revealed_names",[])
+            if revealed:payload["revealed_names"]=list(revealed)
             payload["encounter"]=sim._edward_encounter_origin
             payload["observation_quarantine"]=inbox.snapshot()
         import json
@@ -304,6 +306,9 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
         if encounter is not None:
             from concordia.components.game_master.make_observation import DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY
             inbox=sim._edward_reviewed_observations
+            from integrations.canon_migration_perception import local_known_name_policy
+            sim._edward_revealed_names=p.get("revealed_names",[])
+            inbox.policy=local_known_name_policy(encounter["binding"]["packet"],sim._edward_revealed_names)
             approved=native["game_masters"][sim.game_master.name]["components"]["context_components"][DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY]["queue"]
             if _json(approved)!=_json(inbox.validate_approved_queue()):
                 raise ValueError("Approved native observation queue differs after restore")
@@ -413,8 +418,10 @@ def _bind_astra_context(sim,model,plan,policy,profiles,memory):
         result["director_source_rules"]=getattr(sim,"_edward_director_rules",[])
         if not sim._edward_inventory_complete and "player_inventory" in result:
             result["confirmed_inventory_items"]=result.pop("player_inventory")
+        live_labels={a["native_name"]:a for a in sim._edward_reviewed_observations.policy["review"]["packet"]["actors"]}
+        local_facts=[f|{"public_label":live_labels[f["name"]]["public_label"],"name_known":live_labels[f["name"]]["name_known"]} for f in facts]
         result["recovered_scene"]={"source_scene":p["boundary"]["source_scene"],
-            "endpoint":p["boundary"]["endpoint"],"local_perception":facts,
+            "endpoint":p["boundary"]["endpoint"],"local_perception":local_facts,
             "prior_scene_excerpt":recent,"excerpt_is_historical":True}
         return result
     model.bind_foreground_context(context)
