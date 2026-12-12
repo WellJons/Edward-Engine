@@ -153,6 +153,33 @@ def initialize_session(data,target,args,binding,profiles,*,bridge):
     finally:close_rehearsal(session)
 
 
+
+def pending_interpreter(sim,projection):
+    """Select an established available interpreter only for a new utterance."""
+    inbox=getattr(sim,"_edward_reviewed_observations",None)
+    if inbox is None:return None
+    decisions=projection["packet"]["decisions"]
+    translated={d["translated_from"] for d in decisions if d["channel"]=="translation"}
+    utterance=next((d for d in reversed(decisions) if d["channel"]=="untranslated" and d["id"] not in translated),None)
+    if utterance is None:return None
+    event=next((e for e in sim.ledger.get_narrative_log() if e["id"]==utterance["id"]),None)
+    if event is None:return None
+    actors=inbox.policy["review"]["packet"]["actors"]
+    source=next((a for a in actors if a["native_name"]==event["actor"]),None)
+    if source is None:return None
+    from integrations.adventure_physical import deceased
+    queued=sim.observation_queue.get_all()
+    available=[]
+    for a in actors:
+        name=a["native_name"]
+        if (source["actor"] in a["translation_sources"] and a["access"]=="same_room"
+            and a["comprehension"]=="direct" and name!=event["actor"]
+            and sim.roster.get_live_entity(name) is not None and not deceased(sim.ledger,name)
+            and queued.get(name)):
+            available.append(name)
+    return available[0] if len(available)==1 else None
+
+
 def advance_session(data,target,args,binding,profiles,*,bridge,previous,action,talemate_python=None):
     """Advance exactly one local step using the existing native session.
 
@@ -226,6 +253,14 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action,t
                     review["source"],binding,client=client,request=request+"-reply",scope="synthetic",prior_view=projection)
                 step["minute"]=checkpoint["packet"]["minute"]
                 step["npc_response_completed"]=True
+        interpreter=pending_interpreter(session[0],projection)
+        if interpreter is not None:
+            print("[phase] complete established interpreter reply",flush=True)
+            advance_world_step(session[0],actor=interpreter,foreground_response=True,translation_reply=True,scope="synthetic")
+            checkpoint,projection=project_with_astra(session,base,args[0],args[1],plan,
+                review["source"],binding,client=client,request=request+"-translation",scope="synthetic",prior_view=projection)
+            step["minute"]=checkpoint["packet"]["minute"]
+            step["interpreter_response_completed"]=True
         saved={"status":"native_restored_local_candidate","plan":plan,"routes":args[3],
             "encounter_binding":binding,"resume":old["resume"],"checkpoint":checkpoint,
             "previous_checkpoint":base["hash"],"step":step,"projection":projection,
