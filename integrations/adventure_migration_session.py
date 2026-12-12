@@ -199,6 +199,8 @@ def snapshot_local(session,*,scope):
             "native_adventure":native,"resources":res,"routes":guard.snapshot_routes(),
             "physical":guard.physical.snapshot() if guard.physical else None,
             "canonical_activation_allowed":False}
+        threads=getattr(sim,"_edward_director_threads",[])
+        if threads:payload["director_threads"]=threads
         if not getattr(sim,"_edward_inventory_complete",True):payload["inventory_complete"]=False
         if getattr(sim,"_edward_migration_director_profile",None) is not None:
             payload["astra_director_profile"]=sim._edward_migration_director_profile
@@ -287,6 +289,8 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
                 rec=NpcRecord.from_dict(saved["npcs"][row["profile"]["name"]])
                 sim.roster.spawn_npc(rec,initial_tier=NpcTier.HOT,rebalance=False)
         sim.load_from_checkpoint(native)
+        from integrations.adventure_local_threads import validate_state
+        sim._edward_director_threads=validate_state(p.get("director_threads",[]))
         # Native NPC council state also writes to the shared ledger during
         # restore. The WorldLedger owns the saved personal decision state.
         _restore_saved_councils(sim.ledger,saved["npcs"])
@@ -430,6 +434,8 @@ def _bind_astra_context(sim,model,plan,policy,profiles,memory):
         result["inventory_complete"]=sim._edward_inventory_complete
         # Retrieved scene history belongs to the director, not the NPC's
         # private acting prompt. Keep source identity and original excerpt.
+        from integrations.adventure_local_threads import director_context
+        result["director_threads"]=director_context(sim.ledger,getattr(sim,"_edward_director_threads",[]))
         result["director_historical_evidence"]=getattr(sim,"_edward_director_history",[])
         result["director_source_rules"]=getattr(sim,"_edward_director_rules",[])
         if not sim._edward_inventory_complete and "player_inventory" in result:
