@@ -35,7 +35,7 @@ class ScopeTests(unittest.TestCase):
 
 @unittest.skipUnless(native,"Native Concordia dependency in dedicated CI")
 class EmotionalNpcTests(unittest.TestCase):
-    def factory(self,actions=None,*,embedder=None):
+    def factory(self,actions=None,*,embedder=None,batched_emotions=False):
         from examples.adventure import runner,story_state
         from concordia.components.agent.human_act_component import HumanActComponent
         class Model(runner.RichLocalMockModel):
@@ -43,7 +43,13 @@ class EmotionalNpcTests(unittest.TestCase):
                 super().__init__()
                 self.emotion_prompts=[]
                 self.action_prompts=[]
+                self.batched_prompts=[]
             def sample_text(self,prompt,**kwargs):
+                if "Определи эмоциональную реакцию только этого персонажа" in prompt:
+                    self.batched_prompts.append(prompt)
+                    return json.dumps({"experience":"I am feeling cautious.","expression":"quiet voice",
+                        "modalities":{"prosody":"quiet"},"working_memory":"I remember my obligation.",
+                        "self_perception":"I am responsible for the workers."})
                 if "what salient emotions" in prompt:
                     self.emotion_prompts.append(prompt)
                     if "SKY_RIFT_WITNESSED_871" in prompt:
@@ -80,8 +86,36 @@ class EmotionalNpcTests(unittest.TestCase):
                 raise AssertionError("Unexpected human input")
             return actions.pop(0)
         sim=make_emotional_adventure(model=model,
-            player_act_component=HumanActComponent(input_reader=read),bible=bible,scope="synthetic",embedder=embedder)
+            player_act_component=HumanActComponent(input_reader=read),bible=bible,scope="synthetic",embedder=embedder,batched_emotions=batched_emotions)
         return sim,model
+
+    def test_batched_npc_context_one_inference_and_restore(self):
+        from concordia.typing.entity import free_action_spec
+        sim,model=self.factory(batched_emotions=True)
+        other=None
+        try:
+            a=sim.roster.get_live_entity("Tarin")
+            a.observe("The damaged ferry is still closed.")
+            spec=free_action_spec(call_to_action="EDWARD_EMOTIONAL_TEST: What does {name} do?",tag="diagnostic")
+            a.act(spec)
+            self.assertEqual(len(model.batched_prompts),1)
+            self.assertFalse(model.emotion_prompts)
+            self.assertTrue(model.action_prompts)
+            self.assertEqual(a.get_component("WorkingMemory").get_narrative(),"I remember my obligation.")
+            self.assertEqual(a.get_component("EmotionalExpression").get_expression_modalities()["prosody"],"quiet")
+            saved={k:json.loads(json.dumps(a.get_component(k).get_state())) for k in EMOTIONAL_KEYS}
+            other,restored_model=self.factory(batched_emotions=True)
+            other.load_from_checkpoint(json.loads(json.dumps(sim.make_checkpoint_data(),allow_nan=False)))
+            a=other.roster.get_live_entity("Tarin")
+            for key,value in saved.items():
+                self.assertEqual(json.loads(json.dumps(a.get_component(key).get_state())),value,key)
+            a.observe("The ferry is still closed.")
+            a.act(spec)
+            self.assertEqual(len(restored_model.batched_prompts),1)
+            self.assertIn("I remember my obligation.",restored_model.batched_prompts[0])
+        finally:
+            if other:other.stop()
+            sim.stop()
 
     def test_native_emotional_state_survives_cold_and_full_checkpoint(self):
         from examples.adventure import roster_manager,world_ledger
