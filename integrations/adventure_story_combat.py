@@ -22,21 +22,40 @@ SOURCE="fixture:visible-training-exchange"
 REFLEX="integration-test-training-ward"
 DODGE_REFLEX="integration-test-training-dodge"
 
-def training_target(action):
-    if not isinstance(action,str):
+def training_intent(action):
+    """Recognize ordinary explicit actions for the existing authored encounters.
+
+    Return (target, voluntary_sparring), not a new physical outcome. Unknown,
+    compound, quoted, conditional and negated attempts remain narrative input.
+    """
+    import re
+    if not isinstance(action,str) or len(action)>240 or any(c in action for c in "\r\n?!"):
         return None
-    # Deliberately narrow natural phrasing: neither a question, conditional
-    # suggestion, negation, quotation nor another person's action is consent.
-    normalized=" ".join(action.strip().casefold().split()).removesuffix(".")
-    for target,phrases in (
-        ("Mera",(ACTION,FREE_ACTION,"Эд направляет учебный импульс в Меру",
-                 "Направляю учебный импульс в Меру")),
-        ("Tarin",(DODGE_ACTION,"Эд направляет учебный импульс в Тарина",
-                  "Направляю учебный импульс в Тарина")),
-    ):
-        if normalized in {p.casefold() for p in phrases}:
-            return target
-    return None
+    text=_normalized(action).replace("ё","е")
+    if text==_normalized(ACTION):return ("Mera",False)
+    if text==_normalized(DODGE_ACTION):return ("Tarin",False)
+    suffix=" в свободном спарринге"
+    free=text.endswith(suffix)
+    if free:text=text[:-len(suffix)]
+    target=None
+    patterns=(
+        r"(?:(?:эд|эдвард) (?:направляет|выпускает|посылает)|(?:я )?(?:направляю|выпускаю|посылаю)) учебный импульс (?:в|на) (меру|тарина)",
+        r"(?:(?:эд|эдвард) атакует|(?:я )?атакую) (меру|тарина) учебным импульсом",
+        r"(?:(?:эд|эдвард) применяет|(?:я )?применяю) учебный импульс (?:против|в сторону) (меры|тарина|меру)",
+    )
+    for pattern in patterns:
+        match=re.fullmatch(pattern,text)
+        if match:
+            target="Mera" if match.group(1) in ("меру","меры") else "Tarin"
+            break
+    if target is None or (free and target!="Mera"):return None
+    return (target,free)
+
+
+def training_target(action):
+    intent=training_intent(action)
+    return intent[0] if intent else None
+
 
 def extend_profiles(profiles,player):
     profiles[player]["abilities"][ATTACK]={"status":"established","source":SOURCE,
@@ -203,11 +222,11 @@ def resolve_authored_exchange(session,*,actor,target,action,exchange,witnesses=(
         **({"witnesses":observed} if observed else {})}
 
 def resolve_training(session,action):
-    target=training_target(action)
-    if target is None:
+    intent=training_intent(action)
+    if intent is None:
         return None
+    target,free=intent
     sim,resources,routes,_,_=session
-    free=_normalized(action)==FREE_ACTION.casefold()
     # Authored noncanonical practice: Tarin is the on-site observer of the
     # free drill, if actually present and active. Other fights do not gain
     # a witness merely from sharing a map node.
@@ -237,13 +256,27 @@ def pending_counter(packet):
     return candidates[0] if candidates else None
 
 def response_choice(action):
-    if not isinstance(action,str):return None
-    normalized=_normalized(action)
-    if normalized in (DEFEND_ACTION.casefold(),"Ставлю учебный барьер".casefold()):
+    if not isinstance(action,str) or len(action)>240 or any(c in action for c in "\r\n?!"):
+        return None
+    normalized=_normalized(action).replace("ё","е")
+    if normalized in (
+        _normalized(DEFEND_ACTION),"ставлю учебный барьер","я ставлю учебный барьер",
+        "эдвард ставит учебный барьер","эд поднимает учебный барьер",
+        "поднимаю учебный барьер","я поднимаю учебный барьер",
+        "эд выставляет учебный барьер","выставляю учебный барьер",
+        "эд применяет учебный барьер","применяю учебный барьер",
+    ):
         return "ward"
-    if normalized in (DECLINE_ACTION.casefold(),"Не защищаюсь от учебного импульса".casefold()):
+    if normalized in (
+        _normalized(DECLINE_ACTION),"не защищаюсь от учебного импульса",
+        "я не защищаюсь от учебного импульса",
+        "эдвард не защищается от учебного импульса",
+        "эд принимает учебный импульс без защиты",
+        "принимаю учебный импульс без защиты",
+    ):
         return "decline"
     return None
+
 
 RESPONSE_HINT="Мера уже начала ответный учебный импульс. Можно написать «"+DEFEND_ACTION+"» или «"+DECLINE_ACTION+"»."
 
@@ -254,7 +287,7 @@ def counter_opportunity(session,action,prior_result):
     The actual actor may decline. An incoming attempt spends their own stock
     once and stops at the current native minute; do not advance time again.
     """
-    if _normalized(action)!=FREE_ACTION.casefold() or not prior_result or prior_result["result"]=="unavailable":
+    if training_intent(action)!=("Mera",True) or not prior_result or prior_result["result"]=="unavailable":
         return False
     from integrations.adventure_physical import (deceased,propose_npc_physical_attempt,
         execute_npc_physical_proposal)

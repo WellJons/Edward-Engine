@@ -22,6 +22,10 @@ def main():
     search=sub.add_parser("canon-memory-find",help="Retrieve private exact source excerpts locally")
     search.add_argument("--query",required=True)
     search.add_argument("--out",type=Path,required=True)
+    anchor=sub.add_parser("canon-resume-anchor",help="Locate an exact historical stopping point in private cached scene sources")
+    anchor.add_argument("--scene",required=True)
+    anchor.add_argument("--block")
+    anchor.add_argument("--quote-file",required=True,type=Path)
     sub.add_parser("pending")
     sub.add_parser("native-enable")
     sub.add_parser("native-status")
@@ -55,7 +59,7 @@ def main():
             p.error("Notion preview failed: "+str(exc))
         return
     if a.data.resolve().is_relative_to(Path(__file__).resolve().parents[1]): p.error("Data must be outside repository")
-    if a.command in ("canon-refresh","canon-memory-status","canon-memory-find"):
+    if a.command in ("canon-refresh","canon-memory-status","canon-memory-find","canon-resume-anchor"):
         from core.archive import ArchiveError
         from local_web import canon_memory
         from integrations.notion_canon_reader import NotionCanonReader
@@ -69,6 +73,12 @@ def main():
                     current_scene=a.current_scene,predecessors=a.predecessors)
             elif a.command=="canon-memory-status":
                 result=canon_memory.summary(canon_memory.load(a.data))
+            elif a.command=="canon-resume-anchor":
+                if a.quote_file.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
+                    p.error("Use a private quote file outside checkout")
+                if a.quote_file.stat().st_size>16000:p.error("Scene quote file too large")
+                quote=a.quote_file.read_text(encoding="utf-8-sig").rstrip("\r\n")
+                result=canon_memory.resume_anchor(canon_memory.load(a.data),a.scene,quote,block_id=a.block)
             else:
                 if a.out.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
                     p.error("Use a private output file outside checkout")

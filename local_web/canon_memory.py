@@ -126,3 +126,50 @@ def excerpts(memory,query,*,limit=6):
     verify_coverage(sources,chunks)
     return {"scope":"private_director","snapshot_hash":memory["hash"],
         "model_export_allowed":False,"excerpts":retrieve(chunks,query,limit=limit)}
+
+
+def resume_anchor(memory,scene_id,quote,*,block_id=None):
+    """Locate a reviewed historical stopping point in the cached source.
+
+    An exact quote identifies a position, not authorization to roll back.
+    Only the current scene or its captured causal predecessors are eligible.
+    The returned metadata contains no source text or future events.
+    """
+    validate(memory)
+    ident=uuid_id(scene_id)
+    wanted=uuid_id(block_id) if block_id is not None else None
+    if not isinstance(quote,str) or not quote.strip() or len(quote)>4000:
+        raise ValueError("Provide a nonempty exact scene excerpt of at most 4000 characters")
+    story=memory["packet"]["story"]["packet"]
+    scenes={p["id"]:p for p in [story["current_scene"],*story["causal_predecessors"]]}
+    page=scenes.get(ident)
+    if page is None:
+        raise ArchiveError("Scene is not in the captured causal source set")
+    def ordered(blocks):
+        for block in blocks:
+            yield block
+            yield from ordered(block.get("children",[]))
+    blocks=list(ordered(page["blocks"]))
+    matches=[]
+    for index,block in enumerate(blocks):
+        if wanted is not None and block["id"]!=wanted:continue
+        text=block["text"]
+        start=text.find(quote)
+        while start>=0:
+            matches.append((index,block,start,start+len(quote)))
+            if len(matches)>1:
+                raise ArchiveError("Scene excerpt is ambiguous; use a unique exact excerpt or block ID")
+            start=text.find(quote,start+1)
+    if not matches:
+        raise ArchiveError("Exact scene excerpt not found in the captured source")
+    index,block,start,end=matches[0]
+    # The prefix digest deliberately excludes subsequent blocks and text,
+    # even when the same Notion scene page was later appended to.
+    prefix=[{"id":b["id"],"text":b["text"]} for b in blocks[:index]]
+    prefix.append({"id":block["id"],"text":block["text"][:end]})
+    return {"schema":"notion_scene_resume_anchor_v1","scope":"private_director",
+        "snapshot_hash":memory["hash"],"scene_id":ident,"scene_source_hash":page["source_hash"],
+        "block_id":block["id"],"start":start,"end":end,"quote_hash":digest(quote),
+        "prefix_hash":digest(prefix),"following_block_count":len(blocks)-index-1,
+        "following_character_count_in_block":len(block["text"])-end,
+        "canonical_activation_allowed":False,"model_export_allowed":False}

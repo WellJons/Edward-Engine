@@ -81,3 +81,34 @@ class CanonMemoryTests(unittest.TestCase):
             "canon-preview","--current-point",POINT,"--current-scene",SCENE]),redirect_stdout(io.StringIO()) as out:
             main()
         self.assertEqual(json.loads(out.getvalue())["current_scene"]["id"],SCENE)
+
+
+    def test_exact_resume_anchor_excludes_later_scene_text(self):
+        ident="00000000-0000-4000-8000-000000000250"
+        tail="00000000-0000-4000-8000-000000000251"
+        self.http.blocks[(SCENE,None)]={"results":[
+            block(ident,"paragraph","Начало. Последний миг. Позднее действие."),
+            block(tail,"paragraph","Следующая сцена.")],"has_more":False}
+        canon_memory.refresh(self.data,NotionCanonReader(self.http),**PARAMS)
+        loaded=canon_memory.load(self.data)
+        r=canon_memory.resume_anchor(loaded,SCENE,"Последний миг.")
+        self.assertEqual(r["block_id"],ident)
+        self.assertEqual(r["following_block_count"],1)
+        self.assertEqual(r["following_character_count_in_block"],len(" Позднее действие."))
+        self.assertFalse(r["canonical_activation_allowed"])
+        self.assertNotIn("Последний миг",json.dumps(r,ensure_ascii=False))
+        with self.assertRaises(ArchiveError):
+            canon_memory.resume_anchor(loaded,P1,"тайная клятва")
+        with self.assertRaises(ArchiveError):
+            canon_memory.resume_anchor(loaded,SCENE,"Нет такого текста")
+
+    def test_resume_anchor_requires_unambiguous_quote(self):
+        one="00000000-0000-4000-8000-000000000252"
+        two="00000000-0000-4000-8000-000000000253"
+        self.http.blocks[(SCENE,None)]={"results":[
+            block(one,"paragraph","Стой."),block(two,"paragraph","Стой.")],"has_more":False}
+        canon_memory.refresh(self.data,NotionCanonReader(self.http),**PARAMS)
+        loaded=canon_memory.load(self.data)
+        with self.assertRaises(ArchiveError):
+            canon_memory.resume_anchor(loaded,SCENE,"Стой.")
+        self.assertEqual(canon_memory.resume_anchor(loaded,SCENE,"Стой.",block_id=two)["block_id"],two)
