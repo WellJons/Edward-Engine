@@ -158,11 +158,11 @@ def director_projection_decisions(inputs,response):
         raise ValueError("Director must account for each supplied source once")
     od=[];vd=[]
     for row,decision in zip(pending,obs):
-        if not isinstance(decision,dict) or set(decision)!={"id","decision","text","evidence"} or decision["id"]!=row["id"]:
+        if not isinstance(decision,dict) or set(decision)!={"id","decision","text","evidence"} or type(decision["id"]) is not int or decision["id"]!=row["id"]:
             raise ValueError("Observation identity changed")
         od.append(decision|{"recipient":row["recipient"],"source_hash":digest(row)})
     for e,d in zip(events,visible):
-        if not isinstance(d,dict) or set(d)!={"id","channel","text","evidence","translated_from"} or d["id"]!=e["id"]:
+        if not isinstance(d,dict) or set(d)!={"id","channel","text","evidence","translated_from"} or type(d["id"]) is not int or d["id"]!=e["id"]:
             raise ValueError("Visible event identity changed")
         vd.append(d|{"hash":digest(e)})
     return od,vd
@@ -208,9 +208,8 @@ def project_with_astra(session,base,capture,identities,plan,source,binding,*,cli
         response=client.json_result(ident,timeout=timeout)
     od,vd=director_projection_decisions(inputs,response)
     receipt=inbox.review(decisions=od,reviewer="Astra shared director; not independent")
-    # Validate semantic channel structure before mutating the recipient queue.
-    review_visible_local(base,before,capture,identities,plan,source,binding,
-        decisions=vd,reviewer="Astra shared director; not independent",scope=scope)
+    # The branch is disposable: validate the final projection once, after
+    # the native delivery, before it can ever be saved or returned.
     inbox.deliver(receipt)
     after=snapshot_local(session,scope=scope)
     view=review_visible_local(base,after,capture,identities,plan,source,binding,
