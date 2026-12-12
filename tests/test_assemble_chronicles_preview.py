@@ -62,3 +62,19 @@ class ChroniclesPreviewTests(unittest.TestCase):
         self.assertEqual(od[0]["text"],"Пожилой командир кивнул.")
         self.assertEqual(od[1]["text"],"Альдрик кивнул.")
         self.assertEqual(vd[0]["text"],"Пожилой командир кивнул.")
+
+
+    def test_inline_player_projection_avoids_separate_generation_only_for_exact_sources(self):
+        from integrations.adventure_migration_perception import inline_player_projection
+        inputs={"player":"Ed","cast":[{"native_name":"Iris","access":"same_room"}],
+            "events":[{"id":2,"kind":"scene_resolution","actor":"Ed","text":"Iris looks up."}],
+            "pending":[{"id":1,"recipient":"Iris","text":"Ed: Hello."},
+                {"id":2,"recipient":"Ed","text":"Iris looks up."}]}
+        inline={"event":"Iris looks up.","view":{"public":"Ирса поднимает голову.",
+            "recipients":{"Iris":{"action":"Эд поздоровался."},"Ed":{"event":"Ирса поднимает голову."}}}}
+        response=inline_player_projection(inputs,inline,"Hello.")
+        self.assertEqual(len(response["observations"]),2)
+        self.assertEqual(response["visible"][0]["text"],"Ирса поднимает голову.")
+        self.assertIsNone(inline_player_projection(inputs,inline,"Different words"))
+        self.assertIsNone(inline_player_projection(inputs,inline|{"event":"Different event"},"Hello."))
+        self.assertIsNone(inline_player_projection(inputs|{"pending":inputs["pending"]+[{"id":3,"recipient":"Iris","text":"Unknown signal"}]},inline,"Hello."))
