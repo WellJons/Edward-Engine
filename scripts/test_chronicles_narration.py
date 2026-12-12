@@ -62,7 +62,7 @@ def main():
         prose=client.result(ident,timeout=a.timeout)["text"]
     except ProviderPending:
         raise SystemExit("Draft pending. Run the same command with exactly the same input to recover the existing request.")
-    checked_public_text(preview["encounter_binding"],prose)
+    checked_public_text(preview["encounter_binding"]["packet"]["review"],prose)
     write_new(a.out,{"status":"visible_narration_draft","request":ident,"source_scene":preview["plan"]["packet"]["boundary"]["source_scene"],
         "action":action,"prose":prose,"native_state_changed":False,"canonical_activation_allowed":False})
     print("\n"+prose)
