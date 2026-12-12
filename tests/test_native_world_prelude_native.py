@@ -130,8 +130,8 @@ class NativeReviewedWorldPreludeTests(unittest.TestCase):
             loc=w.get_npc("Oren").location_id
             key="edward.offscreen.diagnostic_clash"
             w.set_world_fact(key,"unresolved")
-            sides=[{"formation":"river_guard","faction":"ferrymen","losses":{"wounded":3},"spent":{"equipment":2}},
-                   {"formation":"watch_patrol","faction":"watch","losses":{"wounded":5},"spent":{"equipment":4}}]
+            sides=[{"formation":"river_guard","faction":"ferrymen","losses":{"wounded":3},"spent":{"equipment":2},"morale":"strained"},
+                   {"formation":"watch_patrol","faction":"watch","losses":{"wounded":5},"spent":{"equipment":4},"morale":"shaken"}]
             for side in sides:
                 name,fac=side["formation"],side["faction"]
                 asset="formation_"+name
@@ -163,7 +163,24 @@ class NativeReviewedWorldPreludeTests(unittest.TestCase):
                 self.assertEqual(side["losses"]["wounded"],stock.stock(holder,"personnel_wounded"))
                 self.assertEqual(10-side["spent"]["equipment"],stock.stock(holder,"equipment"))
             self.assertTrue(fresh[1].ledger.is_conserved())
-            self.assertNotIn("diagnostic_clash",str(fresh[0].ledger.get_rumors()))
+            from integrations.adventure_military import battle_available,formation_report
+            fw=fresh[0].ledger
+            facts=fw.to_dict()["world_facts"]
+            for side in sides:
+                morale=json.loads(facts["edward.military.condition."+side["formation"]])
+                self.assertEqual(side["morale"],morale["morale"])
+                receipt=next(json.loads(e["text"]) for e in fw.get_narrative_log()
+                    if e["kind"]=="military_review" and e["actor"]==side["formation"])
+                from core.turns import digest
+                self.assertEqual(digest(receipt),morale["receipt_hash"])
+                self.assertEqual(side["morale"],formation_report(receipt)["morale"])
+            follow=copy.deepcopy(sides)
+            follow[0]["requires_morale"]=["steady"]
+            self.assertFalse(battle_available(fw,follow,actor="Oren",location=loc))
+            follow[0]["requires_morale"]=["strained"]
+            follow[1]["requires_morale"]=["shaken"]
+            self.assertTrue(battle_available(fw,follow,actor="Oren",location=loc))
+            self.assertNotIn("diagnostic_clash",str(fw.get_rumors()))
         finally:
             if fresh:close(fresh)
             close(session)
