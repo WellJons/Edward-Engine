@@ -162,3 +162,64 @@ def bind_source_draft(capture,identities,draft,*,reviewer):
             raise ValueError("Reviewed encounter source changed")
         decisions.append({k:row[k] for k in decision_keys|{"actor"}}|{"candidate_hash":digest(a)})
     return s,review_encounter(capture,identities,s,decisions=decisions,reviewer=reviewer)
+
+
+def local_known_name_policy(policy,revealed=()):
+    """Apply discoveries made during local play, without rewriting source canon."""
+    import copy
+    result=copy.deepcopy(policy)
+    actors=result["review"]["packet"]["actors"]
+    allowed={a["actor"] for a in actors if not a["name_known"] and a["access"]=="same_room"}
+    if not isinstance(revealed,(list,tuple)) or any(not isinstance(k,str) or k not in allowed for k in revealed):
+        raise ValueError("Invalid local name discovery")
+    known=set(revealed)
+    for a in actors:
+        if a["actor"] in known:
+            a["name_known"]=True
+            a["public_label"]=a["source_name"]
+    result["hidden"]=[a for a in result["hidden"] if a["actor"] not in known]
+    return result
+
+
+def discover_local_names(policy,events,decisions,previous=()):
+    """Recognize explicit self-introduction in an actually understood event.
+
+    No inference from the native actor prefix or a name merely appearing in
+    narration. A translated introduction requires the original utterance and
+    an established translator. Other kinds of introductions remain optional
+    future extensions; the source itself is never changed.
+    """
+    known=set(previous)
+    actors={a["native_name"]:a for a in policy["review"]["packet"]["actors"]}
+    by_id={e["id"]:e for e in events}
+    chosen={}
+    for d in decisions:
+        e=by_id.get(d.get("id"))
+        text=d.get("text")
+        if not e or not isinstance(text,str) or e["kind"]!="npc_resolution":
+            continue
+        actor=actors.get(e["actor"])
+        channel=d.get("channel")
+        origin=e
+        if channel=="translation":
+            prior=chosen.get(d.get("translated_from"))
+            origin=by_id.get(d.get("translated_from"))
+            if not prior or prior.get("channel")!="untranslated" or not origin or actor is None:
+                continue
+            speaker=actors.get(origin["actor"])
+            if not speaker or speaker["actor"] not in actor["translation_sources"] or actor["comprehension"]!="direct" or actor["access"]!="same_room":
+                continue
+        elif channel=="direct" and actor and actor["comprehension"]=="direct":
+            speaker=actor
+        else:
+            chosen[d["id"]]=d
+            continue
+        if not speaker["name_known"] and speaker["access"]=="same_room":
+            name=_normalized(speaker["source_name"])
+            # Require the canonical full name as spoken, not a guessed alias.
+            # The first-person introduction must appear in the actual event.
+            pattern=r"(?:меня\s+зовут|мое\s+имя|я\s*[-—–:])\s*"+re.escape(name)+r"(?!\w)"
+            if re.search(pattern,_normalized(origin["text"])) and re.search(r"(?<!\w)"+re.escape(name)+r"(?!\w)",_normalized(text)):
+                known.add(speaker["actor"])
+        chosen[d["id"]]=d
+    return sorted(known)
