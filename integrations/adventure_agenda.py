@@ -47,6 +47,25 @@ _PROTECTED_KINDS=frozenset({
 })
 
 
+def urgent_option(item):
+    return (item["kind"] in _URGENT_KINDS or
+            (item["kind"]=="native_journey_arrival" and item["args"].get("minutes",61)<=60))
+
+
+def default_option(options, *, local_profile=None):
+    """Choose within the qualified provider path without losing private work.
+
+    Local Ollama is qualified for a local initiative only. A nonurgent
+    specialist item remains offered in the agenda but need not block an
+    otherwise available local scene. An urgent first item retains the
+    specialist-review boundary, as does a world with no local choice.
+    """
+    first=options[0]
+    if local_profile is not None and not urgent_option(first):
+        return next((o for o in options if o["kind"]=="local_initiative"),first)
+    return first
+
+
 def prioritize_options(options, *, cursor, limit=31):
     """Fairly expose independent world domains without delaying due events.
 
@@ -70,8 +89,7 @@ def prioritize_options(options, *, cursor, limit=31):
             raise ValueError("Unique sealed native agenda options required")
         seen.add(item["id"])
         kind=item["kind"]
-        if (kind in _URGENT_KINDS or
-            (kind=="native_journey_arrival" and item["args"].get("minutes",61)<=60)):
+        if urgent_option(item):
             urgent.append(item)
             continue
         lane=next((i for i,kinds in enumerate(_AGENDA_LANES) if kind in kinds),None)
@@ -369,10 +387,10 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None,local_profile=None):
 def stage_next(base,*,boundary,reviewer,scope,factory=None,local_profile=None):
     """Select the first eligible item in the bounded private agenda.
 
-    The native world controls what is actually eligible. This default is
-    deliberately simple: due reviewed travel, delivered command reports,
-    personal development opportunities, then local initiative. A trusted
-    director can instead select another offered ID. Never loop automatically
+    The native world controls what is actually eligible. Urgent work
+    precedes the rotating private agenda. A qualified local-model path
+    may select local initiative ahead of nonurgent specialist work.
+    A trusted director can instead select another offered ID. Never loop automatically
     past a meaningful player boundary, and never approve one's own result.
     """
     agenda=discover(base,boundary=boundary,scope=scope,factory=factory,local_profile=local_profile)
@@ -380,7 +398,8 @@ def stage_next(base,*,boundary,reviewer,scope,factory=None,local_profile=None):
     if p["status"]!="ready":
         return _seal({"scope":scope,"base":base["sha256"],"status":p["status"],
             "agenda_hash":agenda["hash"],"publication_allowed":False})
-    return stage(base,agenda,choice=p["options"][0]["id"],reviewer=reviewer,
+    choice=default_option(p["options"],local_profile=local_profile)
+    return stage(base,agenda,choice=choice["id"],reviewer=reviewer,
         scope=scope,factory=factory,local_profile=local_profile)
 
 def stage_no_development(base,agenda,*,choice,reason,reviewer,scope,factory=None):

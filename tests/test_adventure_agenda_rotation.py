@@ -1,6 +1,6 @@
 import unittest
 
-from integrations.adventure_agenda import prioritize_options
+from integrations.adventure_agenda import prioritize_options,default_option
 
 
 def option(n,kind):
@@ -49,6 +49,21 @@ class AgendaRotationTests(unittest.TestCase):
             "native_political_initiative","native_economic_initiative",
             "native_journey_arrival"}<=kinds)
         self.assertLessEqual(len(ranked),20)
+
+    def test_local_provider_does_not_get_blocked_by_nonurgent_specialist_work(self):
+        rows=[option(1,"frontier_expansion"),option(2,"local_initiative"),
+              option(3,"native_political_initiative")]
+        profile={"mode":"local_ollama"}
+        self.assertEqual(default_option(rows),rows[0])
+        self.assertEqual(default_option(rows,local_profile=profile),rows[1])
+        self.assertEqual(default_option(rows[:1],local_profile=profile),rows[0])
+        due=option(4,"native_journey_arrival")
+        due["args"]["minutes"]=20
+        self.assertEqual(default_option([due,*rows],local_profile=profile),due)
+        due["args"]["minutes"]=180
+        self.assertEqual(default_option([due,*rows],local_profile=profile),rows[1])
+        timer=option(5,"native_timed_boundary")
+        self.assertEqual(default_option([timer,*rows],local_profile=profile),timer)
 
     def test_rejects_duplicate_or_malformed_agenda_options(self):
         row=option(1,"local_initiative")
