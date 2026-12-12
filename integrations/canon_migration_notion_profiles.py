@@ -367,7 +367,9 @@ def prepare_bound_profiles(capture,identities,memory,*,reviewer):
     mappings=[]
     for row in tables["canon_character_state"]:
         if row["world"]!=boundary["world"]:continue
-        ident=uuid_id(row["source_id"])
+        # Some retained legacy references are not Notion UUIDs. They are
+        # outside this exact source graph, not alternate identities.
+        ident=row["source_id"]
         if ident not in cards:continue
         mappings.append({"actor":row["actor"],"page_id":ident,
             "evidence":"Exact existing canon_character_state.source_id matches a versioned character card in the verified Notion source graph."})
