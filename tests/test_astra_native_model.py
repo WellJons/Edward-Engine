@@ -29,6 +29,26 @@ class FakeBridge:
         return {"text":"Synthetic answer."}
 
 class AstraNativeTests(unittest.TestCase):
+    def test_restored_director_accepts_real_context_above_fixture_limit(self):
+        from providers.astra.client import AstraClient
+        from providers.astra.native_model import MAX_PROMPT,MAX_DIRECTOR_PROMPT
+        with tempfile.TemporaryDirectory() as folder:
+            client=AstraClient(folder,allow_shared_director=True)
+            bridge=BoundedBridge(client,"large-context",scope="story-director")
+            prompt="Канон " * 10000
+            self.assertGreater(len(prompt),MAX_PROMPT)
+            with patch.object(client,"result",return_value={"text":"OK"}):
+                self.assertEqual(bridge.ask(prompt,kind="text",limit=128),"OK")
+                with self.assertRaisesRegex(ProviderError,"prompt length"):
+                    bridge.ask("x"*(MAX_DIRECTOR_PROMPT+1),kind="text",limit=128)
+                with self.assertRaises(ProviderError):
+                    BoundedBridge(client,"fixture",scope="synthetic").ask(prompt,kind="text",limit=128)
+            queued=list((Path(folder)/"inbox").glob("asw-*.json"))
+            self.assertEqual(len(queued),1)
+            sent=json.loads(queued[0].read_text(encoding="utf-8"))["prompt"]
+            self.assertTrue(sent.endswith(prompt))
+            self.assertLess(len(sent),100000)
+
     def test_explicit_director_scope_is_distinct_from_visible_narrator(self):
         from providers.astra.client import AstraClient
         with tempfile.TemporaryDirectory() as folder:
