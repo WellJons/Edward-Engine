@@ -45,7 +45,7 @@ def merge_history_documents(documents,additional):
     return list(merged.values())
 
 
-def projections(capture,documents,encounter,*,reviewer,emit):
+def projections(capture,documents,encounter,*,reviewer,emit,notion_memory=None):
     """Emit independent exact private mappings and report unresolved stages."""
     from integrations.canon_migration_mapping import prepare_mapping,mapping_summary,personal_material_catalog
     from integrations.canon_migration_geography import prepare_geography,geography_summary
@@ -85,6 +85,12 @@ def projections(capture,documents,encounter,*,reviewer,emit):
         report["stages"][name]={"status":"prepared"}
     stage("identities",lambda:prepare_mapping(capture,
         identities={a["id"]:a["name"] for a in actors},reviewer=reviewer))
+    if notion_memory is not None:
+        from integrations.canon_migration_notion_profiles import prepare_bound_profiles,profile_summary
+        stage("notion_profiles",lambda:prepare_bound_profiles(capture,results["identities"],notion_memory,
+            reviewer=reviewer),deps=("identities",))
+        if "notion_profiles" in results:
+            report["stages"]["notion_profiles"]["summary"]=profile_summary(results["notion_profiles"])
     stage("geography",lambda:prepare_geography(capture,reviewer=reviewer))
     stage("physical",lambda:prepare_physical(capture,results["identities"],reviewer=reviewer),deps=("identities",))
     stage("economy",lambda:prepare_economy(capture,results["geography"],reviewer=reviewer),deps=("geography",))
