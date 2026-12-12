@@ -100,3 +100,58 @@ def older_visible_echoes(turns,now,*,max_items=4):
         if len(found)==max_items:
             break
     return list(reversed(found))
+
+
+def encounter_sources(turns,*,viewer,location,participants):
+    """Bounded player-visible causal context BEFORE native foreground resolution.
+
+    Select exact old encounters by actor identity or settled location, not
+    lexical guesses about a promise. Keep both earliest and recent evidence
+    for each group so a long gap or repetitive recent chat cannot erase all
+    early history. No director plans, private NPC knowledge or world facts.
+    """
+    from integrations.adventure_talemate_scene import checked_turn
+    if not isinstance(viewer,str) or not viewer or not isinstance(location,str) or not location:
+        raise ValueError("Expected exact viewer and local native location")
+    names=set(participants)-{viewer}
+    groups={}
+    for raw in turns:
+        old=checked_turn(raw)
+        if old["viewer"]!=viewer:
+            raise ValueError("Encounter recall cannot cross viewers")
+        for e in old["consequences"]:
+            if e["kind"]=="npc_resolution" and e["actor"] in names:
+                group=("actor",e["actor"])
+            elif e["location_id"]==location and e["kind"] in ("scene_resolution","arrival"):
+                group=("site",location)
+            else:
+                continue
+            if len(e["text"])>700:
+                continue
+            a=old["action"]
+            # The player's previous attempt is not evidence that the NPC
+            # heard it or that it succeeded. Keep the actual result distinct.
+            attempt=({"id":a["id"],"text":a["text"],"source_hash":digest(a)}
+                     if a is not None and a["location_id"]==e["location_id"]
+                     and len(a["text"])<=350 else None)
+            row={"revision":old["revision"],"minute":old["minute"],
+                 "event":{"id":e["id"],"kind":e["kind"],"actor":e["actor"],
+                          "location_id":e["location_id"],"text":e["text"],"source_hash":digest(e)},
+                 "player_attempt":attempt}
+            if group not in groups:groups[group]=[row,row]
+            else:groups[group][1]=row
+    # Actor-specific encounters take precedence over a familiar site.
+    # Among actors prefer the most recently encountered, while reserving
+    # space for their earliest source. No more than 6 distinct events.
+    ordered=sorted(groups,key=lambda g:(g[0]!="actor",-groups[g][1]["event"]["id"],g[1]))
+    selected=[];used=set()
+    import json
+    for index in (1,0):
+        for g in ordered:
+            row=groups[g][index];ident=row["event"]["id"]
+            if ident in used:continue
+            if len(selected)>=6:break
+            if len(json.dumps([*selected,row],ensure_ascii=False,separators=(",",":")))>3600:
+                continue
+            selected.append(row);used.add(ident)
+    return sorted(selected,key=lambda r:r["event"]["id"])
