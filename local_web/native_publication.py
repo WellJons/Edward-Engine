@@ -144,7 +144,7 @@ def prepare_restored_publication(saved,*,base,action,revision):
         raise ValueError("Unexpected human action in restored native journal")
     visible=q["visible"]
     policy=saved["encounter_binding"]["packet"]
-    revealed=discover_local_names(policy,added,q["decisions"],old.get("revealed_names",[]))
+    revealed=discover_local_names(policy,added,q.get("decisions",[]),old.get("revealed_names",[]))
     if revealed!=new.get("revealed_names",[]):raise ValueError("Unestablished local name discovery")
     effective=local_known_name_policy(policy,revealed)
     if any(_contains_identity(t,h) for t in visible for h in effective["hidden"]):
