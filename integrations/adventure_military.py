@@ -605,3 +605,46 @@ def apply_authored_battle(world,value,*,source,beat_id):
         **{k:v for k,v in side.items() if k!="requires_morale"},
         reviewer="authored native storylet:"+beat_id,scope="synthetic",log=log)
         for side in value]
+
+
+def remember_own_formation_resolution(sim,*,actor,after_id):
+    """Directed memory of the commander's own resolved authored operation.
+
+    No enemy stock, global journal, new personality judgment or unseen
+    outcome. Only the actor who actually executed the local command receives
+    their own formation's established account on the original observation
+    queue. No separate model call or memory store.
+    """
+    import json
+    from integrations.adventure_emotions import SALIENT_TAG
+    w=sim.ledger
+    with w.lock:
+        facts=w.to_dict()["world_facts"]
+        if actor not in [v for k,v in facts.items() if k.startswith("edward.military.commander.")]:
+            return 0
+        log=[e for e in w.get_narrative_log() if e["id"]>after_id]
+        sources={e["id"]:e for e in log if e["kind"]=="offscreen_resolution" and e["actor"]==actor}
+        if not sources:return 0
+        count=0
+        for e in log:
+            if e["kind"] not in ("military_review","military_readiness_review","military_travel_review"):
+                continue
+            r=json.loads(e["text"])
+            source=sources.get(r["source_id"])
+            if (source is None or digest(_entry(source))!=r["source_hash"]
+                or facts.get("edward.military.commander."+r["formation"])!=actor
+                or not r["reviewer"].startswith("authored native storylet:")):
+                continue
+            if e["kind"]=="military_travel_review":
+                account={"formation":r["formation"],"origin":r["origin"],"destination":r["destination"],
+                    "started":r["started"],"status":"departed"}
+            elif e["kind"]=="military_readiness_review":
+                account={"formation":r["formation"],"personnel":r["after"],
+                    "care_spent":r["care_spent"],"replenished":r["replenished"],"morale":r["morale_after"]}
+            else:
+                account=formation_report(r)
+            sim.observation_queue.add(actor,
+                f"{SALIENT_TAG} own completed fictional military operation at {e['clock']}: "
+                +json.dumps(account,ensure_ascii=False,sort_keys=True),())
+            count+=1
+        return count
