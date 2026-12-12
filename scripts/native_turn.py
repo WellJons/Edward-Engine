@@ -33,7 +33,7 @@ class NativeProposalRejected(ValueError):
         super().__init__("Native proposal rejected; retain previous approved save")
 
 
-def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,training=None,recall_cue=""):
+def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,training=None,recall_cue="",arc_anchors=()):
     """Read native state for the GM only; no new generation or world mutation.
 
     Shared Astra is still synthetic. Do not pass hidden actor profiles,
@@ -70,7 +70,7 @@ def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,tra
             # player attempts or unrelated location history into that role.
             result["prior_visible_encounters"]=encounter_sources(prior_turns,viewer=w.player_name,
                 location=w.player_location_id,participants=[r["name"] for r in result["present"]] if player_turn else [actor],
-                cue=recall_cue if player_turn else "",actor_only=not player_turn)
+                cue=recall_cue if player_turn else "",actor_only=not player_turn,anchor_refs=arc_anchors)
         return result
 
 
@@ -141,7 +141,7 @@ def complete_combat_witness_response(sim,training):
 
 
 def propose(action,*,base=None,model_name=None,embedding_model=None,destination=None,preparation=None,
-            reviewed_remote_world=None,astra_bridge=None,astra_request=None,story_context_version=0,style_profile=None):
+            reviewed_remote_world=None,astra_bridge=None,astra_request=None,story_context_version=0,style_profile=None,arc_anchors=()):
     if type(story_context_version) is not int or story_context_version not in (0,1,2) or (story_context_version and astra_bridge is None):
         raise ValueError("Versioned story context requires Astra")
     if not isinstance(action,str) or not action.strip() or len(action)>16000:
@@ -202,7 +202,7 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
             if training is None:training=resolve_training(session,action)
         if astra_bridge is not None:
             model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,approved_route=approved_route,
-                prior_turns=(old["turns"] if old else []) if story_context_version>=1 else None,training=training,recall_cue=action))
+                prior_turns=(old["turns"] if old else []) if story_context_version>=1 else None,training=training,recall_cue=action,arc_anchors=arc_anchors))
         before=sim.player_steps_completed
         if before!=(sum(t["packet"]["action"] is not None for t in old["turns"]) if old else 0):
             raise ValueError("Native player-step counter differs from approved human action count")
@@ -303,7 +303,7 @@ def complete_remote_story_step(session,*,base_world=None,profile):
     return True
 
 
-def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None):
+def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None,arc_anchors=()):
     """Explicit local world step, no dummy player action and no new engine.
 
     A fairly scheduled remote initiative may precede the local beat.
@@ -325,7 +325,7 @@ def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None):
     session=restore(copy.deepcopy(old["world"]),factory=lambda:factory([],model=model,embedder=default_embedder),scope="synthetic")
     try:
         sim=session[0];w=sim.ledger
-        model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,prior_turns=old["turns"]))
+        model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,prior_turns=old["turns"],arc_anchors=arc_anchors))
         if deceased(w,w.player_name) or not any(
             r.tier.value=="hot" and sim.roster.get_live_entity(r.name) is not None
             and not deceased(w,r.name) for r in w.npcs_at_location(w.player_location_id)):
