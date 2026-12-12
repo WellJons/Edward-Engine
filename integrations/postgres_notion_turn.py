@@ -68,3 +68,25 @@ def resume_publication(conn,world,*,http,source,point,outbox_dir):
     from integrations.notion_canon_reconcile import publish_and_reconcile
     return publish_and_reconcile(conn,world,http=http,source=source,
         point=point,outbox_dir=outbox_dir)
+
+
+def complete_director_result(connect,world,scene,prose,endpoint,review,*,memory,authored,
+                             http,source,point,outbox_dir):
+    """One synchronous call for the accepted scene and its Notion projection.
+
+    If Notion fails, the SQL scene remains committed and notion_pending.
+    Recover via resume_publication, not another simulation/model call.
+    The connection factory must provide caller-owned psycopg connections.
+    """
+    with connect() as conn:
+        result=commit_director_result(conn,world,scene,prose,endpoint,review,
+            memory=memory,authored=authored)
+        conn.commit()
+    with connect() as conn:
+        try:
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            publication=resume_publication(conn,world,http=http,source=source,
+                point=point,outbox_dir=outbox_dir)
+        finally:
+            conn.rollback()
+    return {"commit":result,"publication":publication,"canonical_ack_allowed":False}
