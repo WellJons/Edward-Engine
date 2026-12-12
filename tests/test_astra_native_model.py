@@ -108,7 +108,17 @@ class AstraNativeTests(unittest.TestCase):
         self.assertEqual({"present":[{"name":"Mera"}]},scene)
         cfg=policy(python="python",bridge="bridge",astra_world=True,astra_story_play=True)
         self.assertEqual(2,cfg["story_context_version"])
+        self.assertEqual("native",cfg["story_delivery"])
         self.assertNotIn("story_context_version",policy(python="python",bridge="bridge",astra_world=True))
+
+    def test_native_battle_craft_is_in_existing_resolver_not_additional_call(self):
+        p="You are the Game Master of a living, consequence-driven interactive world.\nPutative Action by Traveler: strike"
+        result=guarded_resolver_prompt(p)
+        for phrase in ("В бою сначала покажи пространство", "не усиливай противника", "не выбирай следующий ответ Эда", "пустую строку"):
+            self.assertIn(phrase,result)
+        from integrations.adventure_turn_review import local_performance_direction
+        self.assertIn("Do not turn combat into negotiations",local_performance_direction(initiative=False))
+        self.assertIn("blank line",local_performance_direction(initiative=True))
 
     def test_autonomous_craft_is_not_a_replayed_player_action(self):
         from integrations.adventure_turn_review import local_performance_direction
@@ -221,6 +231,7 @@ class AstraNativeTests(unittest.TestCase):
         cfg=policy(python="python",bridge="bridge",astra_world=True,astra_story_play=True)
         for version in (None,1,2):
             saved=cfg.copy()
+            saved.pop("story_delivery")
             if version is None:saved.pop("story_context_version")
             else:saved["story_context_version"]=version
             with patch("local_web.native_worker.Jobs") as jobs:
