@@ -84,21 +84,26 @@ def factory(actions,*,model=None,embedder=None,diplomacy_fixture=False,player_na
     return sim
 
 
-def initial(actions,*,model=None,embedder=None,diplomacy_fixture=False):
+def initial(actions,*,model=None,embedder=None,diplomacy_fixture=False,story_combat=False):
     sim=factory(actions,model=model,embedder=embedder,diplomacy_fixture=diplomacy_fixture)
     w=sim.ledger
     resources=ResourceBinding(w,scope="synthetic",minutes_per_tick=60)
     routes=RouteBinding(w,[Route("river_station","watch_house",15),
                           Route("watch_house","storehouse",240)],scope="synthetic")
     journeys=JourneyBinding(routes,scope="synthetic")
-    PhysicalBinding(routes,resources,{
+    profiles={
         w.player_name:{"holder":"body:player","abilities":{
             "walk":{"status":"established","source":"fixture:reviewed",
                     "limits":"Local movement only","cost":{}}}},
         "Tarin":{"holder":"body:tarin","abilities":{
             "watch":{"status":"established","source":"fixture:reviewed",
                      "limits":"Local observation only","cost":{}}}},
-    },scope="synthetic")
+    }
+    if story_combat:
+        from integrations.adventure_story_combat import extend_profiles,seed_resources
+        extend_profiles(profiles,w.player_name)
+    PhysicalBinding(routes,resources,profiles,scope="synthetic")
+    if story_combat:seed_resources(resources)
     notices=NoticeBinding(w,[Channel("integration-test-session-s","integration-test-session-r",30)],
         scope="synthetic",simulation=sim,recipient_entities={"integration-test-session-r":"Tarin"})
     macro=MacroBinding(w,scope="synthetic",minutes_per_cycle=60)
