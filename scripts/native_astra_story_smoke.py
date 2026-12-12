@@ -154,7 +154,7 @@ def exercise(folder,talemate):
         assert all(e["kind"]=="npc_resolution" for e in turns[-1]["packet"]["consequences"])
         assert turns[:2]==pair["packet"]["turns"]
         assert store.native_status()["revision"]==3
-        assert len([x for x in responder.calls if x.startswith("web-narr-")])==1
+        assert not [x for x in responder.calls if x.startswith("web-narr-")], "Native story delivery must not invoke a second prose pass"
         for req in (first,second,third):
             counts=AstraClient(bridge).world_progress(req)
             assert counts["submitted"]>0 and counts["complete"]==counts["submitted"],counts
