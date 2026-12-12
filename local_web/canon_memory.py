@@ -343,3 +343,74 @@ def reviewed_resume_boundary(memory,status):
     from integrations.postgres_migration_source import _status
     _status(status,boundary)
     return boundary
+
+
+def recall_related(data,reader,query,*,limit=6,max_new=8):
+    """Automatic bounded relation-first recall for the private director.
+
+    Resolve exact related page IDs from the existing snapshot, without asking
+    the player for page IDs. Prefer explicitly mentioned entities, otherwise
+    the current cast/threads/world/arc. Read only uncached candidate bodies.
+    This is retrieval, not proof of what any character knows.
+    """
+    import re
+    if not isinstance(query,str) or not query.strip() or len(query)>2000:
+        raise ValueError("Invalid recall cue")
+    if type(max_new) is not int or not 1<=max_new<=16 or type(limit) is not int or not 1<=limit<=16:
+        raise ValueError("Invalid recall budget")
+    memory=load(data)
+    pages=validate(memory)
+    packet=memory["packet"]
+    story=packet["story"]["packet"]
+    stop=_scene_order(story["current_scene"])
+    if stop is None:
+        raise ArchiveError("Current scene has no numeric order")
+    def words(value):
+        return {w[:5] for w in re.findall(r"[^\W\d_]+",value.casefold().replace("ё","е")) if len(w)>=4}
+    terms=words(query)
+    roots=[*story["participants"],*story["threads"],*packet["related_world"],*packet["related_arcs"]]
+    root_ids={p["id"] for p in roots}
+    matched=[p for p in pages if p["id"] not in root_ids and any(p["relations"].get(r) for r in SCENE_LINKS)
+             and words(p["title"]) & terms and p not in packet["methodology"]]
+    roots=list({p["id"]:p for p in [*roots,*matched]}.values())
+    ranked=sorted(roots,key=lambda p:-len(words(p["title"]) & terms))
+    matched=[p for p in ranked if words(p["title"]) & terms]
+    if matched:ranked=matched
+    known={p["id"] for p in pages}
+    known_relations=set(known)
+    # Round-robin across relevant cards, so a protagonist with hundreds of
+    # scenes cannot monopolize the recall budget. Notion relation order is
+    # not a chronology guarantee; inspect actual order/status after reading.
+    queues=[]
+    for p in ranked:
+        links=[]
+        for rel in ("Причинные предшественники","Эталонные сцены","Сцены"):
+            links.extend((p["id"],rel,i) for i in p["relations"].get(rel,[]) if i not in known)
+        if links:queues.append(iter(links))
+    selected=[]
+    seen=set(known_relations)
+    while queues and len(selected)<max_new:
+        active=[]
+        for q in queues:
+            for origin,rel,ident in q:
+                if ident in seen:continue
+                seen.add(ident);selected.append((origin,rel,ident));active.append(q);break
+            if len(selected)>=max_new:break
+        queues=active
+    added=[]
+    skipped=0
+    for origin,rel,ident in selected:
+        page=reader.read_page(ident)
+        order=_scene_order(page)
+        if order is None or order>=stop or page["properties"].get("Статус")!="Канон":
+            skipped+=1
+            continue
+        added.append({"entity":origin,"relation":rel,"page":page})
+    if added:
+        packet["linked_sources"]=[*packet.get("linked_sources",[]),*added]
+        memory={"packet":packet,"hash":digest(packet)}
+        _save(data,memory)
+    result=excerpts(memory,query,limit=limit)
+    return {**result,"fetched_count":len(selected),"added_count":len(added),
+            "skipped_nonhistorical_count":skipped,
+            "search_scope":"cached_and_bounded_related_scenes"}
