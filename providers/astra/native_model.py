@@ -219,7 +219,7 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
 
         def sample_text(self,prompt,*,max_tokens=5000,terminators=(),temperature=0.5,
                         top_p=0.95,top_k=64,timeout=-1,seed=None):
-            limit=min(max_tokens,1024)
+            limit=min(max_tokens,2200 if scope=="story-director" and prompt.startswith("EDWARD_NPC_COMBINED_ACTION\n") else 1024)
             foreground=None
             if (self._foreground_context is not None
                 and prompt.startswith("You are the Game Master of a living, consequence-driven interactive")
