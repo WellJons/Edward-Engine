@@ -171,6 +171,10 @@ class IntegratedPlanTests(unittest.TestCase):
             evidence="fixture review",reviewer="fixture",scope="synthetic")
         receipt=review_resume(plan,**kw)["packet"]
         self.assertEqual(receipt["inventory"],[])
+        self.assertNotIn("inventory_complete",receipt)
+        partial=review_resume(plan,**(kw|{"inventory_complete":False}))
+        self.assertFalse(partial["packet"]["inventory_complete"])
+        self.assertNotEqual(partial["hash"],review_resume(plan,**kw)["hash"])
         self.assertEqual(receipt["player_status"],kw["status"])
         self.assertEqual(receipt["boundary"],plan["packet"]["boundary"])
         self.assertFalse(receipt["canonical_activation_allowed"])
