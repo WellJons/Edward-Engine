@@ -49,3 +49,16 @@ class ChroniclesPreviewTests(unittest.TestCase):
             director_projection_decisions(inputs,response|{"visible":[]})
         with self.assertRaises(ValueError):
             director_projection_decisions(inputs,response|{"observations":[response["observations"][0]|{"id":99}]})
+
+
+    def test_public_projection_repairs_hidden_name_without_restarting_turn(self):
+        from integrations.adventure_migration_perception import normalize_director_projection
+        policy={"hidden":[{"actor":"n1","native_name":"Aldric North","source_name":"Альдрик Норт"}],
+            "review":{"packet":{"actors":[{"actor":"n1","public_label":"Пожилой командир"}]}}}
+        od=[{"recipient":"Player","decision":"deliver","text":"Альдрик кивнул."},
+            {"recipient":"Aldric North","decision":"deliver","text":"Альдрик кивнул."}]
+        vd=[{"id":1,"channel":"environment","text":"Альдрик Норт кивнул.","translated_from":None}]
+        od,vd=normalize_director_projection(od,vd,policy,"Player")
+        self.assertEqual(od[0]["text"],"Пожилой командир кивнул.")
+        self.assertEqual(od[1]["text"],"Альдрик кивнул.")
+        self.assertEqual(vd[0]["text"],"Пожилой командир кивнул.")
