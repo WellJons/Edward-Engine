@@ -57,6 +57,16 @@ class PersonalContinuityTests(unittest.TestCase):
         self.assertIn(oath, selected)
         self.assertEqual(4, len(selected))
 
+    def test_full_associative_budget_does_not_evict_own_commitment(self):
+        old=development("commitment: elder",2,"Keep the original promise.")
+        updated=development("commitment: elder",9,"The promise now has a different condition.")
+        ordinary=[development(f"belief: routine-{i}",10+i,"Practice") for i in range(10)]
+        bank=PrivateBank([old,updated,*ordinary],{"Ordinary day":ordinary})
+        selected=relevant_developments(bank,["Ordinary day"],limit=4)
+        self.assertEqual([*ordinary[:3],updated],selected)
+        self.assertNotIn(old,selected)
+        self.assertEqual(["Ordinary day"],bank.queries)
+
     def test_invalid_budget_is_rejected(self):
         with self.assertRaises(ValueError):
             relevant_developments(PrivateBank([], {}), [], limit=99)
