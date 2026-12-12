@@ -103,8 +103,10 @@ def exercise(folder,talemate):
         def review():
             result=subprocess.run([str(talemate),"-m","local_web.native_review",
                 "--data",str(path.parent),"--astra-fast-play","--once"],
-                cwd=ROOT,env=worker_env(ROOT),check=True,timeout=120,
+                cwd=ROOT,env=worker_env(ROOT),check=False,timeout=120,
                 capture_output=True,text=True,encoding="utf-8")
+            if result.returncode:
+                raise AssertionError("Synthetic Talemate reviewer failed:\n"+result.stderr[-6000:]+"\n"+result.stdout[-3000:])
             return result.stdout.strip().splitlines()[-1]
         def turn(s,action,*,command=None):
             req=str(uuid.uuid4())
@@ -163,6 +165,6 @@ def main():
     parser.add_argument("--talemate-python",type=Path,required=True)
     a=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="edward-story-ci-") as directory:
-        exercise(directory,a.talemate_python.resolve())
+        exercise(directory,a.talemate_python.absolute())
 
 if __name__=="__main__":main()

@@ -273,3 +273,7 @@ All six workflows on 48f7483 passed. They did not exercise the entire new fast s
 ## 12.12.2026 — direct dialogue without forced narrator paragraph
 
 Pinned FastSceneResolver deliberately omits GM narrative log for purely conversational action with no physical delta when a local HOT NPC can reply. Fast projection previously required a GM scene entry and could stall at world_review despite an actual native NPC answer. Accept existing local NPC-only source when no GM scene result exists; still reject empty/nonlocal-only result or mismatched GM result. No extra inference or fake description. Regression adds direct NPC-only dialogue and remote rejection, and extends the actual story smoke to verify a direct conversational third turn with no extra narrator request. No existing save rewrite. CI pending; technical 3%, canon 35%, autonomous maintenance 32% remaining.
+
+## 12.12.2026 — first new end-to-end CI found interpreter path issue in the test harness
+
+Engine unit suites passed on d034402 and 71386d3. New deterministic bridge test got through actual first native proposal (world_review) but Talemate subprocess was launched with system Python because test called Path.resolve() on Unix venv bin/python symlink. Preserve the venv entry point with absolute(), as production reviewer_command already does; expose test-only synthetic child traceback on failure. No production interpreter change or claim of successful mixed publication yet. CI rerun pending.
