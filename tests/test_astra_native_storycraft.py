@@ -58,6 +58,27 @@ class StorycraftTests(unittest.TestCase):
                              "text":"The gate is still."}]
         })["mode"])
 
+    def test_default_narrator_style_two_receives_battle_rules_only_for_combat(self):
+        from local_web.astra_narrator import _plan
+        from unittest.mock import patch
+        context={"packet":{}}
+        turn={"packet":{"consequences":[
+            event(91,"scene_resolution","guard","The raider strikes Ed's shield and drives him back.")],
+            "action":{},"revision":9,"viewer":"Ed"},"hash":"d"*64}
+        prepared={"turn":turn,"prior":[]}
+        with patch("local_web.astra_narrator.checked_context",return_value=prepared), \
+             patch("local_web.astra_narrator.action_text",return_value="Эд удерживает позицию"):
+            _,_,_,prompt_text=_plan(context,style_version=2)
+        self.assertIn("Подтверждённый режим battle",prompt_text)
+        self.assertIn('"exchange"',prompt_text)
+        quiet_turn={"packet":{"consequences":[
+            event(92,"scene_resolution","guard","The gate remains quiet.")],
+            "action":{},"revision":10,"viewer":"Ed"},"hash":"e"*64}
+        with patch("local_web.astra_narrator.checked_context",return_value={"turn":quiet_turn,"prior":[]}), \
+             patch("local_web.astra_narrator.action_text",return_value="Эд ждёт"):
+            _,_,_,quiet_prompt=_plan(context,style_version=2)
+        self.assertNotIn("Подтверждённый режим battle",quiet_prompt)
+
     def test_confirmed_combat_resolution_selects_battle_before_relationship(self):
         view={"turn_hash":"b"*64,"revision":7,"viewer":"Ed","recent_history":[],
               "consequences":[

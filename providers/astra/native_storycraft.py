@@ -50,12 +50,19 @@ _STYLE={
 }
 
 
+def battle_choreography(events):
+    """Return prose-only battle constraints when an approved physical event confirms combat."""
+    if any(e["kind"]=="scene_resolution" and _BATTLE_ACTION.search(e["text"])
+           for e in events):
+        return _BATTLE_CRAFT.copy()
+    return None
+
+
 def _mode(events):
     # This is presentation emphasis, not an NPC goal or plot prediction.
     # Only an approved physical scene-resolution cue can select battle;
     # dialogue about a past fight is not enough.
-    if any(e["kind"]=="scene_resolution" and _BATTLE_ACTION.search(e["text"])
-           for e in events):
+    if battle_choreography(events) is not None:
         return "battle"
     if any(e["kind"]=="npc_resolution" for e in events):
         return "relationship"

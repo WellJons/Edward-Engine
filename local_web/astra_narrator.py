@@ -52,6 +52,15 @@ def _plan(context,repair=None,source_plan=None,style_version=1):
         "они будут вставлены отдельно. Верни строго JSON {\"blocks\":[{\"id\":1,\"text\":\"текст\"}]}, "
         "ровно по одному блоку для каждого rewrite_only_ids в указанном порядке.\n"
         +json.dumps(payload,ensure_ascii=False,separators=(",",":")))
+    if style_version==2:
+        # The default narrator style must receive battle direction too; keep
+        # quiet/relationship prompts unchanged and avoid a second model call.
+        from providers.astra.native_storycraft import battle_choreography
+        battle=battle_choreography(t["consequences"])
+        if battle is not None:
+            prompt+=("\nПодтверждённый режим battle. Соблюдай эти ограничения подачи; "
+                     "они не разрешают добавлять отсутствующие физические исходы:\n"+
+                     json.dumps(battle,ensure_ascii=False,separators=(",",":")))
     if style_version==3:
         from providers.astra.native_storycraft import direction,older_visible_echoes
         view={"turn_hash":turn["hash"],"revision":t["revision"],"viewer":t["viewer"],
