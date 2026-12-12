@@ -8,7 +8,7 @@ from integrations.notion_canon_reconcile import attach_publication_plan, committ
 from integrations.postgres_context import scalar
 
 
-def commit_with_projection(conn,world,scene,prose,endpoint,review,metadata,updates):
+def _prepared_projection(conn,world,scene,prose,endpoint):
     """Use authoritative prepared event IDs, never a model's guessed receipt."""
     row=conn.execute("""
         SELECT l.source_id,l.source_scene,p.event_ids
@@ -26,6 +26,11 @@ def commit_with_projection(conn,world,scene,prose,endpoint,review,metadata,updat
     committed={"world":world,"receipt":scene,"previous_source":source,
         "previous_scene":number,"scene_number":number+1,"prose":prose,
         "endpoint":endpoint,"event_ids":list(events)}
+    return committed
+
+
+def _commit(conn,committed,review,metadata,updates):
+    world,scene,prose,endpoint=(committed[k] for k in ("world","receipt","prose","endpoint"))
     extended=attach_publication_plan(review,committed,metadata,updates)
     from psycopg.types.json import Jsonb
     result=scalar(conn,"SELECT engine.live_story_commit_turn(%s,%s,%s,%s,%s)",
@@ -38,6 +43,20 @@ def commit_with_projection(conn,world,scene,prose,endpoint,review,metadata,updat
     if result.get("live_status")!="notion_pending":
         raise ArchiveError("Expected committed pending Notion state")
     return result
+
+
+def commit_with_projection(conn,world,scene,prose,endpoint,review,metadata,updates):
+    """Commit a previously reviewed explicit plan."""
+    committed=_prepared_projection(conn,world,scene,prose,endpoint)
+    return _commit(conn,committed,review,metadata,updates)
+
+
+def commit_director_result(conn,world,scene,prose,endpoint,review,*,memory,authored):
+    """Consume publication fields supplied alongside the existing scene result."""
+    from integrations.notion_projection_plan import prepare_projection
+    committed=_prepared_projection(conn,world,scene,prose,endpoint)
+    metadata,updates=prepare_projection(memory,committed,authored)
+    return _commit(conn,committed,review,metadata,updates)
 
 
 def resume_publication(conn,world,*,http,source,point,outbox_dir):
