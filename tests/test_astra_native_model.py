@@ -165,6 +165,15 @@ class AstraNativeTests(unittest.TestCase):
         ids={x["event"]["id"] for x in selected}
         self.assertTrue({2,4,18}<=ids)
         self.assertNotIn(20,ids)
+        anchor=history[4]["packet"]["consequences"][0]
+        recalled_anchors=encounter_sources(history,viewer="Traveler",location="gate",participants=["Mera"],
+            anchor_refs=[{"id":anchor["id"],"hash":digest(anchor)},
+                {"id":20,"hash":digest(history[-1]["packet"]["consequences"][0])}])
+        self.assertIn(anchor["id"],{x["event"]["id"] for x in recalled_anchors})
+        self.assertNotIn(20,{x["event"]["id"] for x in recalled_anchors})
+        invalid=encounter_sources(history,viewer="Traveler",location="gate",participants=["Mera"],
+            anchor_refs=[{"id":anchor["id"],"hash":"a"*64}])
+        self.assertNotIn(anchor["id"],{x["event"]["id"] for x in invalid})
         actor_only=encounter_sources(history,viewer="Traveler",location="gate",participants=["Mera"],
             cue="серебряный медальон",actor_only=True)
         self.assertTrue(actor_only)
@@ -327,17 +336,20 @@ class AstraNativeTests(unittest.TestCase):
         self.assertEqual("NPC choice",guarded_resolver_prompt("NPC choice",style_profile=p))
         cfg=policy(python="python",bridge="bridge",astra_world=True,astra_story_play=True)
         store=Mock();store.story_style_profile.return_value=p
+        store.story_arc_anchors.return_value=[{"id":7,"hash":"a"*64}]
         with patch("local_web.native_worker.Jobs") as jobs,patch("local_web.native_worker.propose_local",return_value={}) as propose,patch("local_web.native_preparation.for_request",return_value=None):
             jobs.return_value.current.return_value={"request_id":"r","stage":None,"policy":None}
             step(store,cfg)
-            saved=cfg|{"style_profile":p}
+            saved=cfg|{"style_profile":p,"arc_anchors":[{"id":7,"hash":"a"*64}]}
             jobs.return_value.begin.assert_called_once_with("r",saved)
             self.assertEqual(saved,propose.call_args.args[2])
             jobs.return_value.current.return_value={"request_id":"r","stage":"retry_proposal","policy":saved}
             store.story_style_profile.return_value=profile_from_votes([["flat_npcs"]])
+            store.story_arc_anchors.return_value=[{"id":8,"hash":"b"*64}]
             step(store,cfg)
             self.assertEqual(saved,propose.call_args.args[2])
             store.story_style_profile.assert_called_once()
+            store.story_arc_anchors.assert_called_once()
 
     def test_existing_pending_story_versions_resume_without_changing_policy(self):
         from unittest.mock import Mock
