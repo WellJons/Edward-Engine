@@ -16,6 +16,18 @@ class HomeAccessTests(unittest.TestCase):
         for value in ("12345","1234567","abcdef","１２３４５６"," 123456"):
             with self.assertRaises(ValueError):validate_password(value,True)
 
+    def test_four_digit_local_pin(self):
+        validate_password("0427",local_pin=True)
+        for value in ("123","12345","abcd","１２３４"):
+            with self.assertRaises(ValueError):validate_password(value,local_pin=True)
+        with self.assertRaises(ValueError):validate_password("1234",True,local_pin=True)
+        a=App(None,"0427",local_pin=True)
+        with patch("local_web.server.time.monotonic",return_value=1):
+            for _ in range(5):self.assertFalse(a.login("0000"))
+            self.assertFalse(a.login("0427"))
+        with patch("local_web.server.time.monotonic",return_value=302):
+            self.assertTrue(a.login("0427"))
+
     def test_pin_global_throttle_expires(self):
         a=App(None,"123456",lan_pin=True)
         with patch("local_web.server.time.monotonic",return_value=1):
