@@ -216,6 +216,8 @@ def snapshot_local(session,*,scope):
                 raise ValueError("Approved native observation queue changed during snapshot")
             revealed=getattr(sim,"_edward_revealed_names",[])
             if revealed:payload["revealed_names"]=list(revealed)
+            generated=getattr(sim,"_edward_generated_cast",[])
+            if generated:payload["generated_cast"]=generated
             payload["encounter"]=sim._edward_encounter_origin
             payload["observation_quarantine"]=inbox.snapshot()
         import json
@@ -274,6 +276,16 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
         for policy in ("knowledge_policy","movement_policy","journey_policy"):
             if saved.get(policy)!=sim.ledger.to_dict().get(policy):
                 raise ValueError("Incompatible native "+policy)
+        generated=p.get("generated_cast",[])
+        if generated:
+            if astra_director is None or encounter is None:raise ValueError("Generated local cast requires Astra")
+            from integrations.adventure_local_cast import validate_cast_extension,cast_policy
+            from examples.adventure.world_ledger import NpcRecord,NpcTier
+            validate_cast_extension(generated,generated,saved,encounter["binding"]["packet"])
+            sim._edward_generated_cast=generated
+            for row in generated:
+                rec=NpcRecord.from_dict(saved["npcs"][row["profile"]["name"]])
+                sim.roster.spawn_npc(rec,initial_tier=NpcTier.HOT,rebalance=False)
         sim.load_from_checkpoint(native)
         # Native NPC council state also writes to the shared ledger during
         # restore. The WorldLedger owns the saved personal decision state.
@@ -306,9 +318,13 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
         if encounter is not None:
             from concordia.components.game_master.make_observation import DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY
             inbox=sim._edward_reviewed_observations
-            from integrations.canon_migration_perception import local_known_name_policy
+            from integrations.adventure_local_cast import cast_policy
             sim._edward_revealed_names=p.get("revealed_names",[])
-            inbox.policy=local_known_name_policy(encounter["binding"]["packet"],sim._edward_revealed_names)
+            inbox.policy=cast_policy(encounter["binding"]["packet"],generated,sim._edward_revealed_names)
+            for row in generated:
+                name=row["profile"]["name"]
+                inbox._names.add(name)
+                inbox._locations[name]=saved["npcs"][name]["location_id"]
             approved=native["game_masters"][sim.game_master.name]["components"]["context_components"][DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY]["queue"]
             if _json(approved)!=_json(inbox.validate_approved_queue()):
                 raise ValueError("Approved native observation queue differs after restore")
@@ -420,6 +436,9 @@ def _bind_astra_context(sim,model,plan,policy,profiles,memory):
             result["confirmed_inventory_items"]=result.pop("player_inventory")
         live_labels={a["native_name"]:a for a in sim._edward_reviewed_observations.policy["review"]["packet"]["actors"]}
         local_facts=[f|{"public_label":live_labels[f["name"]]["public_label"],"name_known":live_labels[f["name"]]["name_known"]} for f in facts]
+        local_facts.extend({"name":a["native_name"],"public_label":a["public_label"],"name_known":a["name_known"],
+            "access":a["access"],"comprehension":a["comprehension"],"speech_mode":a["speech_mode"],"translation_sources":[],
+            "facts":{"origin":"Generated in this local story, not source canon"}} for a in live_labels.values() if a["actor"].startswith("generated-"))
         result["recovered_scene"]={"source_scene":p["boundary"]["source_scene"],
             "endpoint":p["boundary"]["endpoint"],"local_perception":local_facts,
             "prior_scene_excerpt":recent,"excerpt_is_historical":True}
