@@ -72,18 +72,30 @@ def main():
     parser.add_argument("--data",type=Path,required=True)
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--astra-bridge",type=Path,help="Construct a native restored session, not only a detached ledger")
+    parser.add_argument("--resume-session",type=Path,help="Advance an existing stopped restored session on a disposable branch")
+    choice=parser.add_mutually_exclusive_group()
+    choice.add_argument("--action",help="Exactly one voluntary human action")
+    choice.add_argument("--world-step",action="store_true",help="Advance one actual local NPC without taking a human action")
     parser.add_argument("--allow-shared-director",action="store_true",help="Allow Astra to receive fictional director/NPC context in a shared chat; not isolated")
     a=parser.parse_args()
     root=Path(__file__).resolve().parents[1]
     target=a.out.resolve()
     if target.is_relative_to(root) or target.exists():
         parser.error("Use a new private output file outside checkout")
+    if a.resume_session is not None:
+        if a.astra_bridge is None or not a.allow_shared_director or (a.action is None and not a.world_step):
+            parser.error("Resuming requires explicit Astra director and one action or world-step")
+        if a.resume_session.resolve().is_relative_to(root):parser.error("Keep session outside checkout")
+    elif a.action is not None or a.world_step:parser.error("Use --resume-session to play an existing checkpoint")
     profiles_path=a.data/"notion_profiles.json"
     notion_profiles=json.loads(profiles_path.read_text(encoding="utf-8-sig")) if profiles_path.is_file() else None
     args,binding=build_preview(a.data,notion_profiles=notion_profiles)
     if a.astra_bridge is not None:
         if not a.allow_shared_director:parser.error("Explicit shared director opt-in required")
         if a.astra_bridge.resolve().is_relative_to(root):parser.error("Keep bridge outside checkout")
+        if a.resume_session is not None:
+            return advance_session(a.data,target,args,binding,notion_profiles,bridge=a.astra_bridge,
+                previous=a.resume_session,action=a.action)
         return initialize_session(a.data,target,args,binding,notion_profiles,bridge=a.astra_bridge)
     if a.allow_shared_director:parser.error("Shared director requires --astra-bridge")
     from integrations.adventure_migration_assembly import assemble
@@ -136,6 +148,59 @@ def initialize_session(data,target,args,binding,profiles,*,bridge):
             "notion_profiles_applied":True,"inventory_complete":False,
             "model":"astra_shared_director","isolated_context":False,
             "canonical_activation_allowed":False},ensure_ascii=False))
+    finally:close_rehearsal(session)
+
+
+def advance_session(data,target,args,binding,profiles,*,bridge,previous,action):
+    """Advance exactly one local step using the existing native session.
+
+    Output is a private candidate on the same origin. The previous checkpoint
+    is immutable. No SQL or Notion writes, no automatic canon promotion.
+    """
+    from local_web import canon_memory
+    from integrations.adventure_migration_session import restore_local,close_rehearsal,advance_local_player
+    from integrations.adventure_turn_review import advance_world_step
+    from integrations.adventure_migration_perception import project_with_astra
+    from providers.astra.client import AstraClient
+    if profiles is None:raise ValueError("Prepare actual Notion profiles first")
+    memory=canon_memory.load(data/"notion-memory")
+    review=json.loads((data/"encounter_review.json").read_text(encoding="utf-8-sig"))
+    old=json.loads(previous.read_text(encoding="utf-8-sig"))
+    plan=args[-1]
+    if (old.get("status") not in ("native_restored_initial_session","native_restored_local_candidate")
+        or old["plan"]!=plan or old["encounter_binding"]!=binding or old["routes"]!=args[3]):
+        raise ValueError("Session differs from restored source; do not rebuild mid-story")
+    if action is not None:
+        action=action.strip()
+        if not action or len(action)>16000:raise ValueError("Explicit nonempty human action required")
+    base=old["checkpoint"]
+    request="resume-step-"+digest([base["hash"],action])[:48]
+    director={"bridge":str(Path(bridge).resolve()),"request":request,"allow_shared_director":True}
+    consumed=[]
+    def read_action(_):
+        if action is None or consumed:raise RuntimeError("Unexpected human input request")
+        consumed.append(action)
+        return action
+    session=restore_local(base,*args,old["resume"],input_reader=read_action,model=None,scope="synthetic",
+        encounter={"source":review["source"],"binding":binding},notion_profiles=profiles,
+        astra_director=director,notion_memory=memory)
+    try:
+        if action is None:
+            step=advance_world_step(session[0],local_initiative=True,story_initiative=True,scope="synthetic")
+        else:
+            step=advance_local_player(session,action,scope="synthetic")
+            if consumed!=[action]:raise ValueError("Human action was not consumed once")
+        client=AstraClient(bridge,allow_shared_director=True)
+        checkpoint,projection=project_with_astra(session,base,args[0],args[1],plan,
+            review["source"],binding,client=client,request=request,scope="synthetic")
+        saved={"status":"native_restored_local_candidate","plan":plan,"routes":args[3],
+            "encounter_binding":binding,"resume":old["resume"],"checkpoint":checkpoint,
+            "previous_checkpoint":base["hash"],"step":step,"projection":projection,
+            "canonical_activation_allowed":False}
+        write_new(target,saved)
+        print(json.dumps({"status":saved["status"],"minute":checkpoint["packet"]["minute"],
+            "human_steps":step["human_steps"],"visible":projection["packet"]["visible"],
+            "model":"astra_shared_director","canonical_activation_allowed":False},ensure_ascii=False))
     finally:close_rehearsal(session)
 
 if __name__=="__main__":
