@@ -31,7 +31,7 @@ def read_config(archive):
     return config
 
 
-def prepare_resume(archive,target,*,reader,reviewer,api_query=None):
+def prepare_resume(archive,target,*,reader,reviewer,api_query=None,existing_capture=None):
     archive=Path(archive).resolve();target=Path(target).resolve()
     root=Path(__file__).resolve().parents[1]
     if archive.is_relative_to(root) or target.is_relative_to(root) or target.exists():
@@ -48,7 +48,15 @@ def prepare_resume(archive,target,*,reader,reviewer,api_query=None):
         scene["properties"].get("Статус")!="Текущая" or
         scene["properties"].get("Конечная секунда")!=boundary["endpoint"]):
         raise ValueError("Resume kit no longer matches the current Notion scene")
-    if api_query is None:
+    if existing_capture is not None:
+        from integrations.postgres_migration_source import validate_capture,audit_actor_links
+        source=Path(existing_capture).resolve()
+        if source.is_relative_to(root):raise ValueError("Keep the private capture outside checkout")
+        capture=json.loads(source.read_text(encoding="utf-8-sig"))
+        p=validate_capture(capture)
+        if p["canon_world"]!=canon_world:raise ValueError("Capture canonical world differs")
+        links=audit_actor_links(capture)
+    elif api_query is None:
         capture,p,links=capture_current(boundary,canon_world=canon_world)
     else:
         from integrations.postgres_migration_api import capture_api
@@ -74,7 +82,9 @@ def main():
     p.add_argument("--kit",required=True,type=Path)
     p.add_argument("--out",required=True,type=Path)
     p.add_argument("--reviewer",default="Existing reviewed source kit; local preparation")
-    p.add_argument("--supabase-project",help="Use read-only Management API instead of PostgreSQL password")
+    source=p.add_mutually_exclusive_group()
+    source.add_argument("--supabase-project",help="Use read-only Management API instead of PostgreSQL password")
+    source.add_argument("--capture",type=Path,help="Reuse existing sealed private SQL capture; refresh Notion directly")
     a=p.parse_args()
     token=os.environ.get("EDWARD_NOTION_TOKEN") or getpass.getpass("Notion integration token (local): ")
     if not token:p.error("Notion token required")
@@ -83,7 +93,7 @@ def main():
         from integrations.postgres_migration_api import management_query
         access=os.environ.get("SUPABASE_ACCESS_TOKEN") or getpass.getpass("Supabase access token (local, read only): ")
         api_query=management_query(a.supabase_project,access)
-    result=prepare_resume(a.kit,a.out,reader=NotionCanonReader.from_token(token),reviewer=a.reviewer,api_query=api_query)
+    result=prepare_resume(a.kit,a.out,reader=NotionCanonReader.from_token(token),reviewer=a.reviewer,api_query=api_query,existing_capture=a.capture)
     print(json.dumps(result,ensure_ascii=False))
 
 
