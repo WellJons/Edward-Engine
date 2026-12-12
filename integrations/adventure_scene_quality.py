@@ -34,6 +34,43 @@ CRITERIA={
 def _text(x,n=1,m=4000):
     return isinstance(x,str) and n<=len(x.strip())<=m
 
+def _validate_combat_performance(draft,performance):
+    """Validate the V5 battle exchange map against the exact final draft.
+
+    This is a scene-direction contract, not a combat simulator or proof that
+    the described outcome is physically true. The trusted reviewer still
+    judges causality, tactical credibility and consequence in prose.
+    """
+    if not isinstance(performance,dict) or set(performance)!={"exchanges","combat_boundary"}:
+        raise ValueError("Battle mode requires exact exchange choreography and combat boundary")
+    blocks=draft.get("blocks")
+    if not isinstance(blocks,list) or not blocks or any(not isinstance(x,dict) or not isinstance(x.get("text"),str) for x in blocks):
+        raise ValueError("Battle choreography requires ordered draft blocks")
+    exchanges=performance["exchanges"]
+    if not isinstance(exchanges,list) or not 1<=len(exchanges)<=32:
+        raise ValueError("Battle requires 1 to 32 observable exchanges")
+    prose="\n".join(x["text"] for x in blocks)
+    seen=set();last=-1;clean=[]
+    for item in exchanges:
+        if not isinstance(item,dict) or set(item)!={"excerpt","cause","response","spatial_change"}:
+            raise ValueError("Each battle exchange needs excerpt, cause, response and spatial change")
+        quote=item["excerpt"]
+        if not _text(quote,12,1000) or quote in seen:
+            raise ValueError("Battle exchange needs a distinct exact draft excerpt")
+        pos=prose.find(quote)
+        if pos<0 or pos<=last:
+            raise ValueError("Battle exchanges must follow exact draft order")
+        for field in ("cause","response","spatial_change"):
+            if not _text(item[field],15,1200):
+                raise ValueError("Battle exchange missing causal, responsive or spatial account")
+        seen.add(quote);last=pos
+        clean.append({k:item[k] for k in ("excerpt","cause","response","spatial_change")})
+    boundary=performance["combat_boundary"]
+    if (not _text(boundary,8,1000)
+        or not blocks[-1]["text"].rstrip().endswith(boundary)):
+        raise ValueError("Combat boundary must quote the exact end of the final draft block")
+    return {"exchanges":clean,"combat_boundary":boundary}
+
 def _seal(p):
     p=copy.deepcopy(p)
     return {"packet":p,"hash":digest(p)}
@@ -151,7 +188,7 @@ def _check_brief(context,brief):
         raise ValueError("Changed director brief or source context")
     return b
 
-def review(context,brief,draft,*,direction,continuity,assessment,witness_performance,reviewer):
+def review(context,brief,draft,*,direction,continuity,assessment,witness_performance,reviewer,combat_performance=None):
     """Return a rejection (no publication) or a sealed quality approval.
 
     A failed criterion must result in revision of draft or native candidate,
@@ -166,14 +203,22 @@ def review(context,brief,draft,*,direction,continuity,assessment,witness_perform
         raise ValueError("Draft missing exact reviewed history binding")
     native=review_draft(c["turn"],draft,reviewed_hash=digest(draft),
         evidence=reviewer,scope="synthetic")
+    directed=validate_direction(direction,b["direction"])
+    battle=direction["mode"]=="battle"
+    if battle:
+        combat_performance=_validate_combat_performance(draft,combat_performance)
+    elif combat_performance is not None:
+        raise ValueError("Combat performance is only valid for a battle scene")
+    criteria=set(CRITERIA)
+    if battle:criteria.add("battle_choreography")
     blocks={x["id"]:x["text"] for x in draft["blocks"]}
     def excerpt(ref):
         if (not isinstance(ref,dict) or set(ref)!={"id","excerpt"} or type(ref["id"]) is not int
             or ref["id"] not in blocks or not _text(ref["excerpt"],4,1000)
             or ref["excerpt"] not in blocks[ref["id"]]):
             raise ValueError("Assessment must cite exact draft evidence")
-    if not isinstance(assessment,dict) or set(assessment)!=set(CRITERIA):
-        raise ValueError("Every saga quality criterion requires an explicit judgment")
+    if not isinstance(assessment,dict) or set(assessment)!=criteria:
+        raise ValueError("Every applicable saga quality criterion requires an explicit judgment")
     failed=[]
     for k,item in assessment.items():
         if (not isinstance(item,dict) or set(item)!={"verdict","reason","evidence"}
@@ -210,15 +255,16 @@ def review(context,brief,draft,*,direction,continuity,assessment,witness_perform
     turn=c["turn"]["packet"]
     if turn["action"] is None and direction.get("stop_reason")!=("player_decision" if turn["boundary"]=="player_decision" else "natural_pause"):
         raise ValueError("Narrative plan contradicts reviewed autonomous control boundary")
-    directed=validate_direction(direction,b["direction"])
     prose="\n".join(x["text"] for x in draft["blocks"])
     performed=validate_continuity(continuity,b["continuity"],prose)
     if direction["mode"]!=continuity["hook"]["mode"]:
         raise ValueError("Direction and causal hook disagree")
-    return _seal({"status":"quality_approved","brief_hash":brief["hash"],
+    packet={"status":"quality_approved","brief_hash":brief["hash"],
         "native_review":native,"direction":direction,"continuity":continuity,
         "assessment":assessment,"witness_performance":witness_performance,
-        "reviewer":reviewer,"performance":performed,"direction_result":directed})
+        "reviewer":reviewer,"performance":performed,"direction_result":directed}
+    if battle:packet["combat_performance"]=combat_performance
+    return _seal(packet)
 
 def readout(pair,context,brief,receipt):
     """Saga-facing path; legacy diagnostic receipt alone cannot publish here."""
@@ -238,7 +284,8 @@ def readout(pair,context,brief,receipt):
     native=r["native_review"]
     expected=review(context,brief,native["packet"]["draft"],
         direction=r["direction"],continuity=r["continuity"],assessment=r["assessment"],
-        witness_performance=r["witness_performance"],reviewer=r["reviewer"])
+        witness_performance=r["witness_performance"],reviewer=r["reviewer"],
+        combat_performance=r.get("combat_performance"))
     if expected!=receipt:
         raise ValueError("Changed saga quality approval")
     # Only existing viewer readout, never director-private review material.
@@ -264,7 +311,8 @@ def prepare_next(context,*,previous_context,previous_brief,previous_receipt,witn
     r=previous_receipt["packet"]
     expected=review(previous_context,previous_brief,r["native_review"]["packet"]["draft"],
         direction=r["direction"],continuity=r["continuity"],assessment=r["assessment"],
-        witness_performance=r["witness_performance"],reviewer=r["reviewer"])
+        witness_performance=r["witness_performance"],reviewer=r["reviewer"],
+        combat_performance=r.get("combat_performance"))
     if expected!=previous_receipt:
         raise ValueError("Changed prior quality approval")
     modes=[*previous_brief["packet"]["recent_modes"],r["direction"]["mode"]][-5:]
@@ -273,7 +321,7 @@ def prepare_next(context,*,previous_context,previous_brief,previous_receipt,witn
         turning_points=turning_points)
 
 
-def propose_model_assessment(context,brief,draft,*,model,direction,continuity,scope):
+def propose_model_assessment(context,brief,draft,*,model,direction,continuity,scope,combat_performance=None):
     """Separate, read-only model critic using exact source and current draft.
 
     A critic can propose rejection or a pass; it cannot approve publication
@@ -292,6 +340,13 @@ def propose_model_assessment(context,brief,draft,*,model,direction,continuity,sc
     review_draft(c["turn"],draft,reviewed_hash=digest(draft),
         evidence="Synthetic critic input validation only",scope=scope)
     validate_direction(direction,b["direction"])
+    battle=direction["mode"]=="battle"
+    if battle:
+        combat_performance=_validate_combat_performance(draft,combat_performance)
+    elif combat_performance is not None:
+        raise ValueError("Combat performance is only valid for a battle scene")
+    criteria=set(CRITERIA)
+    if battle:criteria.add("battle_choreography")
     earlier={str(e["id"]):e for t in c["prior"] for e in
              source_entries(t["packet"])}
     needed={m["source_id"] for w in b["witnesses"] for m in w["presence_memory"]}
@@ -300,7 +355,8 @@ def propose_model_assessment(context,brief,draft,*,model,direction,continuity,sc
     material={"brief":brief,"source":c["turn"],
         "earlier_sources":[earlier[i] for i in sorted(needed,key=int)],
         "draft":draft,"direction":direction,"continuity":continuity,
-        "brief_hash":brief["hash"],"draft_hash":digest(draft),"criteria":CRITERIA}
+        "brief_hash":brief["hash"],"draft_hash":digest(draft),"criteria":sorted(criteria)}
+    if battle:material["combat_performance"]=combat_performance
     body=canonical_json(material)
     if len(body)>120000:
         raise ValueError("Critic input exceeds reviewed context budget; do not silently truncate")
@@ -313,6 +369,7 @@ def propose_model_assessment(context,brief,draft,*,model,direction,continuity,sc
         "An unknown NPC must become knowable through observable conduct, not a private dossier. "
         "A serious threat must have real stakes and uncertain outcomes, not forced player emotion. "
         "If a necessary action is absent in the source itself, flag failure rather than inventing it in prose. "
+        "For battle mode, also judge battle_choreography using the supplied ordered exchanges, their cause, response and spatial change, plus the exact combat boundary. "
         "Return only a JSON object with brief_hash, draft_hash (exact copies), assessment and witness_performance. "
         "assessment is an object containing EVERY criterion key; each value is {verdict: pass or fail, "
         "reason: at least 15 characters, evidence: nonempty array of {id: exact draft block ID, "
@@ -340,9 +397,12 @@ def propose_model_assessment(context,brief,draft,*,model,direction,continuity,sc
         raise ValueError("Model critic response belongs to another draft")
     tested=review(context,brief,draft,direction=direction,continuity=continuity,
         assessment=out["assessment"],witness_performance=out["witness_performance"],
-        reviewer="Synthetic model proposal; not trusted publication approval")
+        reviewer="Synthetic model proposal; not trusted publication approval",
+        combat_performance=combat_performance)
     failed=tested.get("failed",[])
-    return _seal({"scope":scope,"status":"model_rejected" if failed else "model_pass_proposal",
+    packet={"scope":scope,"status":"model_rejected" if failed else "model_pass_proposal",
         "brief_hash":brief["hash"],"draft_hash":digest(draft),"assessment":out["assessment"],
         "witness_performance":out["witness_performance"],"failed":failed,
-        "publication_allowed":False,"world_changed":False})
+        "publication_allowed":False,"world_changed":False}
+    if battle:packet["combat_performance"]=combat_performance
+    return _seal(packet)

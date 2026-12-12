@@ -26,6 +26,10 @@ class DirectionTests(unittest.TestCase):
         with self.assertRaises(ContextError):
             validate_direction(self.plan,self.brief)
 
+    def test_battle_is_a_supported_v5_direction_mode(self):
+        self.plan['mode']='battle'
+        self.assertEqual(validate_direction(self.plan,self.brief)['plan']['mode'],'battle')
+
     def test_stale_plan(self):
         self.plan['brief_hash']='old'
         with self.assertRaises(ContextError):

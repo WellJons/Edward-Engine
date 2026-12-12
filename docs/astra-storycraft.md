@@ -46,3 +46,15 @@
 - `core.threads` / `core.continuity` уже содержат настоящие форматы канонических обязательств, но **автоматическая миграция сюжетных долгов из Notion** в постоянную сцену ещё не подключена. Их нельзя заполнить домыслами.
 - Автономные события мира из `adventure_agenda` существуют отдельно; их долговременное согласованное исполнение между каждым игровым ходом — следующий технический блок.
 - Нужна проверка на реальной Qwen/Astra: разные настроения NPC, отсутствие утечки секретов, русский разговор, медленные сцены, последствия без сюжетной подмены. Самостоятельная Astra-проверка собственной прозы — не независимое доказательство качества.
+
+## V5 battle performance contract
+
+A scene directed with mode `battle` uses the existing native scene-quality pipeline, not a second combat engine. The director supplies an ordered `combat_performance` object:
+
+- `exchanges`: one entry per observable exchange, each with an exact `excerpt` from the final draft, its `cause`, the opponent/ally `response`, and the resulting `spatial_change`.
+- `combat_boundary`: an exact excerpt ending the final draft block, identifying where the current exchange stops and the next meaningful decision or pause begins.
+- `battle_choreography`: an additional semantic quality judgment, separate from generic danger and causality.
+
+The validator checks exact quotations, order, nonempty causal/response/spatial explanations, and the final boundary. The reviewer must still judge whether tactics, distance, stakes, damage, scale and individual reactions are believable. A passing schema is not proof of good combat writing.
+
+Non-battle scenes do not receive this contract or extra review fields. No hit, wound, ability, resource cost or combat outcome is created by the quality gate. Physical outcomes remain subject to the existing reviewed PhysicalBinding/source rules; the player's major attack, target change, retreat and other deliberate choices remain player-owned.

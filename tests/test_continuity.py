@@ -63,6 +63,10 @@ class ContinuityTests(unittest.TestCase):
         self.plan['hook']['event_ids']=[99]
         with self.assertRaises(ContextError):
             validate_continuity(self.plan,self.brief,self.prose)
+    def test_battle_is_a_supported_v5_continuity_hook(self):
+        self.plan['hook']['mode']='battle'
+        self.assertEqual(validate_continuity(self.plan,self.brief,self.prose)['motifs'],['bell'])
+
     def test_fake_excerpt(self):
         self.plan['presence_beats'][0]['excerpt']='He laughed happily.'
         with self.assertRaises(ContextError):

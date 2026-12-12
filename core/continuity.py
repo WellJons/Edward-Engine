@@ -11,7 +11,8 @@ from core.turns import digest
 PRESSURES={'low','rising','high','peak','echo'}
 PRESSURE_RELEASE={'high','peak','echo'}
 HOOKS={'relationship','investigation','politics','daily_life','culture',
-       'travel','conflict','aftermath','discovery','quiet'}
+       'travel','conflict','aftermath','discovery','quiet',
+       'dialogue','battle','revelation','transition'}
 
 
 def text(value,name,minimum=1,maximum=4000):

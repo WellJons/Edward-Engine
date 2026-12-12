@@ -9,7 +9,8 @@ from core.context import ContextError
 from core.turns import digest
 
 MODES = {'relationship','investigation','politics','daily_life','culture',
-         'travel','conflict','aftermath','discovery','quiet'}
+         'travel','conflict','aftermath','discovery','quiet',
+         'dialogue','battle','revelation','transition'}
 STOPS = {'player_decision','natural_pause','encounter_boundary'}
 
 

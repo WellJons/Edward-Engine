@@ -67,8 +67,12 @@ def pending_context(store,request,inputs):
 
 def assess_pending(store,request,inputs,plan,*,model):
     row,context,brief=pending_context(store,request,inputs)
-    if not isinstance(plan,dict) or set(plan)!={"direction","continuity"}:
+    if not isinstance(plan,dict) or not {"direction","continuity"}<=set(plan):
         raise ValueError("Exact direction and continuity plan required")
+    mode=plan["direction"].get("mode") if isinstance(plan["direction"],dict) else None
+    required={"direction","continuity"}|({"combat_performance"} if mode=="battle" else set())
+    if set(plan)!=required:
+        raise ValueError("Battle mode requires its V5 combat performance contract")
     proposal=propose_model_assessment(context,brief,row["draft"],model=model,scope="synthetic",**plan)
     # Detect cancellation, competing publication or replacement during inference.
     current,_,fresh=pending_context(store,request,inputs)

@@ -66,6 +66,61 @@ class SagaQualityTests(unittest.TestCase):
         args.update(changes)
         return review(self.context,self.brief,self.draft,**args)
 
+    def battle_inputs(self):
+        self.direction["mode"]="battle"
+        self.continuity["hook"]["mode"]="battle"
+        self.assessment["battle_choreography"]={
+            "verdict":"pass","reason":"Every exchange has a distinct cause, response and spatial consequence.",
+            "evidence":[{"id":5,"excerpt":"The healer drops her cup."}]}
+        performance={"exchanges":[
+            {"excerpt":"The bell rings again. The healer drops her cup.",
+             "cause":"A sudden impact interrupts the healer while she is moving toward the door.",
+             "response":"She abandons the previous task and calls for immediate assistance.",
+             "spatial_change":"The healer changes position from the doorway to the physician's station."},
+            {"excerpt":"The companion lowers a wing.",
+             "cause":"The nearby movement changes the companion's available space.",
+             "response":"The companion lowers the wing instead of advancing.",
+             "spatial_change":"The lowered wing closes the passage beside the bed."}],
+            "combat_boundary":"The healer calls for the physician."}
+        return performance
+
+    def test_battle_requires_ordered_exchange_map_and_exact_boundary(self):
+        performance=self.battle_inputs()
+        with self.assertRaisesRegex(ValueError,"requires exact exchange choreography"):
+            self.run_review()
+        result=self.run_review(combat_performance=performance)
+        self.assertEqual(result["packet"]["status"],"quality_approved")
+        self.assertEqual(result["packet"]["combat_performance"],performance)
+
+    def test_battle_rejects_invented_or_reordered_exchange_excerpt(self):
+        performance=self.battle_inputs()
+        performance["exchanges"][0]["excerpt"]="An invented strike lands."
+        with self.assertRaisesRegex(ValueError,"exact draft excerpt"):
+            self.run_review(combat_performance=performance)
+        performance=self.battle_inputs()
+        performance["exchanges"].reverse()
+        with self.assertRaisesRegex(ValueError,"draft order"):
+            self.run_review(combat_performance=performance)
+
+    def test_battle_rejects_boundary_not_at_the_end(self):
+        performance=self.battle_inputs()
+        performance["combat_boundary"]="The companion lowers a wing."
+        with self.assertRaisesRegex(ValueError,"exact end"):
+            self.run_review(combat_performance=performance)
+
+    def test_battle_choreography_is_a_distinct_semantic_criterion(self):
+        performance=self.battle_inputs()
+        self.assessment["battle_choreography"]["verdict"]="fail"
+        result=self.run_review(combat_performance=performance)
+        self.assertEqual(result["status"],"rejected")
+        self.assertEqual(result["failed"],["battle_choreography"])
+        self.assertFalse(result["world_changed"])
+
+    def test_combat_performance_is_not_added_to_quiet_scenes(self):
+        performance={"exchanges":[],"combat_boundary":"not a battle"}
+        with self.assertRaisesRegex(ValueError,"only valid for a battle"):
+            self.run_review(combat_performance=performance)
+
     def test_exact_good_review(self):
         self.assertEqual(self.run_review()["packet"]["status"],"quality_approved")
 
@@ -178,6 +233,27 @@ class SagaQualityTests(unittest.TestCase):
         result=self.run_review()
         self.assertEqual(result["failed"],["character_discovery","felt_danger"])
 
+
+    def test_battle_critic_receives_the_exact_v5_exchange_contract(self):
+        import json
+        from integrations.adventure_scene_quality import propose_model_assessment
+        performance=self.battle_inputs()
+        response={"brief_hash":self.brief["hash"],"draft_hash":digest(self.draft),
+            "assessment":copy.deepcopy(self.assessment),"witness_performance":self.performances}
+        class Critic:
+            def __init__(self):self.prompts=[]
+            def sample_text(self,prompt,**kwargs):
+                self.prompts.append(prompt)
+                return json.dumps(response)
+        critic=Critic()
+        result=propose_model_assessment(self.context,self.brief,self.draft,model=critic,
+            direction=self.direction,continuity=self.continuity,scope="synthetic",
+            combat_performance=performance)["packet"]
+        self.assertEqual(result["status"],"model_pass_proposal")
+        self.assertEqual(result["combat_performance"],performance)
+        self.assertIn("spatial_change",critic.prompts[0])
+        self.assertIn("battle_choreography",critic.prompts[0])
+        self.assertFalse(result["publication_allowed"])
 
     def test_separate_model_critic_can_reject_but_not_approve_publication(self):
         import json
