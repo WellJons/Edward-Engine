@@ -7,7 +7,7 @@ channels; a later reveal or relocation needs a new reviewed policy.
 """
 from core.turns import digest
 from integrations.canon_migration_mapping import _seal
-from integrations.canon_migration_perception import verify_bound_encounter,_contains_identity
+from integrations.canon_migration_perception import verify_bound_encounter,_contains_identity,local_known_name_policy,discover_local_names
 from integrations.adventure_checkpoint import _digest
 from integrations.adventure_talemate_checkpoint import match_journal_extension
 from integrations.adventure_turn_review import _native_ledger
@@ -65,6 +65,10 @@ def review_visible_local(base,candidate,capture,identities,plan,source,binding,*
         raise ValueError("Explicit local perception reviewer required")
     if len(decisions)>32:
         raise ValueError("Bounded local perception review required")
+    discovered=discover_local_names(policy,eligible.values(),decisions,old.get("revealed_names",[]))
+    if discovered!=new.get("revealed_names",[]):
+        raise ValueError("Local name discovery differs from visible introduction")
+    known_policy=local_known_name_policy(policy,discovered)
     chosen={}
     visible=[]
     for d in decisions:
@@ -108,7 +112,7 @@ def review_visible_local(base,candidate,capture,identities,plan,source,binding,*
                 raise ValueError("Translation requires a separately reviewed prior utterance")
         elif d["translated_from"] is not None:
             raise ValueError("Only a reviewed translation may reference an utterance")
-        if any(_contains_identity(text,a) for a in policy["hidden"]):
+        if any(_contains_identity(text,a) for a in known_policy["hidden"]):
             raise ValueError("Undisclosed identity in public projection")
         chosen[d["id"]]=d
         visible.append(text)
@@ -140,7 +144,7 @@ def director_projection_inputs(base,candidate,plan,binding,pending,*,scope):
     eligible=[_entry(e) for e in added if e["kind"] in ("npc_resolution","scene_resolution")]
     if len(eligible)>32:
         raise ValueError("Too many consequences in one local step")
-    policy=binding["packet"]
+    policy=local_known_name_policy(binding["packet"],new.get("revealed_names",[]))
     cast=[{k:a[k] for k in ("actor","native_name","public_label","name_known","access",
         "comprehension","speech_mode","translation_sources")} for a in policy["review"]["packet"]["actors"]]
     return {"player":new["player"],"cast":cast,"events":eligible,
@@ -345,7 +349,8 @@ def project_with_astra(session,base,capture,identities,plan,source,binding,*,cli
             "Разбери ТОЛЬКО уже разрешённые движком события и наблюдения. Не добавляй событий, слов, "
             "действий, исцелений или решений героя. Не принимай решения за NPC. Учитывай отдельную "
             "перспективу каждого получателя: недоступное, скрытое, непонятное не доставляй как факт. "
-            "Не раскрывай неизвестные имена, мысли и мотивы в наблюдениях Эда. Если он без сознания, "
+            "Не раскрывай неизвестные имена, мысли и мотивы в наблюдениях Эда, кроме явно произнесённого "
+            "и понятого Эдом представления самого персонажа. При таком представлении сохрани точное имя в прямой речи. Если он без сознания, "
             "не выдавай внешний кадр за его память; не доставляй ему не воспринятые события. "
             "Учитывай каналы общения и положение каждого участника; не выдумывай перевод, которого "
             "не было в разрешённых событиях. Не превращай жест или звук существа в человеческую речь. "
@@ -381,7 +386,20 @@ def project_with_astra(session,base,capture,identities,plan,source,binding,*,cli
         response=client.json_result(ident,timeout=timeout)
     od,vd=director_projection_decisions(inputs,response)
     vd=[dict(d) for d in previous]+vd
-    od,vd=normalize_director_projection(od,vd,binding["packet"],inputs["player"])
+    _,world=_local(before,plan,scope)
+    _,old_world=_local(base,plan,scope)
+    prior_log=old_world["narrative_log"]
+    added=match_journal_extension(prior_log,world["narrative_log"]) if prior_log else world["narrative_log"]
+    original=binding["packet"]
+    discovered=discover_local_names(original,added,vd,base["packet"].get("revealed_names",[]))
+    effective=local_known_name_policy(original,discovered)
+    od,vd=normalize_director_projection(od,vd,effective,inputs["player"])
+    # Only persist a discovery that survives public presentation.
+    discovered=discover_local_names(original,added,vd,base["packet"].get("revealed_names",[]))
+    effective=local_known_name_policy(original,discovered)
+    od,vd=normalize_director_projection(od,vd,effective,inputs["player"])
+    sim._edward_revealed_names=discovered
+    inbox.policy=effective
     receipt=inbox.review(decisions=od,reviewer="Astra shared director; not independent")
     # The branch is disposable: validate the final projection once, after
     # the native delivery, before it can ever be saved or returned.
