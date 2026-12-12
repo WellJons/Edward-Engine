@@ -528,3 +528,8 @@ The existing native initiative already ranked ordinary local/remote actors fairl
 ## 12.12.2026 — remote reservation applies only behind a salient local response
 
 Reviewing the initiative change found that the reserved WARM slot must only activate when a personally salient HOT actor actually exists. Without one, preserve the original global least-recently-active ordering across local and remote actors. Added regression for a remote actor whose last_active_tick is newer than two local actors. CI pending.
+
+
+## 12.12.2026 — delivered regional reports in ordinary native background decisions
+
+acbbd1a1 passed Engine tests, continuous loop and Talemate smoke; native foundation exposed two specialized witness tests relying on the old fixed agenda order. Preserve rotation and allow a private reviewed sequence to explicitly select an offered ID (not arbitrary arguments); test witness review by choosing actual offered psychology/local work, and test the default capability route against current agenda order. Reuse the existing addressed historical regional report response directly in a stopped session; filter offers by selected native actor before truncation, preserve one consumption receipt and the same original NPC decision. Ordinary Astra remote background action now uses this path if the chosen actor has an actually delivered supported report; otherwise unchanged commander/ordinary initiative. No extra inference, new scheduler, global knowledge or live canon activation. Unit dispatch and native direct response/replay regressions added. CI pending.

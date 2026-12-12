@@ -42,6 +42,17 @@ class NativeRegionalResponseTests(unittest.TestCase):
             self.assertEqual(1, len(offers))
             self.assertEqual("Tarin", offers[0]["actor"])
             self.assertEqual(recipient, offers[0]["recipient"])
+            self.assertEqual([],opportunities(returned,scope="synthetic",actor_filter="Mera"))
+            self.assertEqual(offers,opportunities(returned,scope="synthetic",actor_filter="Tarin"))
+            from integrations.adventure_regional_response import respond_in_session
+            direct=respond_in_session(returned,recipient=recipient,message_id=offers[0]["message_id"],
+                report_hash=offers[0]["report_hash"],reviewer="Synthetic native direct response",scope="synthetic")
+            self.assertEqual("Tarin",direct["actor"])
+            self.assertEqual(0,direct["human_steps"])
+            self.assertEqual([],opportunities(returned,scope="synthetic"))
+            with self.assertRaises(ValueError):
+                respond_in_session(returned,recipient=recipient,message_id=offers[0]["message_id"],
+                    report_hash=offers[0]["report_hash"],reviewer="Synthetic native replay",scope="synthetic")
             agenda = discover(reported, boundary="continue_world", scope="synthetic")
             choices = [x for x in agenda["packet"]["options"]
                        if x["kind"] == "regional_report_response"]

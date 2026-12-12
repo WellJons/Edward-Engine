@@ -331,10 +331,20 @@ def complete_remote_story_step(session,*,base_world=None,profile):
     actor=options[0]["actor"]
     if base_world is None:
         base_world=story_checkpoint(session,profile)
-    from integrations.adventure_military import prepare_selected_commander
-    command=prepare_selected_commander(session,actor) if profile.get("mode")=="astra_shared_synthetic" else False
-    if command:advance_world_step(sim,actor=actor,military_initiative=True,scope="synthetic")
-    else:advance_world_step(sim,actor=actor,scope="synthetic")
+    # The selected remote actor may already have a genuine delivered
+    # political/crisis report. Use that actor's existing decision, not a
+    # separate model call or an omniscient news feed.
+    from integrations.adventure_regional_response import opportunities as report_opportunities,respond_in_session
+    reports=report_opportunities(session,scope="synthetic",actor_filter=actor)
+    if reports:
+        report=reports[0]
+        respond_in_session(session,recipient=report["recipient"],message_id=report["message_id"],
+            report_hash=report["report_hash"],reviewer="Native synthetic story response",scope="synthetic")
+    else:
+        from integrations.adventure_military import prepare_selected_commander
+        command=prepare_selected_commander(session,actor) if profile.get("mode")=="astra_shared_synthetic" else False
+        if command:advance_world_step(sim,actor=actor,military_initiative=True,scope="synthetic")
+        else:advance_world_step(sim,actor=actor,scope="synthetic")
     interim=story_checkpoint(session,profile)
     # The original validator checks exact journal extension, elapsed time,
     # player identity/location/inventory/status and no extra human action.

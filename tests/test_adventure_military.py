@@ -399,7 +399,7 @@ class MilitaryTests(unittest.TestCase):
         from scripts.native_session_rehearsal import initial,snapshot,close
         from integrations.adventure_emotions import queue_reviewed_turning_point
         from integrations.adventure_talemate_scene import _entry
-        from integrations.adventure_agenda import discover,stage_next,stage_no_development
+        from integrations.adventure_agenda import discover,stage,stage_next,stage_no_development
         s=initial([])
         try:
             w=s[0].ledger
@@ -412,7 +412,7 @@ class MilitaryTests(unittest.TestCase):
             choices=[o for o in agenda["packet"]["options"] if o["kind"]=="psychology_proposal"]
             self.assertEqual(len(choices),1)
             self.assertEqual(choices[0]["args"]["actor"],"Mera")
-            selected=stage_next(base,boundary="continue_world",reviewer="fixture review",scope="synthetic")["packet"]
+            selected=stage(base,agenda,choice=choices[0]["id"],reviewer="fixture review",scope="synthetic")["packet"]
             self.assertEqual(selected["kind"],"psychology_proposal")
             self.assertEqual(selected["result"]["packet"]["actor"],"Mera")
             from integrations.engine_capabilities import request,resolve,stage_selected_agenda
@@ -421,7 +421,9 @@ class MilitaryTests(unittest.TestCase):
                 "reason":"Use the existing private bounded agenda adapter."})
             routed=stage_selected_agenda(brief,selection,base=base,world_hash=base["sha256"],
                 boundary="continue_world",reviewer="fixture review",scope="synthetic")["packet"]
-            self.assertEqual(routed["result"],{"packet":selected,"hash":digest(selected)})
+            default=stage_next(base,boundary="continue_world",reviewer="fixture review",scope="synthetic")
+            self.assertEqual(routed["result"],default)
+            self.assertEqual(default["packet"]["choice"],agenda["packet"]["options"][0]["id"])
             self.assertFalse(routed["live_enabled"])
             with self.assertRaises(ValueError):
                 stage_selected_agenda(brief,selection,base=base,world_hash="wrong",
@@ -456,6 +458,11 @@ class MilitaryTests(unittest.TestCase):
                     viewer=actor,kind="extraordinary",evidence="fixture: direct witness",scope="synthetic")
             base=snapshot(s)
             calls=[]
+            def select(options):
+                for kind in ("psychology_proposal","local_initiative"):
+                    match=next((x for x in options if x["kind"]==kind),None)
+                    if match:return match["id"]
+                self.fail("Expected witness or local initiative")
             def review(current,candidate):
                 kind=candidate["packet"]["kind"]
                 calls.append((kind,current["sha256"]))
@@ -464,7 +471,7 @@ class MilitaryTests(unittest.TestCase):
                     "boundary":"continue_world" if len(calls)<3 else "player_decision",
                     "evidence":"fixture: independent outcome review","visible":{}}
             result=run_reviewed_sequence(base,boundary="continue_world",reviewer="fixture reviewer",
-                review=review,limit=5,scope="synthetic")["packet"]
+                review=review,limit=5,scope="synthetic",select=select)["packet"]
             self.assertEqual([x[0] for x in calls],
                 ["psychology_proposal","psychology_proposal","local_initiative"])
             self.assertEqual(result["status"],"player_decision")
@@ -479,14 +486,14 @@ class MilitaryTests(unittest.TestCase):
             self.assertTrue(all(x["approval"] in (x["approval_record"].get("hash"),x["approval_record"].get("sha256"))
                 for x in result["steps"]))
             stopped=run_reviewed_sequence(base,boundary="player_decision",reviewer="fixture reviewer",
-                review=lambda *_:self.fail("Called reviewer at player boundary"),limit=5,scope="synthetic")["packet"]
+                review=lambda *_:self.fail("Called reviewer at player boundary"),limit=5,scope="synthetic",select=select)["packet"]
             self.assertEqual(stopped["world"],base)
             self.assertEqual(stopped["steps"],[])
             def rejected(current,candidate):
                 return {"candidate_hash":candidate["hash"],"decision":"reject",
                     "boundary":"continue_world","evidence":"fixture rejection","visible":{}}
             rejected_result=run_reviewed_sequence(base,boundary="continue_world",reviewer="fixture reviewer",
-                review=rejected,limit=5,scope="synthetic")["packet"]
+                review=rejected,limit=5,scope="synthetic",select=select)["packet"]
             self.assertEqual(rejected_result["status"],"review_rejected")
             self.assertEqual(rejected_result["world"],base)
             self.assertEqual(rejected_result["steps"],[])
@@ -494,11 +501,14 @@ class MilitaryTests(unittest.TestCase):
                 return rejected(current,candidate)|{"candidate_hash":"stale"}
             with self.assertRaises(ValueError):
                 run_reviewed_sequence(base,boundary="continue_world",reviewer="fixture reviewer",
-                    review=stale,limit=5,scope="synthetic")
+                    review=stale,limit=5,scope="synthetic",select=select)
+            with self.assertRaises(ValueError):
+                run_reviewed_sequence(base,boundary="continue_world",reviewer="fixture reviewer",
+                    review=review,limit=1,scope="synthetic",select=lambda _: "not offered")
             def deferred_psychology(current,candidate):
                 return rejected(current,candidate)|{"decision":"accept"}
             pending=run_reviewed_sequence(base,boundary="continue_world",reviewer="fixture reviewer",
-                review=deferred_psychology,limit=5,scope="synthetic")["packet"]
+                review=deferred_psychology,limit=5,scope="synthetic",select=select)["packet"]
             self.assertEqual(pending["status"],"psychology_proposal_pending")
             self.assertEqual(pending["world"],base)
             self.assertIsNotNone(pending["pending"])

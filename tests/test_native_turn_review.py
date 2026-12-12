@@ -24,6 +24,27 @@ class NativeTurnReviewTests(unittest.TestCase):
         finally:
             close(session)
 
+    def test_remote_story_step_uses_existing_report_instead_of_second_npc_decision(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from scripts.native_turn import complete_remote_story_step
+        session=(SimpleNamespace(),None,None,None,None)
+        report={"recipient":"recipient","message_id":7,"report_hash":"hash"}
+        with patch("integrations.adventure_world_initiative.opportunities",
+                   return_value=[{"kind":"remote_initiative","actor":"Oren"}]), \
+             patch("integrations.adventure_regional_response.opportunities",return_value=[report]) as offers, \
+             patch("integrations.adventure_regional_response.respond_in_session") as response, \
+             patch("integrations.adventure_turn_review.advance_world_step") as ordinary, \
+             patch("scripts.native_turn.story_checkpoint",return_value={"packet":{}}), \
+             patch("integrations.adventure_turn_review.stage_autonomous",return_value={"packet":{"entries":[]}}), \
+             patch("integrations.adventure_turn_review._player_death",return_value=None):
+            self.assertTrue(complete_remote_story_step(session,base_world={"packet":{}},
+                profile={"mode":"astra_shared_synthetic"}))
+            offers.assert_called_once_with(session,scope="synthetic",actor_filter="Oren")
+            response.assert_called_once_with(session,recipient="recipient",message_id=7,
+                report_hash="hash",reviewer="Native synthetic story response",scope="synthetic")
+            ordinary.assert_not_called()
+
     def test_remote_resolver_context_uses_actor_site_not_player_site(self):
         from scripts.native_session_rehearsal import initial,close
         from scripts.native_turn import foreground_context

@@ -82,7 +82,7 @@ def _consumed_key(recipient, actor, report):
         "message_id": report["message_id"], "evidence": report["evidence"]})
 
 
-def opportunities(session, *, scope):
+def opportunities(session, *, scope, actor_filter=None):
     """Only mapped active recipients; no guess based on co-location or rumor.
 
     Transport keeps only 32 recent reports. Old received claims that drop
@@ -98,6 +98,7 @@ def opportunities(session, *, scope):
         facts = world.to_dict()["world_facts"]
         found = []
         for recipient, actor in sorted(notice._recipient_entities.items()):
+            if actor_filter is not None and actor!=actor_filter:continue
             npc = world.get_npc(actor)
             if (npc is None or actor == world.player_name
                 or deceased(world, actor)
@@ -127,6 +128,59 @@ def opportunities(session, *, scope):
         return sorted(found, key=lambda x: (x["message_id"], x["recipient"]))[:4]
 
 
+def respond_in_session(session, *, recipient, message_id, report_hash, reviewer, scope):
+    """Use one actual addressed report in the existing stopped native fork.
+
+    The caller owns rollback/publication; this helper does not snapshot,
+    restore or call an additional model to interpret the report. The same
+    native actor makes its one ordinary decision with the historical claim.
+    """
+    from integrations.adventure_talemate_knowledge import export_received_report
+    from integrations.adventure_turn_review import advance_world_step
+    from integrations.adventure_emotions import SALIENT_TAG
+    if (scope!="synthetic" or not isinstance(reviewer,str) or not reviewer.strip()
+        or len(reviewer)>500):
+        raise ValueError("Expected bounded synthetic report response")
+    sim, _, _, notice, _ = session
+    with sim.ledger.lock:
+        actor_filter=notice.recipient_entity(recipient)
+        offered = [x for x in opportunities(session, scope=scope,actor_filter=actor_filter)
+                   if x["recipient"] == recipient and x["message_id"] == message_id
+                   and x["report_hash"] == report_hash]
+        if len(offered) != 1:
+            raise ValueError("Expected one currently eligible addressed report")
+        actor = offered[0]["actor"]
+        packet = export_received_report(
+            notice, run_id=RUN_ID, recipient=recipient,
+            message_id=message_id, scope=scope)["packet"]
+        if packet["actor"] != actor or digest(packet["report"]) != report_hash:
+            raise ValueError("Delivered report changed")
+        report = packet["report"]
+        claim = _validated_claim(report)
+        key = _consumed_key(recipient, actor, report)
+        if key in sim.ledger.to_dict()["world_facts"]:
+            raise ValueError("Report already considered")
+        message = (f"{SALIENT_TAG} personally received a report attributed to "
+                   f"{report['from']} at world minute {packet['minute']}; "
+                   f"sent at {report['sent_minute']}. Historical, unverified claim "
+                   f"about {claim.get('polity', 'published treaties and sanctions')}; "
+                   f"not direct observation or present fact: "
+                   + report["claim"])
+        sim.observation_queue.add(actor, message[:8500], ())
+    step = advance_world_step(sim, actor=actor, regional_initiative=True, scope=scope)
+    with sim.ledger.lock:
+        w = sim.ledger
+        w.set_world_fact(key, str(message_id))
+        w.append_narrative_entry(
+            kind=REVIEW_KIND, actor=actor,
+            text=json.dumps({"recipient": recipient, "actor": actor,
+                             "message_id": message_id, "report_hash": report_hash,
+                             "minute": w.clock_minutes, "reviewer": reviewer},
+                            ensure_ascii=False, sort_keys=True),
+            location_id=w.get_npc(actor).location_id)
+    return step
+
+
 def stage(base, *, recipient, message_id, report_hash, reviewer, scope, factory=None):
     """Propose one actual native NPC initiative from a uniquely delivered report.
 
@@ -151,41 +205,9 @@ def stage(base, *, recipient, message_id, report_hash, reviewer, scope, factory=
                       factory=factory or (lambda: fixture_factory([])), scope=scope)
     try:
         sim, _, _, notice, _ = session
-        with sim.ledger.lock:
-            offered = [x for x in opportunities(session, scope=scope)
-                       if x["recipient"] == recipient and x["message_id"] == message_id
-                       and x["report_hash"] == report_hash]
-            if len(offered) != 1:
-                raise ValueError("Expected one currently eligible addressed report")
-            actor = offered[0]["actor"]
-            packet = export_received_report(
-                notice, run_id=RUN_ID, recipient=recipient,
-                message_id=message_id, scope=scope)["packet"]
-            if packet["actor"] != actor or digest(packet["report"]) != report_hash:
-                raise ValueError("Delivered report changed")
-            report = packet["report"]
-            claim = _validated_claim(report)
-            key = _consumed_key(recipient, actor, report)
-            if key in sim.ledger.to_dict()["world_facts"]:
-                raise ValueError("Report already considered")
-            message = (f"{SALIENT_TAG} personally received a report attributed to "
-                       f"{report['from']} at world minute {packet['minute']}; "
-                       f"sent at {report['sent_minute']}. Historical, unverified claim "
-                       f"about {claim.get('polity', 'published treaties and sanctions')}; "
-                       f"not direct observation or present fact: "
-                       + report["claim"])
-            sim.observation_queue.add(actor, message[:8500], ())
-        step = advance_world_step(sim, actor=actor, regional_initiative=True, scope=scope)
-        with sim.ledger.lock:
-            w = sim.ledger
-            w.set_world_fact(key, str(message_id))
-            w.append_narrative_entry(
-                kind=REVIEW_KIND, actor=actor,
-                text=json.dumps({"recipient": recipient, "actor": actor,
-                                 "message_id": message_id, "report_hash": report_hash,
-                                 "minute": w.clock_minutes, "reviewer": reviewer},
-                                ensure_ascii=False, sort_keys=True),
-                location_id=w.get_npc(actor).location_id)
+        step=respond_in_session(session,recipient=recipient,message_id=message_id,
+            report_hash=report_hash,reviewer=reviewer,scope=scope)
+        actor=step["actor"]
         candidate = stage_autonomous(snapshot(session), base=base, scope=scope)
         return {"packet": {"scope": scope, "base": base["sha256"],
                            "candidate": candidate, "step": step, "actor": actor,

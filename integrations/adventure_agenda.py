@@ -421,7 +421,7 @@ def stage_no_development(base,agenda,*,choice,reason,reviewer,scope,factory=None
         close(session)
 
 
-def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=None,max_minutes=60):
+def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=None,max_minutes=60,select=None):
     """Bounded private multi-step chain; caller owns independent review.
 
     The callback receives exact private candidate and current checkpoint
@@ -436,6 +436,7 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
     from integrations.adventure_talemate_checkpoint import match_journal_extension
     if (scope!="synthetic" or boundary not in ("continue_world","player_decision","successor_choice")
         or type(limit) is not int or not 1<=limit<=8 or not callable(review)
+        or (select is not None and not callable(select))
         or type(max_minutes) is not int or not 1<=max_minutes<=1440
         or not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>256):
         raise ValueError("Bounded independently reviewed synthetic sequence required")
@@ -452,7 +453,15 @@ def run_reviewed_sequence(base,*,boundary,reviewer,review,limit,scope,factory=No
             if status in ("player_decision","successor_choice"):
                 boundary=status
             break
-        choice=p["options"][0]
+        # A specialist caller may select an exact offered ID instead of
+        # relying on whatever domain the default rotation currently favors.
+        if select is None:
+            choice=p["options"][0]
+        else:
+            ident=select(copy.deepcopy(p["options"]))
+            matches=[o for o in p["options"] if o["id"]==ident]
+            if len(matches)!=1:raise ValueError("Selector must choose one offered native opportunity")
+            choice=matches[0]
         candidate=stage(current,agenda,choice=choice["id"],reviewer=reviewer,
             scope=scope,factory=factory)
         # A separate host review, never a self-approval inferred from the
