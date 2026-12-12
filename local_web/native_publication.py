@@ -58,3 +58,99 @@ def prepare_publication(bundle,*,base,action,previous=None):
     reply=message("\n\n".join(b["text"] for b in readout["blocks"]))
     return {"bundle_digest":sha256(raw.encode("utf-8")).hexdigest(),"pair_digest":pair["sha256"],
         "revision":readout["revision"],"reply":reply,"world":public,"private_json":raw}
+
+
+def restored_boundary(saved):
+    """Validate the stopped migrated checkpoint, without loading a model."""
+    from core.turns import digest
+    from integrations.adventure_migration_perception import _local
+    if (not isinstance(saved,dict) or saved.get("status") not in
+        ("native_restored_initial_session","native_restored_local_candidate")
+        or saved.get("canonical_activation_allowed") is not False):
+        raise ValueError("Expected restored local session, not fixture")
+    plan=saved["plan"]
+    binding=saved["encounter_binding"]
+    if (digest(plan["packet"])!=plan["hash"] or digest(binding["packet"])!=binding["hash"]
+        or binding["packet"]["plan"]!=plan["hash"]):
+        raise ValueError("Changed migrated encounter")
+    checkpoint,world=_local(saved["checkpoint"],plan,"synthetic")
+    if (checkpoint["resume"]!=saved["resume"]["hash"]
+        or digest(saved["resume"]["packet"])!=saved["resume"]["hash"]
+        or checkpoint.get("astra_director_profile",{}).get("scope")!="story-director"):
+        raise ValueError("Expected recovered Astra-only native boundary")
+    return checkpoint,world
+
+
+def restored_reference(saved,revision,*,description=None):
+    """Only public labels and known local position, never private actor cards."""
+    p,w=restored_boundary(saved)
+    policy=saved["encounter_binding"]["packet"]
+    people=[]
+    for i,a in enumerate(policy["review"]["packet"]["actors"]):
+        if a["access"] not in ("same_room","adjacent_visible"):continue
+        row=w["npcs"].get(a["native_name"])
+        if row is None or row["location_id"]!=w["player_location_id"]:continue
+        people.append({"id":"local-"+str(i+1),"name":a["public_label"],
+            "description":None,"last_seen":None})
+    location=w["locations"][w["player_location_id"]]["name"]
+    boundary=saved["plan"]["packet"]["boundary"]
+    desc=description or boundary["endpoint"]
+    if len(desc)>4000:desc=desc[:3997]+"..."
+    status=w["player_status"]
+    try:
+        condition=json.loads(status)
+        status=condition.get("injuries") if isinstance(condition,dict) else None
+    except (ValueError,TypeError):
+        status=None
+    return {"schema":1,"scope":"reviewed_reference","revision":revision,
+        "reviewer":"Local restored encounter; shared Astra director",
+        "source":"Восстановленная сцена Notion / Concordia",
+        "scene":{"title":"Сцена "+str(boundary["source_scene"]),
+            "date":None,"place":location,"description":desc,"mood":"neutral",
+            "present":[a["id"] for a in people]},
+        "hero":{"name":p["player"],"condition":status,
+            "inventory":w["player_inventory"] if p.get("inventory_complete",True) else None,
+            "abilities":None},
+        "people":people,"places":[{"id":"local-place","name":location,
+            "description":None,"kind":"other"}],"routes":[],"chronology":[]}
+
+
+def prepare_restored_publication(saved,*,base,action,revision):
+    from core.turns import digest
+    from integrations.canon_migration_perception import _contains_identity
+    from integrations.adventure_talemate_checkpoint import match_journal_extension
+    old,previous=restored_boundary(base)
+    new,current=restored_boundary(saved)
+    if (saved["status"]!="native_restored_local_candidate"
+        or saved.get("previous_checkpoint")!=base["checkpoint"]["hash"]
+        or saved["plan"]!=base["plan"] or saved["encounter_binding"]!=base["encounter_binding"]
+        or new["resume"]!=old["resume"] or new["minute"]<old["minute"]
+        or saved["step"].get("action")!=action):
+        raise ValueError("Restored candidate differs from the exact queued step")
+    projection=saved["projection"];q=projection["packet"]
+    archive=saved["talemate"];a=archive["packet"]
+    if (digest(q)!=projection["hash"] or q["base"]!=base["checkpoint"]["hash"]
+        or q["candidate"]!=saved["checkpoint"]["hash"]
+        or q["binding"]!=saved["encounter_binding"]["hash"]
+        or digest(a)!=archive["hash"] or a["checkpoint"]!=saved["checkpoint"]["hash"]
+        or a["projection"]!=projection["hash"] or a["viewer"]!=new["player"]
+        or a["minute"]!=new["minute"] or a["canonical_activation_allowed"] is not False):
+        raise ValueError("Local projection or Talemate archive differs")
+    prior=previous["narrative_log"]
+    added=match_journal_extension(prior,current["narrative_log"]) if prior else current["narrative_log"]
+    human=[e["text"] for e in added if e["kind"]=="player_action"]
+    if human!=([action] if action is not None else []):
+        raise ValueError("Unexpected human action in restored native journal")
+    visible=q["visible"]
+    if any(_contains_identity(t,h) for t in visible for h in saved["encounter_binding"]["packet"]["hidden"]):
+        raise ValueError("Hidden identity in player-facing text")
+    if not visible:raise ValueError("No visible consequence; keep last playable boundary")
+    reply=message("\n\n".join(visible))
+    reference=restored_reference(saved,revision,description=reply)
+    world=world_packet(reference)
+    bundle={"pair":saved,"reference":reference,"restored_local":True}
+    raw=encode(bundle)
+    if len(raw.encode("utf-8"))>64*1024*1024:raise ValueError("Restored local publication exceeds supported size")
+    return {"revision":revision,"reply":reply,"world":world,
+        "pair_digest":saved["checkpoint"]["hash"],"bundle_digest":sha256(raw.encode("utf-8")).hexdigest(),
+        "private_json":raw}
