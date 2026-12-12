@@ -38,6 +38,31 @@ SCENE_DIRECTION = """РЕЖИССУРА ХРОНИК (тестовый мир, �
 Не добавляй событий ради красивого текста. В пределах разрешаемого действия доводи конфликт или разговор до содержательного результата: не откладывай каждый исход на следующий ход. Показывай самостоятельное действие NPC через доступную ему инициативу, а не только реакцию на Эда. Если механика уже дала результат, не заменяй его очередным ожиданием. Закончи на ясном изменении ситуации, не повторяй вопрос игроку и не перечисляй варианты действий.
 """
 
+# Restored chronicles are a narrative experience, not a short action log.
+RESTORED_SCENE_DIRECTION = """РЕЖИССУРА ПОЛНОЙ СЦЕНЫ ХРОНИК:
+Объём итогового игрового ответа обычно 250–500 русских слов, для напряжённой битвы, переломного события или важной встречи 500–800, если происходящее это оправдывает. Это ориентир всей сцены, не каждого внутреннего JSON-фрагмента и не обязательный минимум.
+Пиши сцену, которую игрок проживает сейчас, а не сводку. Дай развиться разговору, покажи конкретные слова, разные реакции, последствия, пространство, интонации и существенные детали. Не заполняй объём повторениями жестов, вводом игрока, эпитетами или выдуманными событиями.
+Используй пустые строки между репликами и смысловыми кадрами, прямую речь с тире, редкие смысловые выделения в переломные моменты. Не вставляй заголовки ролей, меню вариантов, технические отчёты или мысли NPC. Не заканчивай постоянным «что сделает Эд?».
+Не растягивай простое да/нет насильно. Важнее содержательное развитие, чем число слов. Не присваивай Эду новую добровольную реплику, намерение или действие. Не приписывай NPC слова, которых они ещё не произнесли, и не изменяй разрешённый исход.
+"""
+
+def restored_prose_prompt(prompt):
+    """Remove upstream demo brevity instructions without changing mechanics."""
+    start=prompt.find("CONCISE MODE (ACTIVE")
+    if start>=0:
+        end=prompt.find("Adjudication Rules:",start)
+        if end>=0:prompt=prompt[:start]+prompt[end:]
+    prompt=prompt.replace(
+        "1-2 crisp, plain-spoken sentences (MAX 40 words total): sentence 1 states the direct outcome of the action; sentence 2 states the immediate consequence, clue specifics, or NPC reaction (no flowery filler).",
+        "A developed scene fragment with tangible outcome and meaningful sensory consequences; use paragraphs and natural Russian.")
+    prompt=prompt.replace(
+        "2-4 complete vivid sentences describing what happened, tangible consequences, friction/resistance, and sensory details.",
+        "A developed scene fragment describing the tangible outcome, friction, meaningful sensory details and actual reactions in natural Russian, without a sentence cap.")
+    prompt=prompt.replace(
+        "Keep the foreground result proportional to the event: short for routine, several short paragraphs for consequential conflict, discovery or battle.",
+        "Develop the foreground scene in proportion to what happens. Do not impose a two-sentence limit; keep routine transitions concise only when nothing else meaningfully changes.")
+    return prompt
+
 def pack_visible_history(history,room):
     """Preserve full historical rows within the remaining prompt budget."""
     def encode(rows):
@@ -219,7 +244,7 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
 
         def sample_text(self,prompt,*,max_tokens=5000,terminators=(),temperature=0.5,
                         top_p=0.95,top_k=64,timeout=-1,seed=None):
-            limit=min(max_tokens,2200 if scope=="story-director" and prompt.startswith("EDWARD_NPC_COMBINED_ACTION\n") else 1024)
+            limit=min(max_tokens,3200 if scope=="story-director" and prompt.startswith("EDWARD_NPC_COMBINED_ACTION\n") else 1024)
             foreground=None
             if (self._foreground_context is not None
                 and prompt.startswith("You are the Game Master of a living, consequence-driven interactive")
@@ -229,7 +254,7 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
                 foreground=self._foreground_context(actor)
                 # The resolver's JSON and prose share the output budget.
                 # Routine component/choice calls keep their existing cap.
-                limit=min(max_tokens,2400)
+                limit=3400 if scope=="story-director" else min(max_tokens,2400)
             historical=[];rules=[]
             inline=bool(scope=="story-director" and foreground is not None and foreground.get("actor_is_player",True))
             if inline:self.inline_projection=None
@@ -241,6 +266,7 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
             rendered=guarded_resolver_prompt(prompt,foreground=foreground,style_profile=style_profile,prompt_budget=budget)
             if scope=="story-director" and rendered!=prompt:
                 rendered=rendered.replace("AUTHORITATIVE CURRENT SYNTHETIC SCENE DATA","AUTHORITATIVE CURRENT RECOVERED SCENE DATA").replace("РЕЖИССУРА ХРОНИК (тестовый мир, не канон).","РЕЖИССУРА ХРОНИК (локальная репетиция канона).").replace("Не называй героя Diagnostic traveler в русской прозе: для этой репетиции видимое имя Эд. Не выдумывай его способности из настоящего канона.","Называй героя Эд; опирайся на фактически загруженные способности и ограничения, а не на догадки.")
+                rendered=restored_prose_prompt(rendered)+"\n"+RESTORED_SCENE_DIRECTION
                 rendered+="\nСведения об инвентаре и способностях могут быть неполными: отсутствие записи не означает отсутствие предмета или способности. Не утверждай ни наличие, ни отсутствие неподтверждённого предмета. Не меняй канонический вид, пол, физический масштаб или способы общения участников."
             if scope=="story-director" and rules:
                 notice="\nИСТОЧНИКИ NOTION: правила повествования и сведения мира. Следуй относящимся к текущему ходу правилам; не принимай исторические примеры за новые события, не раскрывай скрытые сведения.\n"
@@ -263,7 +289,7 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
                     "Если не уверен, оставь поле edward_view целиком отсутствующим.").replace("\\\"", "\"")
                 if len(rendered)+len(guidance)<=budget:
                     rendered+=guidance
-                    limit=2400
+                    limit=3400
             result=transport.ask(rendered,kind="text",limit=limit)
             if inline:
                 raw=result.strip()
