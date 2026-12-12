@@ -87,6 +87,34 @@ class StorycraftTests(unittest.TestCase):
             older_visible_echoes(tampered["packet"]["turns"],
                                   tampered["packet"]["turns"][-1]["packet"])
 
+    def test_foreground_encounter_recall_links_early_choices_to_exact_outcomes(self):
+        from providers.astra.native_storycraft import encounter_sources
+        turns=self.pair["packet"]["turns"]
+        saved=copy.deepcopy(turns)
+        rows=encounter_sources(turns,viewer="Ed",location="elsewhere",participants=["Oren"])
+        self.assertEqual([1,6],[r["revision"] for r in rows])
+        self.assertEqual([12,62],[r["event"]["id"] for r in rows])
+        self.assertEqual([10,60],[r["player_attempt"]["id"] for r in rows])
+        self.assertEqual(digest(turns[0]["packet"]["consequences"][1]),rows[0]["event"]["source_hash"])
+        self.assertEqual(digest(turns[0]["packet"]["action"]),rows[0]["player_attempt"]["source_hash"])
+        self.assertEqual(turns,saved)
+        self.assertNotIn("Mera",str(rows))
+        self.assertNotIn("SECRET_THOUGHTS_NOT_FOR_ASTRA",str(rows))
+
+    def test_foreground_encounter_recall_uses_actual_site_without_global_history(self):
+        from providers.astra.native_storycraft import encounter_sources
+        turns=self.pair["packet"]["turns"]
+        rows=encounter_sources(turns,viewer="Ed",location="gate",participants=[])
+        self.assertEqual([11,61],[r["event"]["id"] for r in rows])
+        self.assertTrue(all(r["event"]["kind"]=="scene_resolution" for r in rows))
+        self.assertEqual([],encounter_sources(turns,viewer="Ed",location="elsewhere",participants=[]))
+        changed=copy.deepcopy(turns)
+        changed[0]["packet"]["viewer"]="Other"
+        changed[0]["packet"]["action"]["actor"]="Other"
+        changed[0]["hash"]=digest(changed[0]["packet"])
+        with self.assertRaisesRegex(ValueError,"cross viewers"):
+            encounter_sources(changed,viewer="Ed",location="gate",participants=[])
+
     def test_prompt_promotes_emergent_consequence_not_forced_drama(self):
         text=prompt(self.pair)
         self.assertIn("не пытайся каждый раз",text)
