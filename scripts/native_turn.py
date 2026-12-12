@@ -33,7 +33,7 @@ class NativeProposalRejected(ValueError):
         super().__init__("Native proposal rejected; retain previous approved save")
 
 
-def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,training=None):
+def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,training=None,recall_cue=""):
     """Read native state for the GM only; no new generation or world mutation.
 
     Shared Astra is still synthetic. Do not pass hidden actor profiles,
@@ -66,7 +66,7 @@ def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,tra
         if prior_turns is not None and player_turn:
             from providers.astra.native_storycraft import encounter_sources
             result["prior_visible_encounters"]=encounter_sources(prior_turns,viewer=w.player_name,
-                location=w.player_location_id,participants=[r["name"] for r in result["present"]])
+                location=w.player_location_id,participants=[r["name"] for r in result["present"]],cue=recall_cue)
         return result
 
 
@@ -198,7 +198,7 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
             if training is None:training=resolve_training(session,action)
         if astra_bridge is not None:
             model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,approved_route=approved_route,
-                prior_turns=(old["turns"] if old else []) if story_context_version>=1 else None,training=training))
+                prior_turns=(old["turns"] if old else []) if story_context_version>=1 else None,training=training,recall_cue=action))
         before=sim.player_steps_completed
         if before!=(sum(t["packet"]["action"] is not None for t in old["turns"]) if old else 0):
             raise ValueError("Native player-step counter differs from approved human action count")
