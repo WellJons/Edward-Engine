@@ -9,6 +9,21 @@ from integrations.adventure_turn_review import approve,validate_candidate,valida
 
 @unittest.skipUnless(os.getenv("EDWARD_REQUIRE_NATIVE_TURN_REVIEW")=="1","Native review CI")
 class NativeTurnReviewTests(unittest.TestCase):
+    def test_new_cast_request_permission_is_only_explicit_for_local_story_npcs(self):
+        from scripts.native_session_rehearsal import initial,close
+        from scripts.native_turn import foreground_context
+        session=initial([])
+        try:
+            sim=session[0]
+            player=foreground_context(sim,actor=sim.ledger.player_name,allow_cast_request=True)
+            npc=foreground_context(sim,actor="Tarin")
+            allowed=foreground_context(sim,actor="Tarin",allow_cast_request=True)
+            self.assertNotIn("allow_cast_request",player)
+            self.assertNotIn("allow_cast_request",npc)
+            self.assertTrue(allowed["allow_cast_request"])
+        finally:
+            close(session)
+
     def test_native_candidate_requires_explicit_review_and_rejects_bad_action(self):
         candidate=propose(FIRST)
         old=copy.deepcopy(candidate)

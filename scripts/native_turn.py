@@ -365,7 +365,7 @@ def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None,arc
     session=restore(copy.deepcopy(old["world"]),factory=lambda:factory([],model=model,embedder=default_embedder),scope="synthetic")
     try:
         sim=session[0];w=sim.ledger
-        model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,prior_turns=old["turns"],arc_anchors=arc_anchors,allow_cast_request=True))
+        model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,prior_turns=old["turns"],arc_anchors=arc_anchors))
         if deceased(w,w.player_name) or not any(
             r.tier.value=="hot" and sim.roster.get_live_entity(r.name) is not None
             and not deceased(w,r.name) for r in w.npcs_at_location(w.player_location_id)):
@@ -379,7 +379,13 @@ def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None,arc
         actor=next_local_initiative(sim,scope="synthetic")
         before_addresses=local_addressed(sim)
         last_id=max((e["id"] for e in w.get_narrative_log()),default=0)
-        if prepare_selected_commander(session,actor):
+        military=prepare_selected_commander(session,actor)
+        # New-person requests are permitted only on a local ordinary story
+        # initiative, where the source receipt is captured as optional.
+        # Remote and military turns must not create an unhandled spawn delta.
+        model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,
+            prior_turns=old["turns"],arc_anchors=arc_anchors,allow_cast_request=not military))
+        if military:
             advance_world_step(sim,actor=actor,military_initiative=True,scope="synthetic")
         else:
             advance_world_step(sim,actor=actor,story_initiative=True,scope="synthetic")
