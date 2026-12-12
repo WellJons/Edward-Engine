@@ -94,3 +94,55 @@ class NaturalCombatInputTests(unittest.TestCase):
             replace(FREE_TRAINING,alternatives=(replace(alt,contact=Contact("invented","Bad")),))):
             with self.assertRaises(ValueError):
                 defense_options(exchange)
+
+
+    def test_local_catalog_matches_exact_actor_location_and_command(self):
+        import copy
+        from dataclasses import asdict,replace
+        from integrations.adventure_story_combat import FREE_TRAINING
+        from integrations.adventure_combat_catalog import decode_catalog,select_encounter
+        x=asdict(replace(FREE_TRAINING,attack="Огненная дуга",defense="щит"))
+        x["alternatives"]=[]
+        data={"scope":"synthetic","encounters":[{"actor":"Ed","target":"Guard","location":"fort",
+            "actions":["Применяю Огненную дугу против Guard"],"exchange":x}]}
+        rows=decode_catalog(data)
+        action="Применяю Огненную дугу против Guard."
+        self.assertEqual(select_encounter(rows,actor="Ed",location="fort",action=action).exchange.attack,"Огненная дуга")
+        for a,l,command in (("Ed","elsewhere",action),("Other","fort",action),
+            ("Ed","fort",action+" Затем ухожу"),("Ed","fort","Могу ли я "+action),("Ed","fort",action+"?")):
+            self.assertIsNone(select_encounter(rows,actor=a,location=l,action=command))
+        duplicate=copy.deepcopy(data);duplicate["encounters"]*=2
+        with self.assertRaises(ValueError):decode_catalog(duplicate)
+        with self.assertRaises(ValueError):decode_catalog(data|{"scope":"live"})
+
+    def test_catalog_dispatch_reuses_native_authored_resolution(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace as N
+        from integrations.adventure_combat_catalog import Encounter,resolve_player_exchange
+        from integrations.adventure_story_combat import FREE_TRAINING
+        row=Encounter("Ed","Guard","fort",("атакую стража",),FREE_TRAINING,("Witness",))
+        session=(N(ledger=N(player_name="Ed",player_location_id="fort")),None,None,None,None)
+        with patch("integrations.adventure_combat_catalog.resolve_authored_exchange",return_value={"result":"blocked"}) as resolve:
+            self.assertEqual(resolve_player_exchange(session,"Атакую стража.",catalog=(row,)),{"result":"blocked"})
+            resolve.assert_called_once_with(session,actor="Ed",target="Guard",action="Атакую стража.",
+                exchange=FREE_TRAINING,witnesses=("Witness",))
+        self.assertIsNone(resolve_player_exchange(session,"Смотрю на стража",catalog=(row,)))
+
+    def test_worker_freezes_catalog_data_in_existing_job_policy(self):
+        from dataclasses import asdict
+        import tempfile,json
+        from pathlib import Path
+        from integrations.adventure_story_combat import FREE_TRAINING
+        from local_web.native_worker import policy
+        with tempfile.TemporaryDirectory() as folder:
+            p=Path(folder)/"combat.json"
+            data={"scope":"synthetic","encounters":[{"actor":"Ed","target":"Guard","location":"fort",
+                "actions":["Атакую стража"],"exchange":asdict(FREE_TRAINING)}]}
+            p.write_text(json.dumps(data),encoding="utf-8")
+            config=policy(python="python",bridge="bridge",astra_world=True,astra_story_play=True,combat_catalog=p)
+            frozen=config["combat_catalog"]
+            self.assertEqual(frozen,json.loads(p.read_text(encoding="utf-8")))
+            p.write_text('{"scope":"synthetic","encounters":[]}',encoding="utf-8")
+            self.assertEqual(len(frozen["encounters"]),1)
+            with self.assertRaises(ValueError):
+                policy(python="python",bridge="bridge",astra_world=True,combat_catalog=p)

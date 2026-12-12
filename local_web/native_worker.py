@@ -19,7 +19,7 @@ from local_web.jobs import Jobs,sealed
 from local_web.server import process_lock
 
 ROOT=Path(__file__).resolve().parents[1]
-def policy(*,python,model=None,embedding=None,bridge=None,astra_world=False,astra_story_play=False):
+def policy(*,python,model=None,embedding=None,bridge=None,astra_world=False,astra_story_play=False,combat_catalog=None):
     if astra_story_play and not astra_world:raise ValueError("Story play requires Astra world")
     if (model is None)!=(embedding is None):raise ValueError("Configure both model and embedding, or neither")
     if any(v is not None and (not isinstance(v,str) or not v.strip() or len(v)>200) for v in (model,embedding)):
@@ -31,6 +31,16 @@ def policy(*,python,model=None,embedding=None,bridge=None,astra_world=False,astr
         "bridge":str(Path(bridge).resolve()) if bridge else None,"narrator_style":2}
     if astra_world:config["astra_world"]=True
     if astra_story_play:config.update(astra_story_play=True,story_context_version=2,story_delivery="native")
+    if combat_catalog is not None:
+        if not astra_story_play:raise ValueError("Combat catalog requires synthetic story play")
+        from integrations.adventure_combat_catalog import decode_catalog
+        path=Path(combat_catalog).resolve()
+        if path.is_relative_to(ROOT) or not path.is_file() or path.stat().st_size>512*1024:
+            raise ValueError("Expected local synthetic combat catalog outside checkout")
+        data=json.loads(path.read_text(encoding="utf-8-sig"))
+        decode_catalog(data)
+        # Freeze the actual data in the existing job policy, not a mutable path.
+        config["combat_catalog"]=data
     return config
 
 def propose_local(row,base,config,*,timeout=300,preparation=None):
@@ -52,6 +62,7 @@ def propose_local(row,base,config,*,timeout=300,preparation=None):
             from local_web.story_routes import resolve
             route=resolve(base,action)
             if route is not None:request["destination"]=route["id"]
+            if config.get("combat_catalog") is not None:request["combat_catalog"]=config["combat_catalog"]
         if preparation is not None:request["preparation"]=preparation
         inp.write_text(sealed(request),encoding="utf-8")
         env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))
@@ -186,14 +197,15 @@ def main():
     mode.add_argument("--fixture",action="store_true");mode.add_argument("--model");mode.add_argument("--astra-world",action="store_true")
     p.add_argument("--embedding-model");p.add_argument("--astra-bridge",type=Path)
     p.add_argument("--astra-story-play",action="store_true")
+    p.add_argument("--combat-catalog",type=Path,help="Local synthetic authored encounter catalog")
     p.add_argument("--timeout",type=int,default=300);p.add_argument("--once",action="store_true")
     a=p.parse_args()
     if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
     if a.astra_bridge and a.astra_bridge.resolve().is_relative_to(ROOT):p.error("Keep bridge outside checkout")
     if not a.concordia_python.is_file():p.error("Native Python interpreter not found")
     if not 1<=a.timeout<=1800:p.error("Invalid timeout")
-    try:config=policy(python=a.concordia_python,model=a.model,embedding=a.embedding_model,bridge=a.astra_bridge,astra_world=a.astra_world,astra_story_play=a.astra_story_play)
-    except ValueError as exc:p.error(str(exc))
+    try:config=policy(python=a.concordia_python,model=a.model,embedding=a.embedding_model,bridge=a.astra_bridge,astra_world=a.astra_world,astra_story_play=a.astra_story_play,combat_catalog=a.combat_catalog)
+    except (ValueError,OSError) as exc:p.error(str(exc))
     if a.astra_bridge:print("Astra synthetic narrator: shared context, possible credit use. Disable tools in separate test chat.",flush=True)
     with process_lock(a.data/"native-worker.lock"):
         store=Store(a.data/"chat.sqlite3")

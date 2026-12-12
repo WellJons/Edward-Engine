@@ -70,7 +70,7 @@ Do not create reserved edward.* world_facts.
 Keep the foreground result proportional to the event: short for routine, several short paragraphs for consequential conflict, discovery or battle. Do not repeat already established weather, props or gestures. If the player speaks to an NPC by role, pronoun or name, set npcs_addressed to the actual matching roster name(s), not invented guards or unnamed extras. Use only the listed co-located NPCs; never create additional people here. Do not change the player's inventory on behalf of an NPC. Only resolve the supplied action and immediate observable reactions. On the player turn, do not invent NPC spoken dialogue; NPCs have their own turns. Keep the requested JSON schema, with advance_minutes a positive integer. No additional actions, promises or decisions for the player.''')
     if foreground is not None and foreground.get("resolved_training_exchange") is not None:
         result+=("\nThe resolved_training_exchange is the ACTUAL native mechanical outcome of the expressly selected "
-                 "test exercise, including any refusal before casting. Render its visible result vividly, without "
+                 "authored physical exchange, including any refusal before casting. Render its visible result vividly, without "
                  "changing contact, resource expenditure, participants or injury. The resource cost has ALREADY "
                  "been applied; do not charge it again or treat the remaining mana as a pre-cast requirement. "
                  "No extra attack. Use the existing JSON schema.")

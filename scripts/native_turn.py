@@ -154,9 +154,11 @@ def complete_combat_witness_response(sim,training):
 
 
 def propose(action,*,base=None,model_name=None,embedding_model=None,destination=None,preparation=None,
-            reviewed_remote_world=None,astra_bridge=None,astra_request=None,story_context_version=0,style_profile=None,arc_anchors=()):
+            reviewed_remote_world=None,astra_bridge=None,astra_request=None,story_context_version=0,style_profile=None,arc_anchors=(),combat_catalog=()):
     if type(story_context_version) is not int or story_context_version not in (0,1,2) or (story_context_version and astra_bridge is None):
         raise ValueError("Versioned story context requires Astra")
+    if combat_catalog and (astra_bridge is None or story_context_version<2):
+        raise ValueError("Authored encounter catalog requires synthetic Astra story play")
     if not isinstance(action,str) or not action.strip() or len(action)>16000:
         raise ValueError("Explicit nonempty human action required")
     if (model_name is None)!=(embedding_model is None):
@@ -211,10 +213,11 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         training=None
         combat_before=None
         if astra_bridge is not None and story_context_version>=2:
-            from integrations.adventure_story_combat import resolve_training,resolve_counter,combat_baseline
+            from integrations.adventure_story_combat import resolve_counter,combat_baseline
+            from integrations.adventure_combat_catalog import resolve_player_exchange
             combat_before=combat_baseline(sim.ledger)
             training=resolve_counter(session,action)
-            if training is None:training=resolve_training(session,action)
+            if training is None:training=resolve_player_exchange(session,action,catalog=combat_catalog)
         if astra_bridge is not None:
             model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,approved_route=approved_route,
                 prior_turns=(old["turns"] if old else []) if story_context_version>=1 else None,training=training,recall_cue=action,arc_anchors=arc_anchors,combat_before=combat_before))

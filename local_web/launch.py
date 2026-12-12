@@ -25,6 +25,9 @@ def commands(a):
     else:worker.append("--fixture")
     if a.astra_bridge:worker.extend(["--astra-bridge",config["bridge"]])
     if getattr(a,"astra_story_play",False):worker.append("--astra-story-play")
+    if getattr(a,"combat_catalog",None):
+        if not getattr(a,"astra_story_play",False):raise ValueError("Combat catalog requires synthetic story play")
+        worker.extend(["--combat-catalog",str(a.combat_catalog.resolve())])
     return server,worker
 
 def reviewer_command(a):
@@ -128,6 +131,7 @@ def main():
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fixture",action="store_true");mode.add_argument("--model");mode.add_argument("--astra-world",action="store_true",help="Shared Astra native synthetic rehearsal, no local LLM")
     p.add_argument("--embedding-model");p.add_argument("--astra-bridge",type=Path)
+    p.add_argument("--combat-catalog",type=Path,help="Local synthetic authored encounter catalog")
     p.add_argument("--critic-model",help="Optional installed local Ollama critic for strict quality rehearsal")
     p.add_argument("--planner-model",help="Optional installed local Ollama planner for strict quality rehearsal")
     p.add_argument("--source-direction",action="store_true",help="Plan editorial emphasis from approved visible sources before Astra")
