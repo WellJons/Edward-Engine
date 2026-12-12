@@ -33,7 +33,7 @@ class NativeProposalRejected(ValueError):
         super().__init__("Native proposal rejected; retain previous approved save")
 
 
-def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,training=None,recall_cue="",arc_anchors=(),allow_cast_request=False):
+def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,training=None,recall_cue="",arc_anchors=(),allow_cast_request=False,combat_before=None):
     """Read native state for the GM only; no new generation or world mutation.
 
     Shared Astra is still synthetic. Do not pass hidden actor profiles,
@@ -72,6 +72,10 @@ def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,tra
             if allow_cast_request and not remote:result["allow_cast_request"]=True
         if training is not None and player_turn:
             result["resolved_training_exchange"]=training
+        if combat_before is not None:
+            from integrations.adventure_story_combat import recognized_combat_frame
+            frame=recognized_combat_frame(w,viewer=actor,location=location,before=combat_before)
+            if frame:result["recognized_combat_frame"]=frame
         if prior_turns is not None and not remote:
             from providers.astra.native_storycraft import encounter_sources
             # The NPC's own earlier visible performances are useful to
@@ -205,13 +209,15 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         sim,_,routes,_,_=session
         approved_route=None
         training=None
+        combat_before=None
         if astra_bridge is not None and story_context_version>=2:
-            from integrations.adventure_story_combat import resolve_training,resolve_counter
+            from integrations.adventure_story_combat import resolve_training,resolve_counter,combat_baseline
+            combat_before=combat_baseline(sim.ledger)
             training=resolve_counter(session,action)
             if training is None:training=resolve_training(session,action)
         if astra_bridge is not None:
             model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,approved_route=approved_route,
-                prior_turns=(old["turns"] if old else []) if story_context_version>=1 else None,training=training,recall_cue=action,arc_anchors=arc_anchors))
+                prior_turns=(old["turns"] if old else []) if story_context_version>=1 else None,training=training,recall_cue=action,arc_anchors=arc_anchors,combat_before=combat_before))
         before=sim.player_steps_completed
         if before!=(sum(t["packet"]["action"] is not None for t in old["turns"]) if old else 0):
             raise ValueError("Native player-step counter differs from approved human action count")
@@ -399,7 +405,9 @@ def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None,arc
     session=restore(copy.deepcopy(old["world"]),factory=lambda:factory([],model=model,embedder=default_embedder),scope="synthetic")
     try:
         sim=session[0];w=sim.ledger
-        model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,prior_turns=old["turns"],arc_anchors=arc_anchors))
+        from integrations.adventure_story_combat import combat_baseline
+        combat_before=combat_baseline(w)
+        model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,prior_turns=old["turns"],arc_anchors=arc_anchors,combat_before=combat_before))
         if deceased(w,w.player_name) or not any(
             r.tier.value=="hot" and sim.roster.get_live_entity(r.name) is not None
             and not deceased(w,r.name) for r in w.npcs_at_location(w.player_location_id)):
@@ -418,7 +426,7 @@ def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None,arc
         # initiative, where the source receipt is captured as optional.
         # Remote and military turns must not create an unhandled spawn delta.
         model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,
-            prior_turns=old["turns"],arc_anchors=arc_anchors,allow_cast_request=not military))
+            prior_turns=old["turns"],arc_anchors=arc_anchors,allow_cast_request=not military,combat_before=combat_before))
         if military:
             advance_world_step(sim,actor=actor,military_initiative=True,scope="synthetic")
         else:

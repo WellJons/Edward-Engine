@@ -483,3 +483,8 @@ Added a private migration-plan CLI option that preserves the existing combined g
 CI correction: the native NpcRecord integration test now skips cleanly in the minimal Engine Tests environment when the optional Concordia Adventure package is not installed; it still runs in the dedicated Native Adventure foundation environment.
 
 The dedicated Native Adventure foundation workflow now runs the Notion-backed migration assembly test with the pinned Concordia examples installed. The minimal Engine Tests job may skip this optional integration test, but the native foundation job exercises it against the real upstream Adventure ledger.
+
+
+## 12.12.2026 — current combat frame for original native resolver
+
+Preserve completed physical IDs at start of each Astra story proposal and project only newly resolved, explicitly recognized contacts for the acting participant/witness at the actual location. Covers player actions, subsequent NPC responses and world continuations using original witness receipts, without sharing hidden technique, stock or injury data. Resolver instructions tie reactions to actual contact, avoid replaying the same strike and distinguish individual reactions. No second prose pass or new model call. Added unit and dedicated native integration regressions. Concurrent native Notion migration fixes retained. General freeform combat law selection remains unfinished; real Astra quality and live canon not verified. CI pending.

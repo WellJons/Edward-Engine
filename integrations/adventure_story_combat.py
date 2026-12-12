@@ -343,3 +343,35 @@ def resolve_counter(session,action):
         "Эд не стал защищаться. Безвредный импульс коснулся одежды и рассеялся.")
     return {"result":result,"visible":visible,"target":player,
         "player_mana":bound.resources.ledger.stock("body:player","mana")}
+
+
+def combat_baseline(world):
+    """Existing completed physical IDs at the start of this proposal."""
+    bound=getattr(getattr(world,"_edward_route_binding",None),"physical",None)
+    return frozenset(bound._outcomes) if bound is not None else frozenset()
+
+
+def recognized_combat_frame(world,*,viewer,location,before):
+    """Read only newly resolved, explicitly recognized local contacts.
+
+    This is director context for the acting character's resolution. A witness
+    receipt means an observation was queued, not that they understood a hidden
+    technique or acquired a permanent memory. Do not copy the attack profile,
+    opponent stocks, hidden injury, rule, or another person's witness receipt.
+    """
+    bound=getattr(getattr(world,"_edward_route_binding",None),"physical",None)
+    if bound is None:
+        return []
+    rows=[]
+    for (incoming,audience),receipt in bound._witnesses.items():
+        if audience!=viewer or incoming in before or receipt.place!=location:
+            continue
+        attempt=bound._attempts.get(incoming)
+        outcome=bound._outcomes.get(incoming)
+        if attempt is None or outcome is None or outcome.place!=location:
+            continue
+        rows.append((outcome.minute,incoming,{"attacker":attempt.actor,
+            "target":attempt.target,"result":outcome.result,"minute":outcome.minute,
+            "recognized_observation":receipt.text}))
+    rows.sort(key=lambda r:(r[0],r[1]))
+    return [r[2] for r in rows[-3:]]

@@ -74,6 +74,14 @@ Keep the foreground result proportional to the event: short for routine, several
                  "changing contact, resource expenditure, participants or injury. The resource cost has ALREADY "
                  "been applied; do not charge it again or treat the remaining mana as a pre-cast requirement. "
                  "No extra attack. Use the existing JSON schema.")
+    if foreground is not None and foreground.get("recognized_combat_frame"):
+        result+=("\nУже разрешённые столкновения в этом ходе (recognized_combat_frame): "
+                 "это наблюдаемые контакты именно действующего персонажа, а не новые атаки. "
+                 "Сохрани последовательность и фактический исход. Покажи, как он меняет следующее действие: "
+                 "срыв прежнего намерения, изменение дистанции, необходимость прикрыть союзника или оценить угрозу, "
+                 "если это следует из выбранного действия. Не повторяй прошедший удар как новый, "
+                 "не раскрывай скрытую технику, запас сил или рану по одному факту контакта. "
+                 "Не приписывай одинаковую реакцию всем свидетелям. Не вставляй механические метки в прозу.")
     if not actor_is_player:
         result=result.replace("On the player turn, do not invent NPC spoken dialogue; NPCs have their own turns.",
             "This is an NPC turn. Resolve the NPC's chosen action and preserve their own spoken words. Do not speak or choose a voluntary defense for Ed.")

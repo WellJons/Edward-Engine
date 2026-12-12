@@ -43,3 +43,39 @@ class NaturalCombatInputTests(unittest.TestCase):
         for action in ("Эд уклоняется","Эд поднимает учебный барьер?","Эд не поднимает учебный барьер",
                        "Поднимаю учебный барьер и атакую Меру"):
             self.assertIsNone(response_choice(action))
+
+
+    def test_combat_frame_contains_only_new_recognized_contacts_for_acting_viewer(self):
+        from types import SimpleNamespace as N
+        from integrations.adventure_story_combat import combat_baseline,recognized_combat_frame
+        def a(actor,target):
+            return N(actor=actor,target=target,ability="PRIVATE_ABILITY")
+        def o(place,minute,result):
+            return N(place=place,minute=minute,result=result,rule="PRIVATE_RULE")
+        def r(place,text):
+            return N(place=place,text=text,evidence="PRIVATE_SOURCE")
+        physical=N(_attempts={"old":a("Ed","Mera"),"new":a("Ed","Mera"),"distant":a("Other","Unknown")},
+            _outcomes={"old":o("gate",1,"blocked")},_witnesses={("old","Mera"):r("gate","Old contact")})
+        w=N(_edward_route_binding=N(physical=physical))
+        before=combat_baseline(w)
+        physical._outcomes.update(new=o("gate",2,"avoided"),distant=o("hill",2,"contact"))
+        physical._witnesses.update({("new","Mera"):r("gate","The attempt was avoided."),
+            ("distant","Other"):r("hill","Remote private result")})
+        frame=recognized_combat_frame(w,viewer="Mera",location="gate",before=before)
+        self.assertEqual(frame,[{"attacker":"Ed","target":"Mera","result":"avoided",
+            "minute":2,"recognized_observation":"The attempt was avoided."}])
+        self.assertEqual(recognized_combat_frame(w,viewer="Tarin",location="gate",before=before),[])
+        self.assertEqual(recognized_combat_frame(w,viewer="Other",location="gate",before=before),[])
+        self.assertNotIn("PRIVATE",str(frame))
+        self.assertEqual(before,frozenset({"old"}))
+
+    def test_native_resolver_uses_combat_frame_without_repeating_attack(self):
+        from providers.astra.native_model import guarded_resolver_prompt
+        p="You are the Game Master of a living, consequence-driven interactive world.\nPutative Action by Mera: lower her hand"
+        frame=[{"attacker":"Ed","target":"Mera","result":"blocked","minute":2,
+                "recognized_observation":"The attempt was blocked."}]
+        actual=guarded_resolver_prompt(p,foreground={"actor_is_player":False,"recognized_combat_frame":frame})
+        self.assertIn("не новые атаки",actual)
+        self.assertIn("Не повторяй прошедший удар",actual)
+        self.assertIn("The attempt was blocked.",actual)
+        self.assertNotIn("Уже разрешённые столкновения в этом ходе",guarded_resolver_prompt(p))

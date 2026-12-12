@@ -51,6 +51,27 @@ class PhysicalTests(unittest.TestCase):
         for b in (macro,notices,routes,res): b.close()
         sim.stop()
 
+    def test_story_combat_frame_reaches_participant_resolver_only_for_new_exchange(self):
+        from scripts.native_session_rehearsal import initial,close
+        from scripts.native_turn import foreground_context
+        from integrations.adventure_story_combat import combat_baseline,resolve_training,ACTION
+        session=initial([],story_combat=True)
+        try:
+            sim=session[0]
+            before=combat_baseline(sim.ledger)
+            result=resolve_training(session,ACTION)
+            self.assertEqual(result["result"],"blocked")
+            player=foreground_context(sim,actor=sim.ledger.player_name,combat_before=before)
+            defender=foreground_context(sim,actor="Mera",combat_before=before)
+            other=foreground_context(sim,actor="Tarin",combat_before=before)
+            self.assertEqual(player["recognized_combat_frame"][0]["result"],"blocked")
+            self.assertEqual(defender["recognized_combat_frame"][0]["target"],"Mera")
+            self.assertNotIn("recognized_combat_frame",other)
+            self.assertNotIn("recognized_combat_frame",foreground_context(sim,actor="Mera",
+                combat_before=combat_baseline(sim.ledger)))
+        finally:
+            close(session)
+
     def test_story_practice_distinct_defenses_and_fatigue_survive_reload(self):
         from scripts.native_session_rehearsal import initial,factory,snapshot,close
         from integrations.adventure_story_combat import resolve_training,ACTION,DODGE_ACTION
