@@ -215,6 +215,23 @@ class AstraNativeTests(unittest.TestCase):
             stage.assert_called_once_with({"packet":{"minute":101}},
                 base={"packet":{"minute":100}},scope="synthetic")
 
+    def test_existing_pending_story_versions_resume_without_changing_policy(self):
+        from unittest.mock import Mock
+        from local_web.native_worker import step
+        cfg=policy(python="python",bridge="bridge",astra_world=True,astra_story_play=True)
+        for version in (None,1,2):
+            saved=cfg.copy()
+            if version is None:saved.pop("story_context_version")
+            else:saved["story_context_version"]=version
+            with patch("local_web.native_worker.Jobs") as jobs:
+                jobs.return_value.current.return_value={"request_id":"r","stage":"world_review","policy":saved}
+                self.assertEqual("world_review",step(Mock(),cfg))
+                jobs.return_value.begin.assert_not_called()
+        with patch("local_web.native_worker.Jobs") as jobs:
+            jobs.return_value.current.return_value={"request_id":"r","stage":"world_review",
+                "policy":cfg|{"story_context_version":1,"bridge":"different"}}
+            self.assertEqual("configuration_mismatch",step(Mock(),cfg))
+
     def test_explicit_route_does_not_authorize_ordinary_dialogue(self):
         from local_web.story_routes import requested_destination,resolve
         self.assertIsNone(requested_destination("Эд спросил, как перейти в город"))
