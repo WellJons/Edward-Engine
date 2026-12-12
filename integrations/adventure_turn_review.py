@@ -273,7 +273,7 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
         or type(local_initiative) is not bool or type(military_initiative) is not bool
         or type(regional_initiative) is not bool or type(foreground_response) is not bool
         or type(story_initiative) is not bool
-        or (story_initiative and (not local_initiative or foreground_response or military_initiative or regional_initiative))
+        or (story_initiative and (not (local_initiative or actor is not None) or foreground_response or military_initiative or regional_initiative))
         or (foreground_response and not (local_initiative or actor is not None))
         or (foreground_response and (military_initiative or regional_initiative))
         or ((military_initiative or regional_initiative) and actor is None)
