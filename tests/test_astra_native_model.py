@@ -76,6 +76,28 @@ class AstraNativeTests(unittest.TestCase):
             self.assertFalse(complete_local_response(sim))
             advance.assert_called_once()
 
+    def test_combat_witness_responds_once_and_only_if_actually_present(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from scripts.native_turn import complete_combat_witness_response
+        sim=Mock();w=sim.ledger
+        w.player_name="Player";w.player_location_id="gate"
+        w.get_narrative_log.return_value=[{"id":1,"kind":"player_action"},
+            {"id":2,"kind":"npc_resolution","actor":"Mera"}]
+        w.npcs_at_location.return_value=[
+            SimpleNamespace(name="Mera",tier=SimpleNamespace(value="hot"),last_active_tick=0),
+            SimpleNamespace(name="Tarin",tier=SimpleNamespace(value="hot"),last_active_tick=1),
+            SimpleNamespace(name="Other",tier=SimpleNamespace(value="hot"),last_active_tick=0)]
+        with patch("integrations.adventure_physical.deceased",return_value=False),patch("integrations.adventure_turn_review.advance_world_step") as advance:
+            self.assertFalse(complete_combat_witness_response(sim,None))
+            self.assertFalse(complete_combat_witness_response(sim,{"witnesses":["Absent","Mera"]}))
+            advance.assert_not_called()
+            self.assertTrue(complete_combat_witness_response(sim,{"witnesses":["Tarin"]}))
+            advance.assert_called_once_with(sim,actor="Tarin",foreground_response=True,scope="synthetic")
+            w.get_narrative_log.return_value.append({"id":3,"kind":"npc_resolution","actor":"Tarin"})
+            self.assertFalse(complete_combat_witness_response(sim,{"witnesses":["Tarin"]}))
+            advance.assert_called_once()
+
     def test_addressed_actor_gets_response_after_bystander(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
