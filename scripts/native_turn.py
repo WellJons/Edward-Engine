@@ -33,7 +33,7 @@ class NativeProposalRejected(ValueError):
         super().__init__("Native proposal rejected; retain previous approved save")
 
 
-def foreground_context(sim,*,approved_route=None):
+def foreground_context(sim,*,approved_route=None,prior_turns=None):
     """Read native state for the GM only; no new generation or world mutation.
 
     Shared Astra is still synthetic. Do not pass hidden actor profiles,
@@ -43,13 +43,18 @@ def foreground_context(sim,*,approved_route=None):
     w=sim.ledger
     with w.lock:
         loc=w.get_location(w.player_location_id)
-        return {"location":loc.name if loc is not None else w.player_location_id,
+        result={"location":loc.name if loc is not None else w.player_location_id,
                 "present":[{"name":r.name,"role":r.role_summary}
                            for r in sorted(w.npcs_at_location(w.player_location_id),key=lambda r:r.name)
                            if not deceased(w,r.name)],
                 "player_inventory":w.player_inventory,
                 "player_capability":player_physical_report(w),
                 "approved_route":approved_route}
+        if prior_turns is not None:
+            from providers.astra.native_storycraft import encounter_sources
+            result["prior_visible_encounters"]=encounter_sources(prior_turns,viewer=w.player_name,
+                location=w.player_location_id,participants=[r["name"] for r in result["present"]])
+        return result
 
 
 def complete_local_response(sim):
@@ -91,7 +96,9 @@ def complete_local_response(sim):
 
 
 def propose(action,*,base=None,model_name=None,embedding_model=None,destination=None,preparation=None,
-            reviewed_remote_world=None,astra_bridge=None,astra_request=None):
+            reviewed_remote_world=None,astra_bridge=None,astra_request=None,story_context_version=0):
+    if type(story_context_version) is not int or story_context_version not in (0,1) or (story_context_version and astra_bridge is None):
+        raise ValueError("Versioned story context requires Astra")
     if not isinstance(action,str) or not action.strip() or len(action)>16000:
         raise ValueError("Explicit nonempty human action required")
     if (model_name is None)!=(embedding_model is None):
@@ -144,7 +151,8 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         sim,_,routes,_,_=session
         approved_route=None
         if astra_bridge is not None:
-            model.bind_foreground_context(lambda:foreground_context(sim,approved_route=approved_route))
+            model.bind_foreground_context(lambda:foreground_context(sim,approved_route=approved_route,
+                prior_turns=(old["turns"] if old else []) if story_context_version==1 else None))
         before=sim.player_steps_completed
         if before!=(sum(t["packet"]["action"] is not None for t in old["turns"]) if old else 0):
             raise ValueError("Native player-step counter differs from approved human action count")
