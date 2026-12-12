@@ -280,7 +280,10 @@ def complete_remote_story_step(session,*,base_world=None,profile):
     actor=options[0]["actor"]
     if base_world is None:
         base_world=story_checkpoint(session,profile)
-    advance_world_step(sim,actor=actor,scope="synthetic")
+    from integrations.adventure_military import prepare_selected_commander
+    command=prepare_selected_commander(session,actor) if profile.get("mode")=="astra_shared_synthetic" else False
+    if command:advance_world_step(sim,actor=actor,military_initiative=True,scope="synthetic")
+    else:advance_world_step(sim,actor=actor,scope="synthetic")
     interim=story_checkpoint(session,profile)
     # The original validator checks exact journal extension, elapsed time,
     # player identity/location/inventory/status and no extra human action.
@@ -324,7 +327,13 @@ def propose_astra_world(*,base,astra_bridge,astra_request):
         # can win only through the existing native HOT/WARM ordering.
         # With no local encounter, this publication path remains blocked.
         complete_remote_story_step(session,base_world=old["world"],profile=p)
-        advance_world_step(sim,local_initiative=True,story_initiative=True,scope="synthetic")
+        from integrations.adventure_turn_review import next_local_initiative
+        from integrations.adventure_military import prepare_selected_commander
+        actor=next_local_initiative(sim,scope="synthetic")
+        if prepare_selected_commander(session,actor):
+            advance_world_step(sim,actor=actor,military_initiative=True,scope="synthetic")
+        else:
+            advance_world_step(sim,local_initiative=True,story_initiative=True,scope="synthetic")
         world=snapshot(session)
         world["packet"]["diagnostic_model_mode"]=p["mode"]
         world["packet"]["diagnostic_model_profile"]=p
