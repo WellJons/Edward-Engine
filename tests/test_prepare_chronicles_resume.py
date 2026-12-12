@@ -37,7 +37,7 @@ class ResumeKitTests(unittest.TestCase):
             self.assertTrue((self.out/"capture.json").is_file())
             self.assertTrue((self.out/"report.json").is_file())
             capture.assert_called_once_with(self.boundary,canon_world="chronicles")
-            save.assert_called_once_with(self.out/"notion-memory",self.memory)
+            save.assert_called_once_with(self.out.resolve()/"notion-memory",self.memory)
             projections.assert_called_once()
     def test_changed_endpoint_stops_before_capture(self):
         self.page["properties"]["Конечная секунда"]="Другая сцена"
