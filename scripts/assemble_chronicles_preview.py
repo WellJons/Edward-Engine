@@ -276,7 +276,12 @@ def recall_local_history(data,memory,plan,action):
     cue=action or "Самостоятельные действия участников текущей сцены"
     token=os.environ.get("EDWARD_NOTION_TOKEN","").strip()
     status="cached_sources"
-    if token:
+    # Routine dialogue uses the imported source first. A simple greeting or
+    # gesture does not need another round trip to Notion. Explicit historical
+    # cues still permit bounded live recall.
+    import re
+    historical_cue=bool(re.search(r"\b(?:помн\w*|вспом\w*|раньше|тогда|прошл\w*|истори\w*|когда|прежде\s+чем\s+мы)\b",cue,re.I))
+    if token and historical_cue:
         # Historical lookups are optional: do not make a bedside dialogue
         # wait on dozens of Notion pagination requests. The verified current
         # scene, cast, and methodology remain available regardless.
