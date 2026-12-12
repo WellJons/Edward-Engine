@@ -413,3 +413,47 @@ def _bind_astra_context(sim,model,plan,policy,profiles,memory):
             "prior_scene_excerpt":recent,"excerpt_is_historical":True}
         return result
     model.bind_foreground_context(context)
+
+
+def advance_local_player(session,action,*,scope):
+    """One exact human decision through the pinned native resolver.
+
+    The reviewed observation queue deliberately blocks whole-engine play.
+    Use the original human component, native observation and resolver, as
+    advance_world_step does for NPCs. Do not clear the quarantine or invent
+    a second player decision. The caller owns a disposable candidate.
+    """
+    import time
+    from concordia.typing import entity
+    from concordia.components.game_master import make_observation
+    sim,resources,guard=session
+    inbox=getattr(sim,"_edward_reviewed_observations",None)
+    if (scope!="synthetic" or inbox is None or sim.is_turn_busy()
+        or not isinstance(action,str) or not action.strip() or len(action)>16000
+        or guard._closed or guard.last_rejection is not None
+        or guard._active is not None or guard._player_permit is not None):
+        raise ValueError("Expected one explicit stopped local human decision")
+    inbox.require_reviewed_boundary()
+    action=action.strip()
+    w=sim.ledger
+    before=sim.player_steps_completed
+    log=w.get_narrative_log()
+    last=log[-1]["id"] if log else 0
+    from integrations.adventure_physical import deceased
+    if deceased(w,w.player_name):
+        raise ValueError("Deceased player cannot take a voluntary turn")
+    comp=sim.game_master.get_component(make_observation.DEFAULT_MAKE_OBSERVATION_COMPONENT_KEY)
+    spec=entity.ActionSpec(call_to_action=make_observation.DEFAULT_CALL_TO_MAKE_OBSERVATION.format(name=w.player_name),
+        output_type=entity.OutputType.MAKE_OBSERVATION,tag="diagnostic")
+    observation=comp.pre_act(spec)
+    if observation:sim.player_entity.observe(observation)
+    selected=sim.player_entity.act(entity.free_action_spec(
+        call_to_action="Enter the player's next voluntary decision.",tag="diagnostic"))
+    if selected.strip()!=action:
+        raise ValueError("Native human action differs from submitted choice")
+    sim.scene_resolver._resolve_foreground_turn(w.player_name,action,time.perf_counter())
+    added=[e for e in w.get_narrative_log() if e["id"]>last and e["kind"]=="player_action"]
+    if (guard.last_rejection is not None or sim.player_steps_completed!=before+1
+        or len(added)!=1 or added[0]["text"]!=action or added[0]["actor"]!=w.player_name):
+        raise ValueError("Native local human step was rejected or did not complete exactly once")
+    return {"action":action,"minute":w.clock_minutes,"human_steps":sim.player_steps_completed}
