@@ -257,7 +257,7 @@ def local_performance_direction(*,initiative):
         "Stop before the player's next voluntary decision.")
 
 
-def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,military_initiative=False,regional_initiative=False,foreground_response=False,story_initiative=False,scope):
+def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,military_initiative=False,regional_initiative=False,foreground_response=False,story_initiative=False,translation_reply=False,scope):
     """Run one native world decision without consuming a human input.
 
     Trusted director selects the next actual NPC or time boundary. Use the
@@ -273,6 +273,8 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
         or type(local_initiative) is not bool or type(military_initiative) is not bool
         or type(regional_initiative) is not bool or type(foreground_response) is not bool
         or type(story_initiative) is not bool
+        or type(translation_reply) is not bool
+        or (translation_reply and (actor is None or not foreground_response))
         or (story_initiative and (not (local_initiative or actor is not None) or foreground_response or military_initiative or regional_initiative))
         or (foreground_response and not (local_initiative or actor is not None))
         or (foreground_response and (military_initiative or regional_initiative))
@@ -356,6 +358,11 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
                      "person was addressed, do not impersonate them; speak or act only as yourself.")
         if foreground_response or story_initiative:
             prompt+=local_performance_direction(initiative=story_initiative)
+        if translation_reply:
+            prompt+=(" Ты переводчик в текущем разговоре. Передай Эду смысл только последней реально "
+                "услышанной реплики собеседника из твоих личных наблюдений, прямой речью на русском. "
+                "Если услышал не всё, честно обозначь это. Не отвечай вместо собеседника и не "
+                "придумывай его слова, не повторяй жесты и описание обстановки. Не жди новой просьбы Эда.")
         if military_initiative:
             prompt+=(" You have a command responsibility. Using only your actual observations and "
                      "received historical reports, independently choose whether to seek clarification, "
