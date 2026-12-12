@@ -30,10 +30,30 @@ def director_context(world,state):
     remote.sort(key=lambda r:(r["actor"] not in active,
         active[r["actor"]]["next_minute"] if r["actor"] in active else 0,r["actor"]))
     locations={r["actor"]:r["location"] for r in remote}
-    rows=[dict(t,due=t["next_minute"]<=now and locations.get(t["actor"])==t["location"])
-          for t in active.values() if locations.get(t["actor"])==t["location"]]
+    rows=[dict(t,location=locations[t["actor"]],previous_location=t["location"],due=t["next_minute"]<=now)
+          for t in active.values() if t["actor"] in locations]
     rows.sort(key=lambda t:(not t["due"],t["next_minute"],t["id"]))
-    return {"minute":now,"remote_actors":remote[:80],"threads":rows[:MAX_THREADS]}
+    # Reuse actual committed native outcomes, not a second simulation.
+    # Select only nearby-to-thread or actor-specific evidence, within a
+    # compact budget. Intentions, blocked actions and private NPC speech
+    # do not count as material outcomes.
+    sites={t["location"] for t in rows}|{t["previous_location"] for t in rows}
+    evidence=[];room=2400
+    if sites:
+        for entry in reversed(world.get_narrative_log()):
+            if entry["kind"] not in ("offscreen_resolution","timed_resolution"):continue
+            if entry["location_id"] not in sites and entry["actor"] not in active:continue
+            try:data=json.loads(entry["text"])
+            except (TypeError,ValueError):continue
+            if not isinstance(data,dict):continue
+            outcome={k:data[k] for k in ("beat","minute","changes","transfer","shipment","political","military","military_readiness","military_departure","military_report") if k in data}
+            if not any(k in outcome for k in ("changes","transfer","shipment","political","military","military_readiness","military_departure","military_report")):continue
+            row={"id":entry["id"],"actor":entry["actor"],"location":entry["location_id"],"outcome":outcome}
+            size=len(json.dumps(row,ensure_ascii=False))
+            if size>room:continue
+            evidence.append(row);room-=size
+            if len(evidence)>=6:break
+    return {"minute":now,"remote_actors":remote[:80],"threads":rows[:MAX_THREADS],"native_outcomes":list(reversed(evidence))}
 
 def propose(state,proposal,*,now,remote,source_id,source_hash):
     """One optional narrative update; a malformed idea is simply ignored.
@@ -68,8 +88,8 @@ def propose(state,proposal,*,now,remote,source_id,source_hash):
         if set(proposal)!={"op","id","note","next_in_minutes"} or (delay is not None and not _delay(delay)):return None
         row=next((t for t in result if t["id"]==proposal["id"]),None)
         if row is None or row["next_minute"] is None or row["next_minute"]>now:return None
-        if remote.get(row["actor"])!=row["location"]:return None
-        row.update(latest=note.strip(),next_minute=None if delay is None else now+delay,
+        if row["actor"] not in remote:return None
+        row.update(location=remote[row["actor"]],latest=note.strip(),next_minute=None if delay is None else now+delay,
                    updated_minute=now,revision=row["revision"]+1,source_id=source_id,source_hash=source_hash)
     else:return None
     return result,copy.deepcopy(row)
