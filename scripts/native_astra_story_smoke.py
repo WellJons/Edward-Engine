@@ -82,7 +82,7 @@ class FixtureResponder:
                 assert '"result": "blocked"' in prompt and '"player_mana": 1' in prompt
                 return json.dumps({"narrative_event":"Барьер остановил ответный импульс.",
                     "delta":{"advance_minutes":1}},ensure_ascii=False)
-            if "Перейти: watch_house" in action_line:
+            if "Эд идёт в Watch House." in action_line:
                 assert '"destination": "watch_house"' in prompt
                 return json.dumps({"narrative_event":"The traveler leaves the ferry landing for the watch house.","delta":{"move_to":"watch_house","advance_minutes":15}})
             return json.dumps({"narrative_event":"The ferry gate is closed.",
@@ -221,7 +221,7 @@ def exercise(folder,talemate):
             for o in resolved["packet"]["world"]["packet"]["physical"]["outcomes"])
         assert resolved["packet"]["turns"][:-1]==stopped["packet"]["turns"]
         before=store.native_base()
-        fourth=turn(store,"Перейти: watch_house")
+        fourth=turn(store,"Эд идёт в Watch House.")
         after=Store(path).native_base()
         assert after["packet"]["turns"][:6]==before["packet"]["turns"]
         world=after["packet"]["world"]["packet"]
