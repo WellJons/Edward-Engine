@@ -48,9 +48,15 @@ def guarded_resolver_prompt(prompt,*,foreground=None):
                  "the attempt against the established obstacle rather than narrating an imaginary attack. "
                  "Do not grant equipment or a permanent physical outcome through prose. "
                  "Unknown profile is not proof of weakness. Never copy machine labels into the story.\n")
-    return prompt+context+"\n"+SCENE_DIRECTION+('''\nEDWARD INTEGRATION CONTRACT — mandatory constraints override any conflicting schema examples above.
+    route=foreground.get("approved_route") if foreground is not None else None
+    travel=("Set new_exits to {} and move_to to the empty string: this web rehearsal has no trusted route authorization. Do not assert that a character has traveled to a different location."
+            if not route else
+            "Set new_exits to {}. A real player-selected route is authorized above. Resolve only the departure from the origin. "
+            "If it succeeds, set move_to exactly to the approved destination ID and advance_minutes at least the approved minimum. "
+            "If an actual obstacle prevents departure, leave move_to empty and explain it. Never invent destination contents before arrival.")
+    return prompt+context+"\n"+SCENE_DIRECTION+("\n"+travel)+('''\nEDWARD INTEGRATION CONTRACT — mandatory constraints override any conflicting schema examples above.
 In the JSON delta, omit player_status entirely or set it to the empty string. Even a harmless status summary is forbidden: physical state changes require separately reviewed evidence. Do not narrate a new injury or recovery as accomplished by this field.
-Set new_exits to {} and move_to to the empty string: this web rehearsal has no trusted route authorization. Do not assert that a character has traveled to a different location. Do not create reserved edward.* world_facts.
+Do not create reserved edward.* world_facts.
 Keep the foreground result concise; do not repeat already established weather, props or gestures. If the player speaks to an NPC by role, pronoun or name, set npcs_addressed to the actual matching roster name(s), not invented guards or unnamed extras. Use only the listed co-located NPCs; never create additional people here. Do not change the player's inventory on behalf of an NPC. Only resolve the supplied action and immediate observable reactions. On the player turn, do not invent NPC spoken dialogue; NPCs have their own turns. Keep the requested JSON schema, with advance_minutes a positive integer. No additional actions, promises or decisions for the player.''')
 
 def profile(bridge,*,client=None):

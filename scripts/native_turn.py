@@ -33,7 +33,7 @@ class NativeProposalRejected(ValueError):
         super().__init__("Native proposal rejected; retain previous approved save")
 
 
-def foreground_context(sim):
+def foreground_context(sim,*,approved_route=None):
     """Read native state for the GM only; no new generation or world mutation.
 
     Shared Astra is still synthetic. Do not pass hidden actor profiles,
@@ -48,7 +48,8 @@ def foreground_context(sim):
                            for r in sorted(w.npcs_at_location(w.player_location_id),key=lambda r:r.name)
                            if not deceased(w,r.name)],
                 "player_inventory":w.player_inventory,
-                "player_capability":player_physical_report(w)}
+                "player_capability":player_physical_report(w),
+                "approved_route":approved_route}
 
 
 def complete_local_response(sim):
@@ -75,7 +76,11 @@ def complete_local_response(sim):
     addressed=[r for r in candidates if getattr(r,"directly_addressed",False)]
     if answered and not addressed:
         return False
-    if addressed:
+    if action.get("location_id",w.player_location_id)!=w.player_location_id:
+        # Arrival is a new encounter, not a replay of speech at departure.
+        if answered:return False
+        advance_world_step(sim,local_initiative=True,story_initiative=True,scope="synthetic")
+    elif addressed:
         # A previous bystander response must not consume the actual
         # interlocutor's opportunity. At most one extra local actor.
         actor=min(addressed,key=lambda r:(r.last_active_tick,r.name)).name
@@ -137,13 +142,15 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         session=initial(actions,model=model,embedder=embedder)
     try:
         sim,_,routes,_,_=session
+        approved_route=None
         if astra_bridge is not None:
-            model.bind_foreground_context(lambda:foreground_context(sim))
+            model.bind_foreground_context(lambda:foreground_context(sim,approved_route=approved_route))
         before=sim.player_steps_completed
         if before!=(sum(t["packet"]["action"] is not None for t in old["turns"]) if old else 0):
             raise ValueError("Native player-step counter differs from approved human action count")
         if destination is not None:
-            routes.authorize_player_move(action,destination)
+            route=routes.authorize_player_move(action,destination)
+            approved_route={"destination":route.destination,"minimum_minutes":route.minutes}
         sim.play(max_steps=before+1,verbose=False)
         if routes.last_rejection:
             raise NativeProposalRejected(routes.last_rejection["reason"])

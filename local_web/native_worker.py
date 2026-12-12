@@ -45,6 +45,10 @@ def propose_local(row,base,config,*,timeout=300,preparation=None):
         if config.get("astra_world"):
             request["astra_bridge"]=config["bridge"]
             request["astra_request"]=row["request_id"]
+        if config.get("astra_story_play") and action is not None:
+            from local_web.story_routes import resolve
+            route=resolve(base,action)
+            if route is not None:request["destination"]=route["id"]
         if preparation is not None:request["preparation"]=preparation
         inp.write_text(sealed(request),encoding="utf-8")
         env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))

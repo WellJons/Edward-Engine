@@ -55,12 +55,26 @@ def select(candidate,base,*,world_only=False):
     action=_entry([e for e in log if e["kind"]=="player_action"][-1])
     selected={}
     has_scene=False
+    destination=None
+    # Arrival is accepted only with the explicit player-selected open leg
+    # from the saved predecessor and actual native arrival/time evidence.
+    if base is not None and any(x["entry"]["kind"]=="arrival" and x["entry"]["actor"]=="New Location" for x in p["entries"]):
+        from local_web.story_routes import resolve
+        from integrations.adventure_turn_review import _native_ledger
+        route=resolve(base,p["action"])
+        if route is not None:
+            dest=route["id"]
+            if (_native_ledger(w)["player_location_id"]!=dest or w["minute"]-base["packet"]["world"]["packet"]["minute"]<route["minutes"]):
+                raise ValueError("Arrival differs from approved route")
+            destination=dest
     for item in p["entries"]:
         e=item["entry"]
-        if e["location_id"]!=action["location_id"] or e["id"]<=action["id"]:continue
-        if e["kind"]=="scene_resolution" and e["actor"] in (w["player"],"GameMaster"):
+        if e["id"]<=action["id"] or e["location_id"] not in (action["location_id"],destination):continue
+        if destination is not None and e["kind"]=="arrival" and e["actor"]=="New Location" and e["location_id"]==destination:
             has_scene=True
-        elif e["kind"]!="npc_resolution" or e["actor"] in (w["player"],"GameMaster"):
+        elif e["kind"]=="scene_resolution" and e["actor"] in (w["player"],"GameMaster"):
+            has_scene=True
+        elif e["kind"]!="npc_resolution" or e["actor"] in (w["player"],"GameMaster") or (destination is not None and e["location_id"]!=destination):
             continue
         selected[e["id"]]=item["hash"]
     if not has_scene:

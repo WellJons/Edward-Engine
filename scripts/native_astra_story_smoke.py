@@ -51,12 +51,15 @@ class FixtureResponder:
             assert "REMOTE_PRIVATE_SESSION_478" not in prompt
             assert "native_adventure" not in prompt
             assert data["rewrite_only_ids"]
-            return json.dumps({"blocks":[{"id":e["id"],"text":"The closed gate remains shut."}
+            return json.dumps({"blocks":[{"id":e["id"],"text":e["text"]}
                 for e in data["current_visible"] if e["id"] in data["rewrite_only_ids"]]})
         if 'Return only JSON {"choice": integer index}' in prompt:
             return '{"choice":0}'
         if "Putative Action by Diagnostic traveler:" in prompt:
             assert "AUTHORITATIVE CURRENT SYNTHETIC SCENE DATA" in prompt
+            if "Перейти: watch_house" in prompt:
+                assert '"destination": "watch_house"' in prompt
+                return json.dumps({"narrative_event":"The traveler leaves the ferry landing for the watch house.","delta":{"move_to":"watch_house","advance_minutes":15}})
             return json.dumps({"narrative_event":"The ferry gate is closed.",
                 "delta":{"advance_minutes":1,"npcs_addressed":["Mera"]}})
         if "Putative Action by" in prompt:
@@ -151,13 +154,23 @@ def exercise(folder,talemate):
         for req in (first,second,third):
             counts=AstraClient(bridge).world_progress(req)
             assert counts["submitted"]>0 and counts["complete"]==counts["submitted"],counts
+        from integrations.adventure_turn_review import _native_ledger
+        assert any(r["id"]=="watch_house" for r in store.story_routes())
+        before=store.native_base()
+        fourth=turn(store,"Перейти: watch_house")
+        after=Store(path).native_base()
+        assert after["packet"]["turns"][:3]==before["packet"]["turns"]
+        world=after["packet"]["world"]["packet"]
+        assert _native_ledger(world)["player_location_id"]=="watch_house"
+        assert world["minute"]-before["packet"]["world"]["packet"]["minute"]>=15
+        assert any(e["kind"]=="arrival" and e["location_id"]=="watch_house" for e in after["packet"]["turns"][-1]["packet"]["consequences"])
         report=audit(path)
-        assert report["revision"]==3 and not report["pending_action"]
+        assert report["revision"]==4 and not report["pending_action"]
         backup=folder/"verified.sqlite3"
         verified_backup(path,backup)
         assert Store(backup).native_base()==store.native_base()
         print(json.dumps({"scope":"synthetic","transport":"deterministic_fixture",
-            "model_called":False,"revision":3,"human_actions":2,"world_actions":1,
+            "model_called":False,"revision":4,"human_actions":3,"world_actions":1,
             "unique_bridge_requests":len(responder.calls),"archive_verified":True}))
 
 def main():

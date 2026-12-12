@@ -176,6 +176,21 @@ async function change(id,action){
   try{await api("/api/change",{channel,id,action});await refresh();}
   catch(e){$("feedback").textContent=e.message;}
 }
+$("route-open").addEventListener("click",async()=>{
+  try{
+    const g=epoch,data=await api("/api/routes");
+    if(g!==epoch||channel!=="chronicles")return;
+    const select=$("route-select");select.replaceChildren();
+    select.append(new Option(data.routes.length?"Выбери путь":"Нет доступных путей",""));
+    for(const route of data.routes)select.append(new Option(route.name+" · "+route.minutes+" мин",route.id));
+    select.hidden=false;
+  }catch(e){$("feedback").textContent=e.message;}
+});
+$("route-select").addEventListener("change",()=>{
+  const select=$("route-select");
+  if(select.value){$("text").value="Перейти: "+select.value;$("text").focus();state();}
+  select.hidden=true;
+});
 $("text").addEventListener("input",()=>state());
 $("text").addEventListener("keydown",e=>{
   if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!$("send").disabled)$("composer").requestSubmit();}

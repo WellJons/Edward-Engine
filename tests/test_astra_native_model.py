@@ -105,6 +105,19 @@ class AstraNativeTests(unittest.TestCase):
             self.assertIn("natural Russian",prompt)
             self.assertIn("next voluntary decision",prompt)
 
+    def test_explicit_route_does_not_authorize_ordinary_dialogue(self):
+        from local_web.story_routes import requested_destination,resolve
+        self.assertIsNone(requested_destination("Эд спросил, как перейти в город"))
+        self.assertEqual(requested_destination("Перейти: watch_house"),"watch_house")
+        with patch("local_web.story_routes.choices",return_value=[{"id":"watch_house","name":"Watch House","minutes":15}]):
+            self.assertEqual(resolve({},"Перейти: watch_house")["minutes"],15)
+            with self.assertRaises(ValueError):resolve({},"Перейти: unknown")
+        prompt="You are the Game Master of a living, consequence-driven interactive world.\nPutative Action by Traveler: move"
+        self.assertIn("move_to to the empty string",guarded_resolver_prompt(prompt))
+        result=guarded_resolver_prompt(prompt,foreground={"approved_route":{"destination":"watch_house","minimum_minutes":15}})
+        self.assertIn("set move_to exactly to the approved destination",result)
+        self.assertNotIn("no trusted route authorization",result)
+
     def test_budget_is_durable_and_retry_same_input_does_not_dispatch(self):
         with tempfile.TemporaryDirectory() as folder:
             c=FakeBridge(folder)

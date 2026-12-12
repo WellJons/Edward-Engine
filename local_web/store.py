@@ -125,7 +125,17 @@ class Store:
             if c.execute("SELECT 1 FROM turns WHERE channel=? AND status IN ('queued','running')",(ch,)).fetchone():
                 raise Conflict("Предыдущий ход ещё не завершён")
             if command is not None:self._require_world_boundary(c)
-            elif ch=="chronicles" and self._native_enabled(c) and text.casefold()=="продолжай":
+            elif ch=="chronicles" and self._native_enabled(c):
+                from local_web.story_routes import requested_destination,resolve
+                if requested_destination(text) is not None:
+                    if not c.execute("SELECT 1 FROM settings WHERE key='astra_story_play' AND value='1'").fetchone():
+                        raise Conflict("Маршруты доступны в режиме истории Astra")
+                    from local_web.archive_storage import unpack
+                    last=c.execute("SELECT private_json,bundle_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+                    base=unpack(c,last["private_json"],last["bundle_digest"])["pair"] if last else None
+                    try:resolve(base,text)
+                    except ValueError as exc:raise Conflict(str(exc)) from exc
+            if command is None and ch=="chronicles" and self._native_enabled(c) and text.casefold()=="продолжай":
                 raise Conflict("Команда «Продолжай» не является действием Эда; используйте автономный режим")
             stamp=now()
             cur=c.execute("INSERT INTO turns(channel,request_id,user_text,status,created_at,updated_at) VALUES(?,?,?,'queued',?,?)",
@@ -136,6 +146,15 @@ class Store:
                 c.execute("INSERT INTO native_requests VALUES(?,?,?)",(request_id,head["pair_digest"] if head else None,world["digest"] if world else None))
                 if command is not None:c.execute("INSERT INTO native_world_commands VALUES(?,?)",(request_id,command))
             return dict(c.execute("SELECT * FROM turns WHERE id=?",(cur.lastrowid,)).fetchone())
+    def story_routes(self):
+        from local_web.story_routes import choices
+        with self.db() as c:
+            if not self._native_enabled(c) or not c.execute("SELECT 1 FROM settings WHERE key='astra_story_play' AND value='1'").fetchone():
+                return []
+            from local_web.archive_storage import unpack
+            last=c.execute("SELECT private_json,bundle_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
+            return choices(unpack(c,last["private_json"],last["bundle_digest"])["pair"]) if last else []
+
     def page(self,ch,before=None,limit=40,*,include_world=False,known_world=None):
         channel(ch)
         if type(limit) is not int or not 1<=limit<=100 or (before is not None and (type(before) is not int or before<1)):

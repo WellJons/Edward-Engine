@@ -10,8 +10,12 @@ def main():
     p.add_argument("--input",required=True,type=Path);p.add_argument("--out",required=True,type=Path)
     a=p.parse_args()
     request=json.loads(a.input.read_text(encoding="utf-8"))
-    if set(request)-{"preparation","astra_bridge","astra_request"}!={"action","base","model","embedding_model"}:raise ValueError("Invalid local proposal input")
+    if set(request)-{"preparation","astra_bridge","astra_request","destination"}!={"action","base","model","embedding_model"}:raise ValueError("Invalid local proposal input")
     if ("astra_bridge" in request)!=("astra_request" in request):raise ValueError("Incomplete Astra request")
+    if "destination" in request:
+        from local_web.story_routes import resolve
+        if request["action"] is None or not request.get("astra_bridge") or resolve(request["base"],request["action"])["id"]!=request["destination"]:
+            raise ValueError("Expected exact explicit Astra route selection")
     if request["action"] is None:
         try:
             if request.get("astra_bridge"):
@@ -24,7 +28,7 @@ def main():
             # Never include private actor names, agenda details or prompts.
             write_new(a.out,{"proposal_blocked":exc.code});return
     else:
-        try:result=propose(request["action"],base=request["base"],model_name=request["model"],embedding_model=request["embedding_model"],preparation=request.get("preparation"),**({"astra_bridge":request["astra_bridge"],"astra_request":request["astra_request"]} if "astra_bridge" in request else {}))
+        try:result=propose(request["action"],base=request["base"],model_name=request["model"],embedding_model=request["embedding_model"],preparation=request.get("preparation"),destination=request.get("destination"),**({"astra_bridge":request["astra_bridge"],"astra_request":request["astra_request"]} if "astra_bridge" in request else {}))
         except NativeProposalRejected as exc:
             write_new(a.out,{"proposal_rejected":exc.code});return
     if request.get("preparation") is not None:
