@@ -79,6 +79,9 @@ Keep the foreground result proportional to the event: short for routine, several
             "This is an NPC turn. Resolve the NPC's chosen action and preserve their own spoken words. Do not speak or choose a voluntary defense for Ed.")
         result+=("\nNPC RESOLUTION: the acting NPC, not the player, initiates this action. "
                  "Use that actor's actual capability and current local scene, not Ed's inventory as their equipment. "
+                 "If this chosen NPC action actually addresses another present NPC by name or role, "
+                 "set npcs_addressed to that exact roster identity. Do not mark an uninvolved bystander, "
+                 "infer an address from co-location, or invent an NPC reply. "
                  "Resolve contact or obstruction when established. If the player has a meaningful opportunity to respond, "
                  "show the imminent threat and stop before choosing that response. "
                  "Distinguish an attempted strike from a landed one. The NPC may act against Ed without his permission; "
