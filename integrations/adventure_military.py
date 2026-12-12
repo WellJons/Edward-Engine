@@ -198,21 +198,11 @@ def stage_aftermath_report(base,*,receipt_hash,sender,recipient,authorized_sende
         close(session)
 
 
-def stage_readiness(base, *, source_id, source_hash, formation, faction,
-                    recovered, care_spent, supply_asset, replenished, morale,
-                    reviewer, scope, factory=None):
-    """Reviewed recovery, local resupply and collective morale on a native fork.
-
-    No inferred recovery rate, recruitment, resurrection, automatic orders
-    or global knowledge. Morale is a reviewed collective condition, not
-    the emotion of each named NPC. The source must establish local delivery,
-    actual completed treatment and the observed morale change as applicable.
-    """
+def apply_readiness(world,res,*,source_id,source_hash,formation,faction,
+                    recovered,care_spent,supply_asset,replenished,morale,reviewer,scope,log=None):
+    """Apply the original reviewed recovery and supply accounting to the live fork."""
     import json
     from concordia.contrib.components.game_master.stock_flow_ledger import Recipe
-    from integrations.adventure_turn_review import model_profile
-    from scripts.native_session_rehearsal import snapshot,close,factory as fixture_factory
-
     def quantities(value, keys):
         return (isinstance(value,dict) and not set(value)-set(keys)
                 and all(type(v) is int and 1<=v<=10**9 for v in value.values()))
@@ -231,9 +221,8 @@ def stage_readiness(base, *, source_id, source_hash, formation, faction,
         or (replenished and (not isinstance(supply_asset,str) or not _ID.fullmatch(supply_asset)))
         or (not replenished and supply_asset is not None)):
         raise ValueError("Explicit reviewed readiness effects required")
-    p,log=native_journal(base)
-    if model_profile(p)!={"mode":"fixture"}:
-        raise ValueError("Only fixture world forks are qualified")
+    w=world
+    if log is None:log=w.get_narrative_log()
     sources=[_entry(e) for e in log if e["id"]==source_id]
     if (len(sources)!=1 or digest(sources[0])!=source_hash
         or sources[0]["kind"] not in ("scene_resolution","npc_resolution","offscreen_resolution")):
@@ -246,82 +235,104 @@ def stage_readiness(base, *, source_id, source_hash, formation, faction,
     key="edward.military.readiness."+suffix
     reason="military-readiness:"+suffix
     state_key="edward.military.condition."+formation
+    with w.lock:
+        facts=w.to_dict()["world_facts"]
+        fac=w.story.factions.get(faction)
+        if (source["tick"]!=w.tick or source["clock"]!=w.format_clock()
+            or not w.get_location(loc) or loc.startswith("edward_transit_")
+            or fac is None or asset not in fac.assets
+            or facts.get("edward.military.formation."+formation)!=faction+":"+loc
+            or holder not in res.ledger.holders()):
+            raise ValueError("Established formation at exact consequence boundary required")
+        if (key in facts or "edward.military.aftermath."+suffix in facts
+            or any(f.reason==reason for f in res.ledger.flows())):
+            raise ValueError("Formation consequence already accounted for")
+        previous=json.loads(facts[state_key]) if state_key in facts else None
+        before={k:res.ledger.stock(holder,"personnel_"+k) for k in _STATES}
+        if any(v<0 or int(v)!=v for v in before.values()):
+            raise ValueError("Aggregate personnel must be whole individuals")
+        if recovered:
+            prior=[]
+            for e in log:
+                if e["kind"]!="military_review":
+                    continue
+                r=json.loads(e["text"])
+                if r["formation"]!=formation or r["faction"]!=faction:
+                    continue
+                rk="edward.military.aftermath."+digest({"source":r["source_id"],"formation":formation})
+                if facts.get(rk)==digest(r) and r["after"]["wounded"]>r["before"]["wounded"]:
+                    prior.append(r["minute"])
+            if (not prior or max(prior)>=w.clock_minutes
+                or (previous and previous["minute"]>=w.clock_minutes)
+                or recovered>before["wounded"]):
+                raise ValueError("Recovery requires elapsed time and retained casualty evidence")
+        if replenished:
+            depot="site:"+loc+":"+supply_asset
+            if (supply_asset==asset or supply_asset not in fac.assets
+                or depot not in res.ledger.holders()
+                or any(res.ledger.stock(depot,k)<v for k,v in replenished.items())):
+                raise ValueError("Established local faction depot with available supplies required")
+        if any(res.ledger.stock(holder,k)+replenished.get(k,0)<v
+               for k,v in care_spent.items()):
+            raise ValueError("Insufficient supplies for reviewed care")
+        supplies_before={k:res.ledger.stock(holder,k) for k in _SUPPLIES}
+        for k,v in sorted(replenished.items()):
+            depot_before=res.ledger.stock(depot,k)
+            res.apply_resolved({"kind":"transfer","source":depot,"target":holder,
+                "resource":k,"amount":v,"evidence":reason})
+            if res.ledger.stock(depot,k)!=depot_before-v:
+                raise RuntimeError("Unexpected depot transfer; discard fork")
+        if recovered:
+            recipe=Recipe("reviewed_formation_recovery",
+                inputs={"personnel_wounded":recovered,**care_spent},
+                outputs={"personnel_fit":recovered})
+            if res.apply_resolved({"kind":"produce","holder":holder,"recipe":recipe,
+                "batches":1,"evidence":reason})!=1:
+                raise RuntimeError("Unexpected recovery recipe; discard fork")
+        after={k:res.ledger.stock(holder,"personnel_"+k) for k in _STATES}
+        expected=before|{"fit":before["fit"]+recovered,"wounded":before["wounded"]-recovered}
+        if (after!=expected or not res.ledger.is_conserved()
+            or any(res.ledger.stock(holder,k)!=supplies_before[k]+replenished.get(k,0)-care_spent.get(k,0)
+                   for k in _SUPPLIES)):
+            raise RuntimeError("Unexpected readiness balances; discard fork")
+        condition=morale if morale is not None else (previous["morale"] if previous else None)
+        receipt={"source_id":source_id,"source_hash":source_hash,"formation":formation,
+            "faction":faction,"location":loc,"minute":w.clock_minutes,
+            "before":before,"after":after,"care_spent":copy.deepcopy(care_spent),
+            "replenished":copy.deepcopy(replenished),"supply_asset":supply_asset,
+            "morale_before":previous["morale"] if previous else None,"morale_after":condition,
+            "reviewer":reviewer,"receipt":reason}
+        w.set_world_fact(key,digest(receipt))
+        w.set_world_fact(state_key,json.dumps({"minute":w.clock_minutes,"morale":condition,
+            "receipt_hash":digest(receipt)},sort_keys=True))
+        w.append_narrative_entry(kind="military_readiness_review",actor=formation,
+            text=json.dumps(receipt,sort_keys=True,ensure_ascii=False),location_id=loc)
+    return receipt
+
+
+def stage_readiness(base, *, source_id, source_hash, formation, faction,
+                    recovered, care_spent, supply_asset, replenished, morale,
+                    reviewer, scope, factory=None):
+    """Reviewed recovery, local resupply and collective morale on a native fork.
+
+    No inferred recovery rate, recruitment, resurrection, automatic orders
+    or global knowledge. Morale is a reviewed collective condition, not
+    the emotion of each named NPC. The source must establish local delivery,
+    actual completed treatment and the observed morale change as applicable.
+    """
+    from integrations.adventure_turn_review import model_profile
+    from scripts.native_session_rehearsal import snapshot,close,factory as fixture_factory
+
+    p,log=native_journal(base)
+    if scope!="synthetic" or model_profile(p)!={"mode":"fixture"}:
+        raise ValueError("Only fixture world forks are qualified")
     session=restore(copy.deepcopy(base),factory=factory or (lambda:fixture_factory([])),scope=scope)
     try:
         sim,res,_,_,_=session
-        w=sim.ledger
-        with w.lock:
-            facts=w.to_dict()["world_facts"]
-            fac=w.story.factions.get(faction)
-            if (source["tick"]!=w.tick or source["clock"]!=w.format_clock()
-                or not w.get_location(loc) or loc.startswith("edward_transit_")
-                or fac is None or asset not in fac.assets
-                or facts.get("edward.military.formation."+formation)!=faction+":"+loc
-                or holder not in res.ledger.holders()):
-                raise ValueError("Established formation at exact consequence boundary required")
-            if (key in facts or "edward.military.aftermath."+suffix in facts
-                or any(f.reason==reason for f in res.ledger.flows())):
-                raise ValueError("Formation consequence already accounted for")
-            previous=json.loads(facts[state_key]) if state_key in facts else None
-            before={k:res.ledger.stock(holder,"personnel_"+k) for k in _STATES}
-            if any(v<0 or int(v)!=v for v in before.values()):
-                raise ValueError("Aggregate personnel must be whole individuals")
-            if recovered:
-                prior=[]
-                for e in log:
-                    if e["kind"]!="military_review":
-                        continue
-                    r=json.loads(e["text"])
-                    if r["formation"]!=formation or r["faction"]!=faction:
-                        continue
-                    rk="edward.military.aftermath."+digest({"source":r["source_id"],"formation":formation})
-                    if facts.get(rk)==digest(r) and r["after"]["wounded"]>r["before"]["wounded"]:
-                        prior.append(r["minute"])
-                if (not prior or max(prior)>=w.clock_minutes
-                    or (previous and previous["minute"]>=w.clock_minutes)
-                    or recovered>before["wounded"]):
-                    raise ValueError("Recovery requires elapsed time and retained casualty evidence")
-            if replenished:
-                depot="site:"+loc+":"+supply_asset
-                if (supply_asset==asset or supply_asset not in fac.assets
-                    or depot not in res.ledger.holders()
-                    or any(res.ledger.stock(depot,k)<v for k,v in replenished.items())):
-                    raise ValueError("Established local faction depot with available supplies required")
-            if any(res.ledger.stock(holder,k)+replenished.get(k,0)<v
-                   for k,v in care_spent.items()):
-                raise ValueError("Insufficient supplies for reviewed care")
-            supplies_before={k:res.ledger.stock(holder,k) for k in _SUPPLIES}
-            for k,v in sorted(replenished.items()):
-                depot_before=res.ledger.stock(depot,k)
-                res.apply_resolved({"kind":"transfer","source":depot,"target":holder,
-                    "resource":k,"amount":v,"evidence":reason})
-                if res.ledger.stock(depot,k)!=depot_before-v:
-                    raise RuntimeError("Unexpected depot transfer; discard fork")
-            if recovered:
-                recipe=Recipe("reviewed_formation_recovery",
-                    inputs={"personnel_wounded":recovered,**care_spent},
-                    outputs={"personnel_fit":recovered})
-                if res.apply_resolved({"kind":"produce","holder":holder,"recipe":recipe,
-                    "batches":1,"evidence":reason})!=1:
-                    raise RuntimeError("Unexpected recovery recipe; discard fork")
-            after={k:res.ledger.stock(holder,"personnel_"+k) for k in _STATES}
-            expected=before|{"fit":before["fit"]+recovered,"wounded":before["wounded"]-recovered}
-            if (after!=expected or not res.ledger.is_conserved()
-                or any(res.ledger.stock(holder,k)!=supplies_before[k]+replenished.get(k,0)-care_spent.get(k,0)
-                       for k in _SUPPLIES)):
-                raise RuntimeError("Unexpected readiness balances; discard fork")
-            condition=morale if morale is not None else (previous["morale"] if previous else None)
-            receipt={"source_id":source_id,"source_hash":source_hash,"formation":formation,
-                "faction":faction,"location":loc,"minute":w.clock_minutes,
-                "before":before,"after":after,"care_spent":copy.deepcopy(care_spent),
-                "replenished":copy.deepcopy(replenished),"supply_asset":supply_asset,
-                "morale_before":previous["morale"] if previous else None,"morale_after":condition,
-                "reviewer":reviewer,"receipt":reason}
-            w.set_world_fact(key,digest(receipt))
-            w.set_world_fact(state_key,json.dumps({"minute":w.clock_minutes,"morale":condition,
-                "receipt_hash":digest(receipt)},sort_keys=True))
-            w.append_narrative_entry(kind="military_readiness_review",actor=formation,
-                text=json.dumps(receipt,sort_keys=True,ensure_ascii=False),location_id=loc)
+        receipt=apply_readiness(sim.ledger,res,source_id=source_id,source_hash=source_hash,
+            formation=formation,faction=faction,recovered=recovered,care_spent=care_spent,
+            supply_asset=supply_asset,replenished=replenished,morale=morale,
+            reviewer=reviewer,scope=scope,log=log)
         return _seal({"scope":scope,"base":base["sha256"],"world":snapshot(session),
             "receipt":receipt,"status":"candidate_needs_director_review","publication_allowed":False})
     finally:
