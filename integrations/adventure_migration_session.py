@@ -42,7 +42,7 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
         raise ValueError("Explicit offline fixture and human reader required")
     p=plan["packet"]
     if plan!=prepare_plan(capture,identities,geography,routes,physical,
-            placements=p["placements"],reviewer=p["reviewer"],notion_profiles=notion_profiles):
+            placements=p["placements"],reviewer=p["reviewer"],notion_profiles=notion_profiles,player_physical=p.get("player_physical")):
         raise ValueError("Exact integrated plan required")
     q=resume["packet"]
     if resume!=review_resume(plan,observation=q["observation"],inventory=q["inventory"],
