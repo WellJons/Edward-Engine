@@ -103,3 +103,20 @@ class ChroniclesPreviewTests(unittest.TestCase):
         self.assertEqual(restored_addressed_actor("Эд переводит взгляд на пожилого командира.",actors,{"elder","younger"}),"elder")
         self.assertIsNone(restored_addressed_actor("Эд смотрит на командира.",actors,{"elder","younger"}))
         self.assertIsNone(restored_addressed_actor("Эд смотрит на пожилого командира.",actors,{"younger"}))
+
+
+    def test_explicit_introduction_learns_name_not_narrator_prefix(self):
+        from integrations.canon_migration_perception import discover_local_names,local_known_name_policy
+        actor={"actor":"elder","native_name":"Aldric North","source_name":"Альдрик Норт","name_known":False,"public_label":"Пожилой командир","access":"same_room","comprehension":"direct","translation_sources":[]}
+        policy={"review":{"packet":{"actors":[actor]}},"hidden":[actor]}
+        e={"id":1,"kind":"npc_resolution","actor":"Aldric North","text":"Альдрик Норт кивнул."}
+        d={"id":1,"channel":"direct","text":"Альдрик Норт кивнул."}
+        self.assertEqual(discover_local_names(policy,[e],[d]),[])
+        e["text"]="— Меня зовут Альдрик Норт."
+        d["text"]=e["text"]
+        self.assertEqual(discover_local_names(policy,[e],[d]),["elder"])
+        effective=local_known_name_policy(policy,["elder"])
+        self.assertEqual(effective["review"]["packet"]["actors"][0]["public_label"],"Альдрик Норт")
+        self.assertEqual(effective["hidden"],[])
+        self.assertFalse(actor["name_known"])
+        self.assertEqual(discover_local_names(policy,[e],[d|{"channel":"untranslated"}]),[])
