@@ -13,6 +13,11 @@ FREE_ACTION="Эд направляет учебный импульс в Меру
 ATTACK="Учебный импульс"
 DEFENSE="Учебный барьер"
 DODGE="Учебное уклонение"
+COUNTER="Ответный учебный импульс"
+PLAYER_WARD="Учебная защита Эда"
+COUNTER_SOURCE="fixture:visible-training-counter"
+DEFEND_ACTION="Эд ставит учебный барьер"
+DECLINE_ACTION="Эд не защищается от учебного импульса"
 SOURCE="fixture:visible-training-exchange"
 REFLEX="integration-test-training-ward"
 DODGE_REFLEX="integration-test-training-dodge"
@@ -37,7 +42,11 @@ def extend_profiles(profiles,player):
     profiles[player]["abilities"][ATTACK]={"status":"established","source":SOURCE,
         "limits":"Безопасный видимый учебный магический импульс, только в тренировке с Mera или Tarin.",
         "cost":{"mana":2}}
+    profiles[player]["abilities"][PLAYER_WARD]={"status":"established","source":COUNTER_SOURCE,
+        "limits":"Защита от видимого ответного учебного импульса.","cost":{"mana":1}}
     profiles["Mera"]={"holder":"body:mera","abilities":{
+        COUNTER:{"status":"established","source":COUNTER_SOURCE,
+            "limits":"Безвредный видимый ответный импульс в учебном спарринге.","cost":{"mana":1}},
         DEFENSE:{"status":"established","source":SOURCE,
             "limits":"Короткий учебный барьер против видимого учебного импульса.",
             "cost":{"mana":1}}},
@@ -193,3 +202,91 @@ def resolve_training(session,action):
     if result["result"]!="unavailable":
         result["player_mana"]=resources.ledger.stock("body:player","mana")
     return result
+
+
+def _normalized(action):
+    return " ".join(action.strip().casefold().split()).removesuffix(".")
+
+def pending_counter(packet):
+    """Derive a pending player response from existing physical attempts.
+
+    No second turn state or queue. Ignore other specialist exchanges.
+    Only a live, same-minute authored counter is an actionable boundary.
+    """
+    physical=packet.get("physical") or {}
+    answered={r["incoming"] for r in physical.get("reactions",[])}
+    candidates=[a for a in physical.get("attempts",[])
+        if a["evidence"]==COUNTER_SOURCE and a["ability"]==COUNTER
+        and a["controller"]=="world" and a["target"]==packet["player"]
+        and a["minute"]==packet["minute"] and a["id"] not in answered]
+    return candidates[0] if candidates else None
+
+def response_choice(action):
+    if not isinstance(action,str):return None
+    normalized=_normalized(action)
+    if normalized in (DEFEND_ACTION.casefold(),"Ставлю учебный барьер".casefold()):
+        return "ward"
+    if normalized in (DECLINE_ACTION.casefold(),"Не защищаюсь от учебного импульса".casefold()):
+        return "decline"
+    return None
+
+RESPONSE_HINT="Мера уже начала ответный учебный импульс. Можно написать «"+DEFEND_ACTION+"» или «"+DECLINE_ACTION+"»."
+
+def counter_opportunity(session,action,prior_result):
+    """A real NPC choice after the explicitly selected free practice attack.
+
+    Called after normal native scene resolution, immediately before saving.
+    The actual actor may decline. An incoming attempt spends their own stock
+    once and stops at the current native minute; do not advance time again.
+    """
+    if _normalized(action)!=FREE_ACTION.casefold() or not prior_result or prior_result["result"]=="unavailable":
+        return False
+    from integrations.adventure_physical import (deceased,propose_npc_physical_attempt,
+        execute_npc_physical_proposal)
+    sim,_,routes,_,_=session
+    w=sim.ledger;bound=routes.physical;player=w.player_name
+    npc=w.get_npc("Mera")
+    if (npc is None or npc.tier.value!="hot" or npc.location_id!=w.player_location_id
+        or deceased(w,player) or deceased(w,"Mera")
+        or bound._profiles.get("Mera",{}).get("abilities",{}).get(COUNTER,{}).get("source")!=COUNTER_SOURCE
+        or bound._profiles.get(player,{}).get("abilities",{}).get(PLAYER_WARD,{}).get("source")!=COUNTER_SOURCE
+        or bound.eligibility("Mera",COUNTER,"world")["status"]!="eligible"):
+        return False
+    ident="integration-test-counter-"+digest({"minute":w.clock_minutes,"step":sim.player_steps_completed,
+        "actor":"Mera","target":player})[:20]
+    proposal=propose_npc_physical_attempt(sim,id=ident,actor="Mera",target=player,
+        allowed=[COUNTER],scope="synthetic")
+    attempt=execute_npc_physical_proposal(bound,proposal,id=ident,evidence=COUNTER_SOURCE)
+    if attempt is None:return False
+    w.append_narrative_entry(kind="npc_resolution",actor="Mera",location_id=attempt.place,
+        text="Мера вскинула ладонь. К Эду уже летит ответный учебный импульс.\n\n"+RESPONSE_HINT)
+    return True
+
+def resolve_counter(session,action):
+    """Consume only the player's explicit decision at the stopped boundary."""
+    from integrations.adventure_physical import InteractionRule
+    sim,_,routes,_,_=session
+    w=sim.ledger;bound=routes.physical
+    pending=pending_counter({"physical":bound.snapshot(),"player":w.player_name,"minute":w.clock_minutes})
+    if pending is None:return None
+    choice=response_choice(action)
+    if choice is None:raise ValueError(RESPONSE_HINT)
+    incoming=pending["id"];player=w.player_name
+    ability=PLAYER_WARD if choice=="ward" and bound.eligibility(player,PLAYER_WARD,"player")["status"]=="eligible" else None
+    # Failed explicit ward attempt is not a successful defense. The authored
+    # pulse is harmless; no inference that this applies to a lethal attack.
+    ident="integration-test-response-"+digest({"incoming":incoming,"action":action})[:20]
+    bound.authorize_player_response(incoming=incoming,id=ident,ability=ability,action=action)
+    response=bound.respond(incoming=incoming,id=ident,actor=player,ability=ability,
+        controller="player",action=action,cue="Видимый ответный учебный импульс.",evidence=COUNTER_SOURCE)
+    result="blocked" if response.ability else "contact"
+    law=InteractionRule("integration-test-counter-"+result,pending["actor"],COUNTER,
+        player,response.ability,("training_counter",),result,COUNTER_SOURCE)
+    bound.resolve_interaction(incoming,rules=[law],facts={"training_counter":COUNTER_SOURCE},evidence=COUNTER_SOURCE)
+    for viewer in (player,pending["actor"]):
+        bound.publish_recognized_outcome(sim,incoming=incoming,viewer=viewer,evidence=COUNTER_SOURCE,scope="synthetic")
+    visible=("Учебный барьер Эда остановил ответный импульс." if response.ability else
+        "Эд не смог поднять учебный барьер. Безвредный импульс коснулся одежды и рассеялся." if choice=="ward" else
+        "Эд не стал защищаться. Безвредный импульс коснулся одежды и рассеялся.")
+    return {"result":result,"visible":visible,"target":player,
+        "player_mana":bound.resources.ledger.stock("body:player","mana")}
