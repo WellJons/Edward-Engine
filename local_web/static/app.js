@@ -47,7 +47,8 @@ function state(){
   if(channel==="chronicles"){
     $("heading").textContent="Летопись";
     $("notice").textContent=status?.director?.mode==="native_rehearsal"?
-      "Репетиция Concordia / Talemate · сохранено ходов: "+status.director.revision+(status.director.quality_required?" · строгий контроль качества. Не канон.":" · тестовая история. Не канон."):
+      (status.director.restored_local?"Хроники Эдварда · восстановленная сцена · сохранено ходов: "+status.director.revision+" · локальная копия канона.":
+      "Репетиция Concordia / Talemate · сохранено ходов: "+status.director.revision+(status.director.quality_required?" · строгий контроль качества. Не канон.":" · тестовая история. Не канон.")):
       "Режиссёрский контур пока не подключён. Действия сохраняются в очереди; канон не меняется.";
     $("text").placeholder="Что делает или говорит Эдвард?";
   }else{
@@ -95,7 +96,7 @@ function storyProse(text){
 function bubble(role,text,time,revision=null){
   const node=el("div","entry "+role);
   node.append(el("span","meta",role==="user"?"Ты · "+time:
-    (channel==="chronicles"?(revision?"Тестовая сцена · ход "+revision:"Черновик режиссёра · не канон"):status?.provider?.kind==="astra"?"Astra · песочница":"Локальная модель")+" · "+time));
+    (channel==="chronicles"?(revision?(status?.director?.restored_local?"Хроники · ход ":"Тестовая сцена · ход ")+revision:"Черновик режиссёра · не канон"):status?.provider?.kind==="astra"?"Astra · песочница":"Локальная модель")+" · "+time));
   node.append(role==="assistant"&&channel==="chronicles"?storyProse(text):el("div","bubble",text));return node;
 }
 function render(){
@@ -337,7 +338,7 @@ function updateInspector(){
   $("provider-state").textContent=p?.kind==="astra"?
     (["ready","connected"].includes(p.connection)?(p.busy?"Astra генерирует":"Мост на связи"):p.connection==="busy"?"Ожидание результата":p.connection==="stale"?"Нет свежего сигнала":"Мост не отвечает"):
     p?.configured?"Настроен · тестовый режим":"Ожидание подключения";
-  $("provider-detail").textContent=native?"Astra для симуляции и рассказчика. Тестовая летопись; изоляция NPC не подтверждена.":p?.kind==="astra"?
+  $("provider-detail").textContent=native?(status?.director?.restored_local?"Astra — единый режиссёр восстановленной истории. Notion, Concordia и Talemate; общий контекст.":"Astra для симуляции и рассказчика. Тестовая летопись; изоляция NPC не подтверждена."):p?.kind==="astra"?
     "Общий контекст Astra. Только тестовые запросы; изоляция NPC не подтверждена.":
     p?.configured?"Контекст ограничен; полная история хранится отдельно.":"Основная летопись не отправляется провайдеру.";
   for(const [id,key] of [["stat-turns","turns"],["stat-replies","replies"],["stat-bookmarks","bookmarks"],["stat-chars","chars"]])
