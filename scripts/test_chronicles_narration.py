@@ -11,7 +11,7 @@ from providers.astra.client import AstraClient,ProviderPending
 from scripts.native_turn import write_new
 from integrations.canon_migration_perception import checked_public_text
 
-def prompt_from_preview(preview,player_source,action):
+def prompt_from_preview(preview,player_source,action,visible_context=None):
     p=preview["plan"]["packet"]
     b=preview["encounter_binding"]["packet"]
     s=player_source["packet"]
@@ -31,13 +31,22 @@ def prompt_from_preview(preview,player_source,action):
             "понимание_речи":r["comprehension"]} for r in b["review"]["packet"]["actors"]
             if r["access"] in ("same_room","adjacent_visible")],
         "намерение_Эда":action}
-    return """Продолжи интерактивную сцену Хроник Эдварда с указанного момента. Ты невидимый рассказчик. Игрок управляет добровольными решениями и словами Эда. Все остальные персонажи самостоятельны. Пиши по-русски, живой сценой, с отдельными абзацами для реплик и действий. Не повторяй анкету персонажей, не перечисляй варианты действий. Дай персонажам реагировать естественно, с разными мнениями и эмоциями. Учитывай травмы Эда, не исцеляй его и не придумывай неизвестный инвентарь, новые силы или результаты боя. Не раскрывай неизвестные имена и тайны. Не выдавай собственные догадки о прошлом за канон. Ирса переводит; Вельдора не говорит человеческим голосом. Не отвечай за Эда, не перескакивай через существенные решения. Это черновик одной сцены, без изменения сохранения. Выведи только повествование, без отчёта, JSON и пояснений.
+    if visible_context is not None:
+        if (not isinstance(visible_context,dict) or set(visible_context)!={"source_scene","source_id","visible_canon"}
+            or visible_context["source_scene"]!=p["boundary"]["source_scene"]
+            or visible_context["source_id"]!=p["boundary"]["source_id"]
+            or not isinstance(visible_context["visible_canon"],str)
+            or not 1<=len(visible_context["visible_canon"])<=24000):
+            raise ValueError("Visible context must belong to this exact scene")
+        visible["проверенный_видимый_канон"]=visible_context["visible_canon"]
+    return """Продолжи интерактивную сцену Хроник Эдварда с указанного момента. Ты невидимый рассказчик. Игрок управляет добровольными решениями и словами Эда. Все остальные персонажи самостоятельны. Пиши по-русски, живой сценой, с отдельными абзацами для реплик и действий. Не повторяй анкету персонажей, не перечисляй варианты действий. Сохраняй пол, природу, размеры, положение в пространстве и доступные языки каждого участника. Передавай чужую непонятную речь через установленный канал перевода. Не додумывай неизвестные внутренние мотивы как факты. Показывай конкретное действие, а не украшай каждую фразу сравнением. Если Эд потерял сознание, не приписывай ему наблюдения, мысли, ощущения или решения; при необходимости явно отдели краткий внешний кадр действий окружающих от восприятия героя. Дай персонажам реагировать естественно, с разными мнениями и эмоциями. Учитывай травмы Эда, не исцеляй его и не придумывай неизвестный инвентарь, новые силы или результаты боя. Не раскрывай неизвестные имена и тайны. Не выдавай собственные догадки о прошлом за канон. Ирса переводит; Вельдора не говорит человеческим голосом. Не отвечай за Эда, не перескакивай через существенные решения. Это черновик одной сцены, без изменения сохранения. Выведи только повествование, без отчёта, JSON и пояснений.
 """ + json.dumps(visible,ensure_ascii=False)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preview",type=Path,required=True)
     parser.add_argument("--player-source",type=Path,required=True)
+    parser.add_argument("--visible-context",type=Path,help="Explicitly reviewed player-visible scene context, no private NPC material")
     parser.add_argument("--bridge",type=Path,required=True)
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--allow-shared-narrator",action="store_true")
@@ -54,7 +63,8 @@ def main():
     print("Astra bridge:",health["status"],flush=True)
     if health["status"]!="connected":raise SystemExit("Open Astra and activate the existing bridge plugin.")
     action=input("Эд: ")
-    prompt=prompt_from_preview(preview,player,action)
+    context=json.loads(a.visible_context.read_text(encoding="utf-8-sig")) if a.visible_context else None
+    prompt=prompt_from_preview(preview,player,action,context)
     ident="resume294-"+digest([preview["plan"]["hash"],prompt])[:40]
     print("Astra request:",ident,flush=True)
     client.submit(ident,prompt,scope="story-visible")
