@@ -20,7 +20,7 @@ def _cast_key(receipt):
                       "name":receipt["name"].casefold()})
 
 
-def capture_resolved(sim, *, actor, after_id, scope):
+def capture_resolved(sim, *, actor, after_id, scope, optional=False):
     """Called after native NPC resolution and before snapshot, on a fork."""
     from examples.adventure.adventure_prefab import AdventureSimulation
     if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
@@ -33,11 +33,13 @@ def capture_resolved(sim, *, actor, after_id, scope):
         if not requested:
             return []
         if not isinstance(requested,list) or len(requested)>3:
+            if optional:return []
             raise ValueError("More than three native cast requests; discard branch")
         sources=[_entry(e) for e in w.get_narrative_log()
                  if e["id"]>after_id and e["actor"]==actor
                  and e["kind"] in ("npc_resolution","offscreen_resolution","scene_resolution")]
         if len(sources)!=1:
+            if optional:return []
             raise ValueError("No unique actual native consequence for new casting")
         source=sources[0]
         if actor==w.player_name:
@@ -48,6 +50,7 @@ def capture_resolved(sim, *, actor, after_id, scope):
         records=[]
         for req in requested:
             if not isinstance(req,dict):
+                if optional:continue
                 raise ValueError("Native casting request is not a map")
             name=req.get("name")
             loc=req.get("location_id",source["location_id"])
@@ -56,6 +59,7 @@ def capture_resolved(sim, *, actor, after_id, scope):
                 or name.casefold() in existing or name.casefold() in seen
                 or not isinstance(loc,str) or loc!=source["location_id"]
                 or w.get_location(loc) is None):
+                if optional:continue
                 raise ValueError("Unestablished new NPC identity or origin")
             seen.add(name.casefold())
             receipt={"name":name,"source_id":source["id"],
@@ -64,6 +68,7 @@ def capture_resolved(sim, *, actor, after_id, scope):
                 "status":"pending_independent_npc_generation"}
             key=_cast_key(receipt)
             if key in facts:
+                if optional:continue
                 raise ValueError("Casting request already persisted")
             records.append(receipt)
         for receipt in records:
@@ -136,7 +141,8 @@ def complete_new_cast(sim,*,model,after_id,scope):
     w=sim.ledger
     log=w.get_narrative_log()
     if not any(e["id"]>after_id and e["kind"]==KIND for e in log):return None
-    offers=[r for r in pending(w,scope=scope) if r["source_id"]>after_id]
+    try:offers=[r for r in pending(w,scope=scope) if r["source_id"]>after_id]
+    except ValueError:return None  # optional creation must not block an ordinary resolved scene
     if not offers:return None
     offer=offers[0]
     source=next(_entry(e) for e in log if e["id"]==offer["source_id"])
