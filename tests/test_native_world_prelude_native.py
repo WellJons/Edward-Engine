@@ -122,7 +122,7 @@ class NativeReviewedWorldPreludeTests(unittest.TestCase):
                 if "Available local opportunities:" in prompt and "diagnostic_clash" in prompt:
                     return self.choice
                 return super().sample_text(prompt,**kwargs)
-        model=ChoiceModel();session=initial([],model=model);fresh=None
+        model=ChoiceModel();session=initial([],model=model,diplomacy_fixture=True);fresh=None;arrived=None
         try:
             sim,res,routes,_,_=session;w=sim.ledger
             routes.set_open("watch_house","storehouse",False)
@@ -140,6 +140,7 @@ class NativeReviewedWorldPreludeTests(unittest.TestCase):
                 holder="site:"+loc+":"+asset
                 res.ledger.deposit(holder,"personnel_fit",20)
                 res.ledger.deposit(holder,"equipment",10)
+                res.ledger.deposit(holder,"food",3)
             w.set_world_fact("edward.military.commander.river_guard","Oren")
             beat=Storylet(id="diagnostic_clash",trigger="warm",once=True,
                 tags=["edward-offscreen","edward-battle"],beat="Choose whether to commit the established local clash.",
@@ -150,12 +151,19 @@ class NativeReviewedWorldPreludeTests(unittest.TestCase):
             self.assertEqual("unresolved",w.to_dict()["world_facts"][key])
             base=snapshot(session);model.choice="EXECUTE diagnostic_clash"
             advance_world_step(sim,actor="Oren",scope="synthetic")
+            from integrations.adventure_emotions import SALIENT_TAG
+            observed=str(sim.observation_queue.get_all().get("Oren",[]))
+            self.assertIn(SALIENT_TAG+" own completed fictional military operation",observed)
+            self.assertIn("river_guard",observed)
+            self.assertNotIn("watch_patrol",observed)
+            self.assertNotIn(SALIENT_TAG+" own completed fictional military operation",
+                str(sim.observation_queue.get_all().get("Tarin",[])))
             saved=snapshot(session)
             self.assertEqual([],stage_autonomous(saved,base=base,scope="synthetic")["packet"]["entries"])
             self.assertEqual("resolved",w.to_dict()["world_facts"][key])
             self.assertEqual(0,sim.player_steps_completed)
             self.assertEqual(2,len([e for e in w.get_narrative_log() if e["kind"]=="military_review"]))
-            fresh=restore(copy.deepcopy(saved),factory=lambda:factory([],model=model),scope="synthetic")
+            fresh=restore(copy.deepcopy(saved),factory=lambda:factory([],model=model,diplomacy_fixture=True),scope="synthetic")
             for side in sides:
                 holder="site:"+loc+":formation_"+side["formation"]
                 stock=fresh[1].ledger
@@ -212,8 +220,38 @@ class NativeReviewedWorldPreludeTests(unittest.TestCase):
             self.assertEqual("rallying",json.loads(fw.to_dict()["world_facts"]["edward.military.condition.river_guard"])["morale"])
             self.assertTrue(stock.is_conserved())
             self.assertEqual(0,fresh[0].player_steps_completed)
+            # Actual withdrawal/redeployment uses the existing native route
+            # and transport holder rather than teleporting the formation.
+            from integrations.adventure_formation_travel import (departure_available,complete_due_offscreen_arrival)
+            destination="storehouse"
+            order={"formation":"river_guard","faction":"ferrymen","destination":destination,"provisions":{"food":2}}
+            self.assertFalse(departure_available(fw,order,actor="Oren",location=loc))
+            fresh[2].set_open(loc,destination,True)
+            self.assertTrue(departure_available(fw,order,actor="Oren",location=loc))
+            move=Storylet(id="diagnostic_clash_depart",trigger="warm",once=True,
+                tags=["edward-offscreen","edward-departure"],beat="Redeploy the formation to the storehouse.",
+                preconditions=[{"npc_present":"Oren"},{"location_is":loc},{"fact_is":[key,"recovered"]}],
+                effects=[{"set_fact":[key,"departed"]},{"edward_departure":order}])
+            fw.story.storylets[move.id]=move
+            model.choice="EXECUTE diagnostic_clash_depart"
+            advance_world_step(fresh[0],actor="Oren",scope="synthetic")
+            self.assertEqual("departed",fw.to_dict()["world_facts"][key])
+            trip=json.loads(fw.to_dict()["world_facts"]["edward.military.travel.river_guard"])
+            self.assertEqual("traveling",trip["status"])
+            self.assertFalse(stock.holdings(holder))
+            self.assertEqual(19,stock.stock("formation-transit:river_guard","personnel_fit"))
+            self.assertEqual(1,stock.stock("formation-transit:river_guard","food"))
+            self.assertFalse(complete_due_offscreen_arrival(fresh))
+            arrived=restore(snapshot(fresh),factory=lambda:factory([],model=model,diplomacy_fixture=True),scope="synthetic")
+            advance_world_step(arrived[0],minutes=trip["due"]-fw.clock_minutes,scope="synthetic")
+            self.assertTrue(complete_due_offscreen_arrival(arrived))
+            self.assertEqual(19,arrived[1].ledger.stock("site:storehouse:formation_river_guard","personnel_fit"))
+            self.assertFalse(arrived[1].ledger.holdings("formation-transit:river_guard"))
+            self.assertTrue(arrived[1].ledger.is_conserved())
+            self.assertEqual(0,arrived[0].player_steps_completed)
 
         finally:
+            if arrived:close(arrived)
             if fresh:close(fresh)
             close(session)
 
