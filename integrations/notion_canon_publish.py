@@ -95,7 +95,7 @@ class CanonSceneTransport:
             raise ArchiveError("Wrong scene data source")
         response=self.http.call("GET","/blocks/"+ident+"/children?page_size=100")
         blocks=response.get("results")
-        if response.get("has_more") or not isinstance(blocks,list) or not blocks or blocks[-1].get("type")!="code":
+        if response.get("has_more") or not isinstance(blocks,list) or not blocks or blocks[-1].get("type")!="code" or any(b.get("has_children") for b in blocks):
             raise ArchiveError("Missing complete scene body")
         envelope=json.loads(plain(blocks[-1]["code"]["rich_text"]))
         expected=scene_payload(envelope,self.source)
@@ -127,7 +127,9 @@ class CanonSceneTransport:
         reciprocal properties, add only the exact committed scene. Large
         one-way relations cannot safely be replaced via the 100-item API.
         """
-        self.read(ident)
+        ident=uuid_id(ident)
+        if self.read(ident)!=envelope:
+            raise ArchiveError("Backlinks belong to a different committed scene")
         reader=NotionCanonReader(self.http,max_relation_pages=32)
         pending=[]
         count=0
