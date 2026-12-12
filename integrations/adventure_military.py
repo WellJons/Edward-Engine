@@ -299,6 +299,133 @@ def stage_readiness(base, *, source_id, source_hash, formation, faction,
         close(session)
 
 
+def commander_opportunities(session,*,selected_actor=None,log=None,facts=None):
+    """Existing delivered-report selection, reusable on the already live fork.
+
+    Does not restore, advance time, call a model or transmit private stock.
+    selected_actor restricts discovery to the native scheduler's own choice.
+    """
+    import json
+    from integrations.adventure_physical import deceased
+    sim,_,_,notice,_=session
+    w=sim.ledger
+    # Cheap absence test before obtaining the retained narrative journal.
+    if selected_actor is not None and selected_actor not in notice._recipient_entities.values():
+        return []
+    with w.lock:
+        if facts is None:facts=w.to_dict()["world_facts"]
+        if not any(k.startswith("edward.military.commander.") for k in facts):
+            return []
+        if log is None:log=w.get_narrative_log()
+        options=[]
+        # Match only actual delivered historical reports to an
+        # established assigned NPC, not globally known journal data.
+        receipts={digest(r):r for e in log if e["kind"]=="military_review"
+            for r in [json.loads(e["text"])]}
+        for recipient,actor in sorted(notice._recipient_entities.items()):
+            if selected_actor is not None and actor!=selected_actor:continue
+            npc=w.get_npc(actor)
+            if (actor==w.player_name or npc is None or deceased(w,actor)
+                or npc.tier.value not in ("hot","warm")
+                or npc.location_id.startswith("edward_transit_")
+                or (npc.tier.value=="hot")!=(npc.location_id==w.player_location_id)
+                or sim.roster.get_live_entity(actor) is None):
+                continue
+            for line in notice.received(recipient).splitlines():
+                if not line.startswith("- "):
+                    continue
+                report=json.loads(line[2:])
+                evidence=report.get("evidence","")
+                if not re.fullmatch(r"native-formation:[a-f0-9]{64}",evidence):
+                    continue
+                h=evidence.split(":")[1]
+                r=receipts.get(h)
+                if not r:
+                    continue
+                formation=r["formation"]
+                dispatch="edward.military.dispatch."+digest({"receipt":h,"recipient":recipient})
+                used="edward.military.initiative."+digest({"formation":formation,"receipt":h,"actor":actor})
+                key="edward.military.aftermath."+digest({"source":r["source_id"],"formation":formation})
+                expected={"kind":"historical_formation_report","formation":formation,
+                    "faction":r["faction"],"location":r["location"],"minute":r["minute"],
+                    "personnel":r["after"],"spent":r["spent"]}
+                try:
+                    actual=json.loads(report["claim"])
+                except (ValueError,TypeError):
+                    continue
+                if (actual==expected and facts.get("edward.military.commander."+formation)==actor
+                    and facts.get(dispatch)==str(report["message_id"])
+                    and facts.get(key)==h and used not in facts):
+                    options.append({"formation":formation,"recipient":recipient,"message_id":report["message_id"]})
+                    break
+        return options
+
+
+def prepare_commander_report(session,*,formation,recipient,message_id,run_id,scope,log=None):
+    """Queue one established report to its commander on the current fork.
+
+    Shared by the reviewed diagnostic route and ordinary synthetic story
+    initiative. The returned actor still needs their original native turn.
+    """
+    import json
+    from integrations.adventure_talemate_knowledge import export_received_report
+    if scope!="synthetic":raise ValueError("Synthetic command initiative required")
+    sim,_,_,notice,_=session
+    w=sim.ledger
+    if log is None:log=w.get_narrative_log()
+    with w.lock:
+        facts=w.to_dict()["world_facts"]
+        report=export_received_report(notice,run_id=run_id,recipient=recipient,
+            message_id=message_id,scope=scope)["packet"]
+        actor=report["actor"]
+        r=report["report"]
+        if (facts.get("edward.military.commander."+formation)!=actor
+            or actor==w.player_name or not w.get_npc(actor)):
+            raise ValueError("Established world-controlled formation commander required")
+        evidence=r["evidence"]
+        if not isinstance(evidence,str) or not re.fullmatch(r"native-formation:[a-f0-9]{64}",evidence):
+            raise ValueError("Actual native historical formation report required")
+        receipt_hash=evidence.split(":")[1]
+        dispatch="edward.military.dispatch."+digest({"receipt":receipt_hash,"recipient":recipient})
+        if facts.get(dispatch)!=str(message_id):
+            raise ValueError("Report lacks matching verified dispatch")
+        records=[json.loads(e["text"]) for e in log if e["kind"]=="military_review"]
+        records=[x for x in records if digest(x)==receipt_hash and x["formation"]==formation]
+        if len(records)!=1:
+            raise ValueError("Exact retained formation record required")
+        rec=records[0]
+        key="edward.military.aftermath."+digest({"source":rec["source_id"],"formation":formation})
+        if facts.get(key)!=receipt_hash:
+            raise ValueError("Formation review no longer established")
+        expected={"kind":"historical_formation_report","formation":rec["formation"],
+            "faction":rec["faction"],"location":rec["location"],"minute":rec["minute"],
+            "personnel":rec["after"],"spent":rec["spent"]}
+        if json.loads(r["claim"])!=expected:
+            raise ValueError("Historical report content differs from verified dispatch")
+        used="edward.military.initiative."+digest({"formation":formation,"receipt":receipt_hash,"actor":actor})
+        if used in facts:
+            raise ValueError("Commander already considered this report")
+        # Keep the actual received claim salient in the NPC's existing
+        # associative memory, without upgrading it to eyewitness truth.
+        from integrations.adventure_emotions import SALIENT_TAG
+        message=(f"{SALIENT_TAG} received report; attributed to {r['from']}; "
+                 f"sent at world minute {r['sent_minute']}; historical claim, "
+                 f"not personally witnessed or independently verified: {r['claim']}")
+        sim.observation_queue.add(actor,message,())
+        w.set_world_fact(used,str(message_id))
+    return actor,receipt_hash
+
+
+def prepare_selected_commander(session,actor):
+    """Use only the first eligible delivered report for an already chosen NPC."""
+    options=commander_opportunities(session,selected_actor=actor)
+    if not options:return False
+    actual,_=prepare_commander_report(session,**options[0],
+        run_id="integration-test-story-commander",scope="synthetic")
+    if actual!=actor:raise ValueError("Commander identity changed")
+    return True
+
+
 def stage_commander_initiative(base, *, formation, recipient, message_id,
                                run_id, boundary, scope, factory=None):
     """Let an assigned native NPC react to a report actually received.
@@ -321,46 +448,8 @@ def stage_commander_initiative(base, *, formation, recipient, message_id,
     try:
         sim,_,_,notice,_=session
         w=sim.ledger
-        with w.lock:
-            facts=w.to_dict()["world_facts"]
-            report=export_received_report(notice,run_id=run_id,recipient=recipient,
-                message_id=message_id,scope=scope)["packet"]
-            actor=report["actor"]
-            r=report["report"]
-            if (facts.get("edward.military.commander."+formation)!=actor
-                or actor==w.player_name or not w.get_npc(actor)):
-                raise ValueError("Established world-controlled formation commander required")
-            evidence=r["evidence"]
-            if not isinstance(evidence,str) or not re.fullmatch(r"native-formation:[a-f0-9]{64}",evidence):
-                raise ValueError("Actual native historical formation report required")
-            receipt_hash=evidence.split(":")[1]
-            dispatch="edward.military.dispatch."+digest({"receipt":receipt_hash,"recipient":recipient})
-            if facts.get(dispatch)!=str(message_id):
-                raise ValueError("Report lacks matching verified dispatch")
-            records=[json.loads(e["text"]) for e in log if e["kind"]=="military_review"]
-            records=[x for x in records if digest(x)==receipt_hash and x["formation"]==formation]
-            if len(records)!=1:
-                raise ValueError("Exact retained formation record required")
-            rec=records[0]
-            key="edward.military.aftermath."+digest({"source":rec["source_id"],"formation":formation})
-            if facts.get(key)!=receipt_hash:
-                raise ValueError("Formation review no longer established")
-            expected={"kind":"historical_formation_report","formation":rec["formation"],
-                "faction":rec["faction"],"location":rec["location"],"minute":rec["minute"],
-                "personnel":rec["after"],"spent":rec["spent"]}
-            if json.loads(r["claim"])!=expected:
-                raise ValueError("Historical report content differs from verified dispatch")
-            used="edward.military.initiative."+digest({"formation":formation,"receipt":receipt_hash,"actor":actor})
-            if used in facts:
-                raise ValueError("Commander already considered this report")
-            # Keep the actual received claim salient in the NPC's existing
-            # associative memory, without upgrading it to eyewitness truth.
-            from integrations.adventure_emotions import SALIENT_TAG
-            message=(f"{SALIENT_TAG} received report; attributed to {r['from']}; "
-                     f"sent at world minute {r['sent_minute']}; historical claim, "
-                     f"not personally witnessed or independently verified: {r['claim']}")
-            sim.observation_queue.add(actor,message,())
-            w.set_world_fact(used,str(message_id))
+        actor,receipt_hash=prepare_commander_report(session,formation=formation,
+            recipient=recipient,message_id=message_id,run_id=run_id,scope=scope,log=log)
         step=advance_world_step(sim,actor=actor,military_initiative=True,scope=scope)
         candidate=stage_autonomous(snapshot(session),base=base,scope=scope)
         return _seal({"scope":scope,"base":base["sha256"],"candidate":candidate,"step":step,
