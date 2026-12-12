@@ -267,7 +267,12 @@ def resolve_counter(session,action):
     from integrations.adventure_physical import InteractionRule
     sim,_,routes,_,_=session
     w=sim.ledger;bound=routes.physical
-    pending=pending_counter({"physical":bound.snapshot(),"player":w.player_name,"minute":w.clock_minutes})
+    # A cheap native lookup, not a full physical snapshot on every turn.
+    from dataclasses import asdict
+    pending=next((asdict(a) for a in bound._attempts.values()
+        if a.evidence==COUNTER_SOURCE and a.ability==COUNTER
+        and a.controller=="world" and a.target==w.player_name
+        and a.minute==w.clock_minutes and a.id not in bound._reactions),None)
     if pending is None:return None
     choice=response_choice(action)
     if choice is None:raise ValueError(RESPONSE_HINT)
