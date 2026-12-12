@@ -128,6 +128,97 @@ def stage_departure(base,*,formation,faction,commander,source_id,source_hash,des
     finally:
         close(session)
 
+def arrival_opportunities(session,*,offscreen_only=False,log=None,facts=None):
+    """Reuse the existing due-formation selection on a stopped native fork."""
+    sim,res,routes,_,_=session
+    w=sim.ledger
+    with w.lock:
+        if facts is None:facts=w.to_dict()["world_facts"]
+        if not any(k.startswith(_PREFIX) for k in facts):return []
+        if log is None:log=w.get_narrative_log()
+        options=[]
+        # Existing reviewed departure and route state, not a second
+        # scheduler. Sort by earliest due, then stable identity.
+        trips=[json.loads(v) for k,v in facts.items() if k.startswith("edward.military.travel.")]
+        due=sorted((t for t in trips if t["status"]=="traveling"
+            and t["due"]<=w.clock_minutes),key=lambda t:(t["due"],t["formation"]))
+        departures={digest(r):r for e in log if e["kind"]=="military_travel_review"
+            for r in [json.loads(e["text"])]}
+        for t in due:
+            route=routes.routes.get((t["origin"],t["destination"]))
+            formation=t["formation"]
+            if offscreen_only and t["destination"]==w.player_location_id:continue
+            suffix=digest({"source":t["source_id"],"formation":formation})
+            old=departures.get(facts.get("edward.military.departure."+suffix))
+            faction=w.story.factions.get(t["faction"])
+            if (route and route.open and routes._target(t["origin"],t["destination"])==t["destination"] and old
+                and all(t[k]==old[k] for k in old if k not in ("status","due","remaining"))
+                and faction is not None and "formation_"+formation in faction.assets
+                and facts.get("edward.military.formation."+formation)==t["faction"]+":in_transit"
+                and "edward.military.arrival."+suffix not in facts
+                and res.ledger.holdings("formation-transit:"+formation)==t["holdings"]
+                and not res.ledger.holdings("site:"+t["destination"]+":formation_"+formation)):
+                options.append(formation)
+                if len(options)>=8:
+                    break
+        return options
+
+
+def complete_arrival(session,*,formation,reviewer,scope,log=None):
+    """Apply previously established travel when its actual arrival is due.
+
+    Uses original stock transfer and native route/time, not a new order.
+    A caller must separately establish any player's perception of arrival.
+    """
+    if scope!="synthetic" or not _validate_id(formation) or not isinstance(reviewer,str) or not reviewer.strip():
+        raise ValueError("Expected established synthetic arrival")
+    sim,res,routes,_,_=session
+    w=sim.ledger
+    if log is None:log=w.get_narrative_log()
+    with w.lock:
+        trip=_read(w,formation)
+        facts=w.to_dict()["world_facts"]
+        if (not trip or trip["status"]!="traveling" or trip["due"]>w.clock_minutes
+            or facts.get("edward.military.formation."+formation)!=trip["faction"]+":in_transit"):
+            raise ValueError("Formation is not eligible for arrival")
+        route=routes.routes.get((trip["origin"],trip["destination"]))
+        if route is None or not route.open or routes._target(trip["origin"],trip["destination"])!=trip["destination"]:
+            raise ValueError("Formation route unavailable")
+        asset="formation_"+formation
+        fac=w.story.factions.get(trip["faction"])
+        if fac is None or asset not in fac.assets:
+            raise ValueError("Formation identity no longer established")
+        suffix=digest({"source":trip["source_id"],"formation":formation})
+        arrivals="edward.military.arrival."+suffix
+        if arrivals in facts:
+            raise ValueError("Formation arrival already reviewed")
+        original=[json.loads(e["text"]) for e in log
+            if e["kind"]=="military_travel_review" and e["actor"]==formation]
+        matches=[r for r in original if digest(r)==facts.get("edward.military.departure."+suffix)]
+        if (len(matches)!=1 or any(trip[k]!=matches[0][k] for k in matches[0]
+            if k not in ("status","due","remaining"))):
+            raise ValueError("Exact retained departure evidence required")
+        _move_all(res,"formation-transit:"+formation,
+            "site:"+trip["destination"]+":"+asset,trip["holdings"],"formation-arrival:"+suffix)
+        trip.update(status="arrived",arrived=w.clock_minutes,arrival_reviewer=reviewer)
+        w.set_world_fact("edward.military.formation."+formation,trip["faction"]+":"+trip["destination"])
+        w.set_world_fact(arrivals,digest(trip))
+        _write(w,trip)
+        w.append_narrative_entry(kind="military_arrival_review",actor=formation,
+            text=json.dumps(trip,sort_keys=True,ensure_ascii=False),location_id=trip["destination"])
+    return trip
+
+
+def complete_due_offscreen_arrival(session):
+    """At most one remote due arrival in existing story time, no model call."""
+    options=arrival_opportunities(session,offscreen_only=True)
+    if not options:return False
+    complete_arrival(session,formation=options[0],
+        reviewer="synthetic established departure and actual native arrival",
+        scope="synthetic")
+    return True
+
+
 def stage_arrival(base,*,formation,reviewer,scope,factory=None):
     """Complete an eligible reviewed journey at the actual current boundary."""
     from integrations.adventure_turn_review import model_profile
@@ -142,37 +233,7 @@ def stage_arrival(base,*,formation,reviewer,scope,factory=None):
     try:
         sim,res,routes,_,_=session
         w=sim.ledger
-        with w.lock:
-            trip=_read(w,formation)
-            facts=w.to_dict()["world_facts"]
-            if (not trip or trip["status"]!="traveling" or trip["due"]>w.clock_minutes
-                or facts.get("edward.military.formation."+formation)!=trip["faction"]+":in_transit"):
-                raise ValueError("Formation is not eligible for arrival")
-            route=routes.routes.get((trip["origin"],trip["destination"]))
-            if route is None or not route.open or routes._target(trip["origin"],trip["destination"])!=trip["destination"]:
-                raise ValueError("Formation route unavailable")
-            asset="formation_"+formation
-            fac=w.story.factions.get(trip["faction"])
-            if fac is None or asset not in fac.assets:
-                raise ValueError("Formation identity no longer established")
-            suffix=digest({"source":trip["source_id"],"formation":formation})
-            arrivals="edward.military.arrival."+suffix
-            if arrivals in facts:
-                raise ValueError("Formation arrival already reviewed")
-            original=[json.loads(e["text"]) for e in log
-                if e["kind"]=="military_travel_review" and e["actor"]==formation]
-            matches=[r for r in original if digest(r)==facts.get("edward.military.departure."+suffix)]
-            if (len(matches)!=1 or any(trip[k]!=matches[0][k] for k in matches[0]
-                if k not in ("status","due","remaining"))):
-                raise ValueError("Exact retained departure evidence required")
-            _move_all(res,"formation-transit:"+formation,
-                "site:"+trip["destination"]+":"+asset,trip["holdings"],"formation-arrival:"+suffix)
-            trip.update(status="arrived",arrived=w.clock_minutes,arrival_reviewer=reviewer)
-            w.set_world_fact("edward.military.formation."+formation,trip["faction"]+":"+trip["destination"])
-            w.set_world_fact(arrivals,digest(trip))
-            _write(w,trip)
-            w.append_narrative_entry(kind="military_arrival_review",actor=formation,
-                text=json.dumps(trip,sort_keys=True,ensure_ascii=False),location_id=trip["destination"])
+        trip=complete_arrival(session,formation=formation,reviewer=reviewer,scope=scope,log=log)
         return _seal({"scope":scope,"base":base["sha256"],"world":snapshot(session),
             "trip":trip,"status":"candidate_needs_director_review","publication_allowed":False})
     finally:
