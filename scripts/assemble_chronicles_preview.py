@@ -71,6 +71,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data",type=Path,required=True)
     parser.add_argument("--out",type=Path,required=True)
+    parser.add_argument("--astra-bridge",type=Path,help="Construct a native restored session, not only a detached ledger")
+    parser.add_argument("--allow-shared-director",action="store_true",help="Allow Astra to receive fictional director/NPC context in a shared chat; not isolated")
     a=parser.parse_args()
     root=Path(__file__).resolve().parents[1]
     target=a.out.resolve()
@@ -79,6 +81,11 @@ def main():
     profiles_path=a.data/"notion_profiles.json"
     notion_profiles=json.loads(profiles_path.read_text(encoding="utf-8-sig")) if profiles_path.is_file() else None
     args,binding=build_preview(a.data,notion_profiles=notion_profiles)
+    if a.astra_bridge is not None:
+        if not a.allow_shared_director:parser.error("Explicit shared director opt-in required")
+        if a.astra_bridge.resolve().is_relative_to(root):parser.error("Keep bridge outside checkout")
+        return initialize_session(a.data,target,args,binding,notion_profiles,bridge=a.astra_bridge)
+    if a.allow_shared_director:parser.error("Shared director requires --astra-bridge")
     from integrations.adventure_migration_assembly import assemble
     world,guard,resources=assemble(*args,scope="synthetic",notion_profiles=notion_profiles)
     try:
@@ -95,6 +102,41 @@ def main():
             "canonical_activation_allowed":False},ensure_ascii=False))
     finally:
         guard.close();resources.close();world.bus.close()
+
+
+def initialize_session(data,target,args,binding,profiles,*,bridge):
+    """Build the existing original Adventure session from automatic sources.
+
+    This produces a stopped initial native checkpoint with human and NPC
+    components, not a played scene and not a new game engine.
+    """
+    from local_web import canon_memory
+    from integrations.canon_migration_player import resume_from_sources
+    from integrations.adventure_migration_session import open_rehearsal,snapshot_local,close_rehearsal
+    if profiles is None:raise ValueError("Prepare actual Notion profiles first")
+    memory=canon_memory.load(data/"notion-memory")
+    player=json.loads((data/"player_source.json").read_text(encoding="utf-8-sig"))
+    review=json.loads((data/"encounter_review.json").read_text(encoding="utf-8-sig"))
+    plan=args[-1]
+    resume=resume_from_sources(args[0],plan,player,memory,reviewer="Recovered local boundary",scope="synthetic")
+    director={"bridge":str(Path(bridge).resolve()),"request":"resume-init-"+plan["hash"][:40],
+        "allow_shared_director":True}
+    def no_input(_):raise RuntimeError("Initial checkpoint must not consume a player action")
+    session=open_rehearsal(*args,resume,input_reader=no_input,model=None,scope="synthetic",
+        encounter={"source":review["source"],"binding":binding},notion_profiles=profiles,
+        astra_director=director,notion_memory=memory)
+    try:
+        checkpoint=snapshot_local(session,scope="synthetic")
+        saved={"status":"native_restored_initial_session","plan":plan,"routes":args[3],
+            "encounter_binding":binding,"resume":resume,"checkpoint":checkpoint,
+            "canonical_activation_allowed":False}
+        write_new(target,saved)
+        print(json.dumps({"status":saved["status"],"source_scene":plan["packet"]["boundary"]["source_scene"],
+            "local_npcs":len(plan["packet"]["seeds"]),"clock_minutes":checkpoint["packet"]["minute"],
+            "notion_profiles_applied":True,"inventory_complete":False,
+            "model":"astra_shared_director","isolated_context":False,
+            "canonical_activation_allowed":False},ensure_ascii=False))
+    finally:close_rehearsal(session)
 
 if __name__=="__main__":
     main()
