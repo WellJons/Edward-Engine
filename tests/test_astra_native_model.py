@@ -115,6 +115,43 @@ class AstraNativeTests(unittest.TestCase):
             w.get_narrative_log.return_value.append({"id":3,"kind":"npc_resolution","location_id":"gate","actor":"Mera"})
             self.assertFalse(complete_local_response(sim))
 
+    def test_new_directed_npc_exchange_gets_one_reply_without_player_input(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from scripts.native_turn import complete_npc_exchange
+        sim=Mock();w=sim.ledger
+        w.player_name="Player";w.player_location_id="gate"
+        w._edward_route_binding=None
+        w.get_narrative_log.return_value=[{"id":2,"kind":"npc_resolution","location_id":"gate","actor":"Mera"}]
+        w.npcs_at_location.return_value=[
+            SimpleNamespace(name="Mera",tier=SimpleNamespace(value="hot"),directly_addressed=False,last_active_tick=2),
+            SimpleNamespace(name="Tarin",tier=SimpleNamespace(value="hot"),directly_addressed=True,last_active_tick=0)]
+        with patch("integrations.adventure_physical.deceased",return_value=False),patch("integrations.adventure_turn_review.advance_world_step") as advance:
+            self.assertFalse(complete_npc_exchange(sim,actor="Mera",previous_addresses={"Tarin"},after_id=1))
+            self.assertFalse(complete_npc_exchange(sim,actor="Mera",previous_addresses=set(),after_id=2))
+            self.assertTrue(complete_npc_exchange(sim,actor="Mera",previous_addresses=set(),after_id=1))
+            advance.assert_called_once_with(sim,actor="Tarin",story_initiative=True,scope="synthetic")
+            w.get_narrative_log.return_value.append({"id":3,"kind":"npc_resolution","location_id":"gate","actor":"Tarin"})
+            self.assertFalse(complete_npc_exchange(sim,actor="Mera",previous_addresses=set(),after_id=1))
+            advance.assert_called_once()
+
+    def test_arc_anchor_projection_does_not_export_future_plan(self):
+        import sqlite3
+        from core.turns import digest
+        from local_web.native_arc_catalog import historical_anchor_refs
+        c=sqlite3.connect(":memory:");c.row_factory=sqlite3.Row
+        try:
+            self.assertEqual([],historical_anchor_refs(c))
+            c.execute("CREATE TABLE native_arc_reviews(revision INTEGER,receipt_json TEXT)")
+            plan={"tasks":[{"id":"a","status":"pending","description":"PRIVATE_FUTURE"},
+                {"id":"b","status":"completed"}],
+                "meta":{"conditions":{"a":{"anchors":[{"id":7,"hash":"a"*64}],"alternative":"PRIVATE_ALTERNATIVE"},
+                    "b":{"anchors":[{"id":8,"hash":"b"*64}]}}}}
+            p={"scope":"synthetic","world_changed":False,"publication_allowed":False,"plan":plan}
+            c.execute("INSERT INTO native_arc_reviews VALUES(?,?)",(1,json.dumps({"packet":p,"hash":digest(p)})))
+            self.assertEqual([{"id":7,"hash":"a"*64}],historical_anchor_refs(c))
+        finally:c.close()
+
     def test_foreground_prompt_uses_actual_equipment_and_participants(self):
         p="You are the Game Master of a living, consequence-driven interactive world.\nPutative Action by Traveler: swing sword"
         result=guarded_resolver_prompt(p,foreground={"present":[{"name":"Mera","role":"watch"}],
