@@ -82,14 +82,26 @@ def aggregate(root):
         raise ValueError("Too many Astra feedback records; archive explicitly")
     if not files:
         return None
-    counts={}
+    votes=[]
     for file in files:
         event=_check(store._read(file))
         if file.name!=event["request"]+".feedback.json":
             raise ValueError("Astra feedback filename does not match request")
-        for t in event["tags"]:
-            counts[t]=counts.get(t,0)+1
-    result={"schema":1,"count":len(files)}
+        votes.append(event["tags"])
+    return profile_from_votes(votes)
+
+
+def profile_from_votes(votes):
+    """Same fixed vocabulary for the native session and local website."""
+    if not votes:return None
+    if len(votes)>_MAX_EVENTS:raise ValueError("Too many Astra feedback records")
+    counts={}
+    for chosen in votes:
+        if (not isinstance(chosen,list) or not 1<=len(chosen)<=4
+            or len(set(chosen))!=len(chosen) or any(t not in _TAGS for t in chosen)):
+            raise ValueError("Invalid fixed style feedback")
+        for t in chosen:counts[t]=counts.get(t,0)+1
+    result={"schema":1,"count":len(votes)}
     for mood in ("avoid","prefer"):
         ranked=sorted(((-count,tag) for tag,count in counts.items()
                        if _TAGS[tag][0]==mood))[:4]
