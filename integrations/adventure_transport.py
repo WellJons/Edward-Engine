@@ -111,6 +111,9 @@ class NoticeBinding:
                     ops.do_action(lambda message: deliver(message,recipient)),
                     operators.rolling_digest(32,render=render)))
         self._clock_subscription = world.bus.observable("world.clock").subscribe(self._on_clock)
+        if simulation is not None:
+            # Runtime pointer to the existing native directed channel; no saved state.
+            world._edward_notice_binding=self
 
     def _recipient_alive(self,recipient):
         target=self._recipient_entities.get(recipient)
@@ -237,3 +240,5 @@ class NoticeBinding:
                 for sub in self._subscribers.values():
                     sub.close()
                 self._bus.close()
+                if getattr(self.world,"_edward_notice_binding",None) is self:
+                    self.world._edward_notice_binding=None
