@@ -48,7 +48,7 @@ def main():
     publication.add_argument("--world",required=True)
     publication.add_argument("--source",required=True)
     publication.add_argument("--point",required=True)
-    publication.add_argument("--review",type=Path,required=True)
+    publication.add_argument("--review",type=Path,help="Optional legacy review JSON; otherwise reuse committed SQL review")
     sub.add_parser("pending")
     sub.add_parser("native-enable")
     sub.add_parser("native-status")
@@ -85,21 +85,21 @@ def main():
     if a.command=="canon-publish-pending":
         token=os.environ.get("EDWARD_NOTION_TOKEN")
         if not token:p.error("Set EDWARD_NOTION_TOKEN in this shell")
-        if a.review.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
+        if a.review is not None and a.review.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
             p.error("Use a private review file outside checkout")
         from core.archive import ArchiveError
         from edward_director import connect
         from integrations.notion_stage import NotionHTTP
         from integrations.notion_canon_reconcile import publish_and_reconcile
         try:
-            review=json.loads(a.review.read_text(encoding="utf-8-sig"))
-            if not isinstance(review,dict) or set(review)!={"metadata","updates"}:
+            review=None if a.review is None else json.loads(a.review.read_text(encoding="utf-8-sig"))
+            if a.review is not None and (not isinstance(review,dict) or set(review)!={"metadata","updates"}):
                 raise ArchiveError("Expected reviewed metadata and updates")
             with connect() as conn:
                 try:
-                    conn.execute("SET TRANSACTION READ ONLY")
-                    result=publish_and_reconcile(conn,a.world,review["metadata"],http=NotionHTTP(token),
-                        source=a.source,point=a.point,updates=review["updates"],outbox_dir=a.data)
+                    conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                    result=publish_and_reconcile(conn,a.world,review["metadata"] if review else None,http=NotionHTTP(token),
+                        source=a.source,point=a.point,updates=review["updates"] if review else None,outbox_dir=a.data)
                 finally:conn.rollback()
             print(json.dumps(result,ensure_ascii=False))
         except (ArchiveError,ValueError,OSError) as exc:
