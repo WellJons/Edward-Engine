@@ -156,3 +156,27 @@ The local API token and actual Windows runtime remain separate from
 ChatGPT's connected Notion and GitHub tools. The connected workspace
 schema was inspected; cloud API behavior of the local Python reader
 still needs a real local test. No story pages or world state were changed.
+
+
+## Prepared-scene historical context
+
+The existing `integrations.postgres_context.load_prepared_context` now
+automatically adds a private historical-recall supplement when configured
+with `EDWARD_NOTION_MEMORY_DIR` (the existing refreshed private cache)
+and `EDWARD_NOTION_TOKEN`. Explicit reader/data arguments are also
+supported. The SQL prepared scene supplies the actual player input,
+observer-visible reports and current source ID/order; current cast and
+thread titles give context even for short replies. Only a bounded number
+of new scene bodies are requested. At a genuine scene transition the
+cache is refreshed once using its existing methodology and current-point
+IDs; the exact active scene must agree with the database. A temporary
+network failure during supplemental retrieval falls back to the same
+anchor's cached history or reports that recall is unavailable. The SQL
+source manifest and observer events are unchanged.
+
+`context-rehearsal` reports aggregate recall counts when configured and
+still rolls back world changes. No extra model call, no automatic export
+of private historical excerpts to the shared Astra bridge, and no new
+canonical play mode. Real local credentials and a successful full
+live-model run are still required. The native synthetic launcher does not
+invoke this SQL prepared-context function.
