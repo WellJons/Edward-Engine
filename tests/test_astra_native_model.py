@@ -91,6 +91,20 @@ class AstraNativeTests(unittest.TestCase):
         self.assertIn("Only actual listed participants",result)
         self.assertEqual(guarded_resolver_prompt("Generate a Storehouse",foreground={"private":"x"}),"Generate a Storehouse")
 
+    def test_autonomous_craft_is_not_a_replayed_player_action(self):
+        from integrations.adventure_turn_review import local_performance_direction
+        initiative=local_performance_direction(initiative=True)
+        response=local_performance_direction(initiative=False)
+        self.assertIn("has not chosen a new action",initiative)
+        self.assertIn("as happening again",initiative)
+        self.assertIn("another present NPC",initiative)
+        self.assertNotIn("has not chosen a new action",response)
+        for prompt in (initiative,response):
+            self.assertIn("prior encounters and obligations",prompt)
+            self.assertIn("own memory",prompt)
+            self.assertIn("natural Russian",prompt)
+            self.assertIn("next voluntary decision",prompt)
+
     def test_budget_is_durable_and_retry_same_input_does_not_dispatch(self):
         with tempfile.TemporaryDirectory() as folder:
             c=FakeBridge(folder)

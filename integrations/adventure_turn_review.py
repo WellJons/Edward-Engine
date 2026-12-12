@@ -217,7 +217,39 @@ def next_local_initiative(sim,*,scope):
     return min(candidates,key=priority).name
 
 
-def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,military_initiative=False,regional_initiative=False,foreground_response=False,scope):
+def local_performance_direction(*,initiative):
+    """Same character craft for a reply or initiative, not another action model.
+
+    The native observation queue and private memory are still the source of
+    what the actor knows. An autonomous turn receives no invented new player
+    utterance or replay of an old question.
+    """
+    mode=(" The player has not chosen a new action. Advance your own current "
+          "situation from the last events you actually perceived. Do not treat "
+          "an old question, threat or attempted action as happening again. "
+          "Address another present NPC if that matters more than the player. "
+          "A quiet scene can remain quiet; don't manufacture a crisis."
+          if initiative else " React to the actual current exchange, not a generic dialogue template.")
+    return mode+(
+        " Your ordinary goal is not a script: reassess it after what just happened. "
+        "An immediate danger may interrupt routine work and conversation. "
+        "You may protect someone, withdraw, warn, call out, freeze, refuse or take "
+        "another proportionate action based on your own history and position. "
+        "Remember relevant prior encounters and obligations from your own memory; "
+        "a prior betrayal or kindness should matter when it is relevant, not be recited. "
+        "Do not assume fear, courage, success, a wound or a death that is not established. "
+        "Do not bargain about routine supplies as if a violent confrontation had not occurred. "
+        "Make one tangible change or meaningful interaction, unless the circumstances "
+        "really call for silence. Do not fill the scene with repeated gestures or descriptions. "
+        "Use distinct natural speech, usually one or two short lines in a tense exchange. "
+        "Return only your character's action and direct speech, without a duplicated name "
+        "or role heading; the native resolver identifies the actor separately. "
+        "Use the language of the ongoing interaction from your observations "
+        "(natural Russian if Russian), without stray untranslated terms. "
+        "Stop before the player's next voluntary decision.")
+
+
+def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,military_initiative=False,regional_initiative=False,foreground_response=False,story_initiative=False,scope):
     """Run one native world decision without consuming a human input.
 
     Trusted director selects the next actual NPC or time boundary. Use the
@@ -232,6 +264,8 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
     if (scope!="synthetic" or not isinstance(sim,AdventureSimulation)
         or type(local_initiative) is not bool or type(military_initiative) is not bool
         or type(regional_initiative) is not bool or type(foreground_response) is not bool
+        or type(story_initiative) is not bool
+        or (story_initiative and (not local_initiative or foreground_response or military_initiative or regional_initiative))
         or (foreground_response and not (local_initiative or actor is not None))
         or (foreground_response and (military_initiative or regional_initiative))
         or ((military_initiative or regional_initiative) and actor is None)
@@ -309,22 +343,9 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
             prompt+=(" This is the immediate response after the player's just-completed turn. "
                      "If the player asked you a question by name or role, answer it in direct speech "
                      "now, or explicitly refuse or evade for an in-character reason. If another "
-                     "person was addressed, do not impersonate them; speak or act only as yourself. "
-                     "Respond in the language of the player's latest observed utterance (Russian if Russian). "
-                     "Do not repeat the room description or merely shift your gaze; give one tangible "
-                     "new interaction, unless your own situation genuinely requires silence. "
-                     "Your ordinary goal is not a script: reassess it after what just happened. "
-                     "If you witnessed a credible attack, immediate danger may interrupt routine work "
-                     "and conversation. You may protect someone, withdraw, warn, call out, freeze, "
-                     "refuse or choose another proportionate action based on your own history and position. "
-                     "Do not assume fear, courage, success, a wound or a death that is not established. "
-                     "Do not bargain about routine supplies as if a violent confrontation had not occurred. "
-                     "Use distinct natural speech, usually one or two short lines in a tense exchange; "
-                     "avoid repetitive gestures, lengthy speeches, and authorial summaries. "
-                     "Return only your character's action and direct speech, without a duplicated name "
-                     "or role heading; the native resolver identifies the actor separately. "
-                     "Use Russian prose for Russian interaction, without stray untranslated terms. "
-                     "Stop before the player's next voluntary decision.")
+                     "person was addressed, do not impersonate them; speak or act only as yourself.")
+        if foreground_response or story_initiative:
+            prompt+=local_performance_direction(initiative=story_initiative)
         if military_initiative:
             prompt+=(" You have a command responsibility. Using only your actual observations and "
                      "received historical reports, independently choose whether to seek clarification, "

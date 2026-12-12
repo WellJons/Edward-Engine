@@ -188,7 +188,7 @@ def propose_astra_world(*,base,astra_bridge,astra_request):
             r.tier.value=="hot" and sim.roster.get_live_entity(r.name) is not None
             and not deceased(w,r.name) for r in w.npcs_at_location(w.player_location_id)):
             raise WorldContinuationRequiresReview("specialist_review_required")
-        advance_world_step(sim,local_initiative=True,scope="synthetic")
+        advance_world_step(sim,local_initiative=True,story_initiative=True,scope="synthetic")
         world=snapshot(session)
         world["packet"]["diagnostic_model_mode"]=p["mode"]
         world["packet"]["diagnostic_model_profile"]=p
