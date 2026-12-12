@@ -125,10 +125,11 @@ async def advance(store,*,scene_factory,fast_play=False):
     if fast_play:
         from local_web.fast_play import eligible,approve_pending,EVIDENCE
         try:
-            eligible(store)
             if row["stage"]=="world_review":
+                # approve_pending already checks eligibility before approving.
                 approve_pending(store,row)
                 return "approved"
+            eligible(store)
             if row["stage"]=="narrative_review" and row["approval"]["packet"]["evidence"]!=EVIDENCE:
                 return "manual_review_required"
         except (Conflict,ValueError):
