@@ -212,7 +212,7 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action,t
         client=AstraClient(bridge,allow_shared_director=True)
         print("[phase] project observations",flush=True)
         checkpoint,projection=project_with_astra(session,base,args[0],args[1],plan,
-            review["source"],binding,client=client,request=request,scope="synthetic")
+            review["source"],binding,client=client,request=request,scope="synthetic",inline_action=action)
         # A player sentence must not require another browser message just to
         # hear the addressed NPC reply. Deliver approved personal observations
         # first, then reuse the existing native local-response scheduler.
