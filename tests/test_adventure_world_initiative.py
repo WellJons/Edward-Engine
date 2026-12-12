@@ -19,6 +19,11 @@ class NativeInitiativeRankTests(unittest.TestCase):
         self.assertEqual(["Mera","Tarin","Oren"],
                          [x["actor"] for x in rank_candidates(rows)])
 
+    def test_without_salient_local_actor_original_last_active_order_is_preserved(self):
+        rows=[actor("Mera","hot",3),actor("Tarin","hot",10),actor("Oren","warm",11)]
+        self.assertEqual(["Mera","Tarin","Oren"],
+                         [x["actor"] for x in rank_candidates(rows)])
+
     def test_actual_local_personal_salience_precedes_remote_background(self):
         rows=[actor("Tarin","hot",18,True),
               actor("Oren","warm",1),actor("Mera","hot",3)]

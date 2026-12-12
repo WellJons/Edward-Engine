@@ -523,3 +523,8 @@ The full engine suite exposed one stale assertion from the initial agenda rotati
 ## 12.12.2026 — remote NPC agency under a crowded local scene
 
 The existing native initiative already ranked ordinary local/remote actors fairly, but multiple simultaneously salient HOT locals could fill all three initiative slots and indefinitely delay every WARM remote citizen. Preserve the first slot for the least-recently-active salient local actor, reserve the second for the least-recently-active eligible remote actor when available, then fill remaining slots by native last_active_tick. No virtual cooldown, extra scheduler, or NPC action selection is introduced; original StoryDirector still chooses the actual action. Added regression with three salient local NPCs and two remote actors. CI pending.
+
+
+## 12.12.2026 — remote reservation applies only behind a salient local response
+
+Reviewing the initiative change found that the reserved WARM slot must only activate when a personally salient HOT actor actually exists. Without one, preserve the original global least-recently-active ordering across local and remote actors. Added regression for a remote actor whose last_active_tick is newer than two local actors. CI pending.

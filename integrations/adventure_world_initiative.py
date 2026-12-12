@@ -48,7 +48,7 @@ def rank_candidates(rows, *, limit=3):
     if salient is not None:
         ordered.append(salient)
     remote=next((r for r in accepted if r["tier"]=="warm"),None)
-    if remote is not None and len(ordered)<limit and remote is not salient:
+    if salient is not None and remote is not None and len(ordered)<limit and remote is not salient:
         ordered.append(remote)
     selected={r["actor"] for r in ordered}
     ordered.extend(r for r in accepted if r["actor"] not in selected)
