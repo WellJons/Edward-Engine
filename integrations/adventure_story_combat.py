@@ -9,6 +9,7 @@ from core.turns import digest
 
 ACTION="Тренировка: Импульс → Mera"
 DODGE_ACTION="Тренировка: Импульс → Tarin"
+FREE_ACTION="Эд проводит свободный учебный спарринг с Мерой"
 ATTACK="Учебный импульс"
 DEFENSE="Учебный барьер"
 DODGE="Учебное уклонение"
@@ -23,7 +24,7 @@ def training_target(action):
     # suggestion, negation, quotation nor another person's action is consent.
     normalized=" ".join(action.strip().casefold().split()).removesuffix(".")
     for target,phrases in (
-        ("Mera",(ACTION,"Эд направляет учебный импульс в Меру",
+        ("Mera",(ACTION,FREE_ACTION,"Эд направляет учебный импульс в Меру",
                  "Направляю учебный импульс в Меру")),
         ("Tarin",(DODGE_ACTION,"Эд направляет учебный импульс в Тарина",
                   "Направляю учебный импульс в Тарина")),
@@ -55,7 +56,7 @@ def seed_resources(resources):
 
 
 # These are authored exercise data, not hardcoded branches of the resolver.
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 
 @dataclass(frozen=True)
 class InjuryEffect:
@@ -82,6 +83,7 @@ class Exchange:
     defended: Contact
     exhausted: Contact | None = None
     exhausted_reason: str = "insufficient_resources"
+    declined: Contact | None = None  # enables an actual native voluntary choice
 
 TRAINING={
     "Mera":Exchange(ATTACK,DEFENSE,SOURCE,SOURCE,SOURCE,"training_pulse",
@@ -93,22 +95,26 @@ TRAINING={
         Contact("contact","Тарин не смог повторить учебное уклонение. Безвредный импульс коснулся его одежды и рассеялся. Ранения нет.")),
 }
 
+FREE_TRAINING=replace(TRAINING["Mera"],declined=Contact("contact",
+    "Мера не стала поднимать барьер. Безвредный учебный импульс коснулся её одежды и рассеялся."))
+
 def resolve_authored_exchange(session,*,actor,target,action,exchange):
     """Apply one authored, perceived, immediate exchange on a stopped fork.
 
     The caller supplies the actual chosen action (human or world controlled),
     known contact law and perceived cue. No free model text becomes a law.
-    No extra inference: the defender's established reflex and stock decide
-    which of the authored branches is available. The same native ledger
+    Reflex exchanges need no extra inference. An authored declined branch
+    instead uses the original NPC choice once; no critic or rewriter. The same native ledger
     retains attempts, reactions, outcomes, injuries and witness receipts.
     Caller must discard the whole disposable fork on unexpected failure.
     """
-    from integrations.adventure_physical import InteractionRule,deceased,CONTACT_RESULTS
+    from integrations.adventure_physical import (InteractionRule,deceased,CONTACT_RESULTS,
+        propose_npc_physical_attempt,execute_npc_physical_proposal)
     sim,_,routes,_,_=session
     w=sim.ledger;bound=routes.physical
     if not isinstance(exchange,Exchange):
         raise TypeError("Expected authored exchange")
-    for contact in (exchange.defended,exchange.exhausted):
+    for contact in (exchange.defended,exchange.exhausted,exchange.declined):
         if contact is not None and (contact.result not in CONTACT_RESULTS or
             (contact.injury is not None and contact.result not in ("contact","partial_contact"))):
             raise ValueError("Invalid authored contact consequence")
@@ -133,7 +139,7 @@ def resolve_authored_exchange(session,*,actor,target,action,exchange):
     contact=exchange.defended if can_defend else exchange.exhausted
     if contact is None or (not can_defend and status.get("reason")!=exchange.exhausted_reason):
         return {"result":"unavailable","visible":"Защитная техника сейчас недоступна. Это столкновение не началось."}
-    if can_defend and not any(r["cue_kind"]==exchange.cue_kind and r["ability"]==exchange.defense
+    if can_defend and exchange.declined is None and not any(r["cue_kind"]==exchange.cue_kind and r["ability"]==exchange.defense
         for r in bound._profiles[target].get("reflexes",{}).values()):
         return {"result":"unavailable","visible":"Для этого столкновения не установлена соответствующая защитная реакция."}
     suffix=digest({"actor":actor,"target":target,"action":action,"minute":w.clock_minutes,
@@ -144,7 +150,12 @@ def resolve_authored_exchange(session,*,actor,target,action,exchange):
         bound.authorize_player(id=ident,ability=exchange.attack,target=target,action=action)
     bound.attempt(id=ident,actor=actor,ability=exchange.attack,target=target,controller=controller,
                   action=action,evidence=exchange.source)
-    if can_defend:
+    if can_defend and exchange.declined is not None:
+        proposal=propose_npc_physical_attempt(sim,id=reaction_id,actor=target,target=actor,
+            allowed=[exchange.defense],scope="synthetic",reaction_to=ident,cue=exchange.cue)
+        response=execute_npc_physical_proposal(bound,proposal,id=reaction_id,evidence=exchange.source)
+        if response.ability is None:contact=exchange.declined
+    elif can_defend:
         response=bound.react_to_perceived_cue(incoming=ident,id=reaction_id,actor=target,
             cue_kind=exchange.cue_kind,cue=exchange.cue,perceived=True,evidence=exchange.source)
         if response is None:
@@ -178,7 +189,7 @@ def resolve_training(session,action):
         return None
     sim,resources,routes,_,_=session
     result=resolve_authored_exchange(session,actor=sim.ledger.player_name,target=target,
-        action=action,exchange=TRAINING[target])
+        action=action,exchange=FREE_TRAINING if " ".join(action.strip().casefold().split()).removesuffix(".")==FREE_ACTION.casefold() else TRAINING[target])
     if result["result"]!="unavailable":
         result["player_mana"]=resources.ledger.stock("body:player","mana")
     return result
