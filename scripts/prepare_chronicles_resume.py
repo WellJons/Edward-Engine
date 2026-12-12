@@ -57,7 +57,7 @@ def prepare_resume(archive,target,*,reader,reviewer):
     canon_memory._save(target/"notion-memory",memory)
     write_new(target/"capture.json",capture)
     report=projections(capture,docs,encounter,reviewer=reviewer,
-        emit=lambda name,value:write_new(target/name,value))
+        emit=lambda name,value:write_new(target/name,value),notion_memory=memory)
     report["actor_link_audit"]=links
     write_new(target/"report.json",report)
     return {"status":"private_resume_prepared","source_scene":boundary["source_scene"],
