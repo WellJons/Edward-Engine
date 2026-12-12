@@ -156,8 +156,10 @@ def profile(bridge,*,client=None):
 
 class BoundedBridge:
     def __init__(self,client,request,*,scope):
-        if scope!="synthetic" or not isinstance(request,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",request):
-            raise ProviderError("Only a named synthetic rehearsal is allowed")
+        if (scope not in ("synthetic","story-director") or (scope=="story-director" and not getattr(client,"allow_shared_director",False))
+            or not isinstance(request,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",request)):
+            raise ProviderError("Expected named diagnostic or explicitly enabled fictional director request")
+        self.scope=scope
         self.client=client
         self.prefix="asw-"+hashlib.sha256(request.encode()).hexdigest()[:16]+"-"
         self.lock=threading.Lock()
@@ -167,7 +169,11 @@ class BoundedBridge:
             raise ProviderError("Native Astra prompt exceeds diagnostic bound")
         if type(limit) is not int or not 1<=limit<=5000:
             raise ProviderError("Invalid native output budget")
-        text=("Техническая симуляция вымышленного мира, не канон. Не вызывай инструменты. "
+        direction=("Ты единый режиссёр вымышленного мира Хроник Эдварда. Это репетиция на копии канона, не публикация. "
+                   "Различай знания режиссёра и каждого персонажа. Не передавай персонажу сведения, которых нет в его личной перспективе. "
+                   "Не раскрывай скрытые мотивы и факты в видимом повествовании. " if self.scope=="story-director" else
+                   "Техническая симуляция вымышленного мира, не канон. ")
+        text=(direction+"Не вызывай инструменты. "
               "Используй только контекст текущего запроса; не переноси сведения предыдущих запросов. "
               "Выполни указанную задачу, соблюдай требуемый формат и перспективу. "
               "Возвращай только результат, без рассуждений о задании. "
@@ -179,15 +185,17 @@ class BoundedBridge:
             seen=list(self.client.requests.glob(self.prefix+"*.json"))
             if not any(p.stem==ident for p in seen) and len(seen)>=CALL_BUDGET:
                 raise ProviderError("Native Astra request budget exhausted; no automatic continuation")
-            self.client.submit(ident,text,scope="synthetic")
+            self.client.submit(ident,text,scope=self.scope)
             answer=self.client.result(ident,timeout=200)["text"].strip()
             if not answer or len(answer)>min(60000,12*limit):
                 raise ProviderError("Native Astra answer exceeds diagnostic bound")
             return answer
 
-def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None):
+def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None,allow_shared_director=False):
     from concordia.language_model import language_model
-    client=client or AstraClient(bridge)
+    if scope=="story-director" and allow_shared_director is not True:
+        raise ProviderError("Explicit shared director opt-in required")
+    client=client or AstraClient(bridge,allow_shared_director=allow_shared_director)
     from providers.astra.style_feedback import validated_profile
     style_profile=validated_profile(style_profile)
     transport=BoundedBridge(client,request,scope=scope)
@@ -211,7 +219,11 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
                 # The resolver's JSON and prose share the output budget.
                 # Routine component/choice calls keep their existing cap.
                 limit=min(max_tokens,2400)
-            result=transport.ask(guarded_resolver_prompt(prompt,foreground=foreground,style_profile=style_profile),kind="text",limit=limit)
+            rendered=guarded_resolver_prompt(prompt,foreground=foreground,style_profile=style_profile)
+            if scope=="story-director" and rendered!=prompt:
+                rendered=rendered.replace("AUTHORITATIVE CURRENT SYNTHETIC SCENE DATA","AUTHORITATIVE CURRENT RECOVERED SCENE DATA").replace("РЕЖИССУРА ХРОНИК (тестовый мир, не канон).","РЕЖИССУРА ХРОНИК (локальная репетиция канона).").replace("Не называй героя Diagnostic traveler в русской прозе: для этой репетиции видимое имя Эд. Не выдумывай его способности из настоящего канона.","Называй героя Эд; опирайся на фактически загруженные способности и ограничения, а не на догадки.")
+                rendered+="\nСведения об инвентаре и способностях могут быть неполными: отсутствие записи не означает отсутствие предмета или способности. Не утверждай ни наличие, ни отсутствие неподтверждённого предмета. Не меняй канонический вид, пол, физический масштаб или способы общения участников."
+            result=transport.ask(rendered,kind="text",limit=limit)
             for stop in terminators:
                 if stop and stop in result:result=result.split(stop,1)[0]
             if not result.strip():raise ProviderError("Empty native Astra completion")
