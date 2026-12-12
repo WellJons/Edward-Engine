@@ -165,8 +165,9 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         approved_route=None
         training=None
         if astra_bridge is not None and story_context_version>=2:
-            from integrations.adventure_story_combat import resolve_training
-            training=resolve_training(session,action)
+            from integrations.adventure_story_combat import resolve_training,resolve_counter
+            training=resolve_counter(session,action)
+            if training is None:training=resolve_training(session,action)
         if astra_bridge is not None:
             model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,approved_route=approved_route,
                 prior_turns=(old["turns"] if old else []) if story_context_version>=1 else None,training=training))
@@ -197,6 +198,9 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
                 complete_travel_background(session,origin=before_location,destination=destination,
                     before_minute=before_minute,profile=profile)
             complete_local_response(sim)
+            if story_context_version>=2 and training is not None:
+                from integrations.adventure_story_combat import counter_opportunity
+                counter_opportunity(session,action,training)
         world=snapshot(session)
         if model_name is not None and installed_profile(model_name,embedding_model)!=profile:
             raise ValueError("Local model artifacts changed during speculative turn")
@@ -272,7 +276,8 @@ def propose_astra_world(*,base,astra_bridge,astra_request):
     from integrations.adventure_turn_review import model_profile,advance_world_step,stage_world_turn
     from integrations.adventure_physical import deceased
     old=validate_session(base)
-    if old["turns"][-1]["packet"].get("boundary")=="player_decision":
+    from integrations.adventure_story_combat import pending_counter
+    if pending_counter(old["world"]["packet"]) or old["turns"][-1]["packet"].get("boundary")=="player_decision":
         raise WorldContinuationRequiresReview("player_decision_required")
     p=profile(astra_bridge)
     if model_profile(old["world"]["packet"])!=p:
