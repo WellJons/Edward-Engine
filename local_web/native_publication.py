@@ -84,8 +84,8 @@ def restored_boundary(saved):
 def restored_reference(saved,revision,*,description=None):
     """Only public labels and known local position, never private actor cards."""
     p,w=restored_boundary(saved)
-    from integrations.canon_migration_perception import local_known_name_policy
-    policy=local_known_name_policy(saved["encounter_binding"]["packet"],p.get("revealed_names",[]))
+    from integrations.adventure_local_cast import cast_policy
+    policy=cast_policy(saved["encounter_binding"]["packet"],p.get("generated_cast",[]),p.get("revealed_names",[]))
     people=[]
     for i,a in enumerate(policy["review"]["packet"]["actors"]):
         if a["access"] not in ("same_room","adjacent_visible"):continue
@@ -143,7 +143,10 @@ def prepare_restored_publication(saved,*,base,action,revision):
     if human!=([action] if action is not None else []):
         raise ValueError("Unexpected human action in restored native journal")
     visible=q["visible"]
-    policy=saved["encounter_binding"]["packet"]
+    from integrations.adventure_local_cast import validate_cast_extension,cast_policy
+    source_policy=saved["encounter_binding"]["packet"]
+    cast=validate_cast_extension(old.get("generated_cast",[]),new.get("generated_cast",[]),current,source_policy)
+    policy=cast_policy(source_policy,cast)
     revealed=discover_local_names(policy,added,q.get("decisions",[]),old.get("revealed_names",[]))
     if revealed!=new.get("revealed_names",[]):raise ValueError("Unestablished local name discovery")
     effective=local_known_name_policy(policy,revealed)
