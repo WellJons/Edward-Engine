@@ -350,3 +350,27 @@ def validate_notion_profile_receipt(capture,identities,profiles):
     if p.get("coverage")!=coverage or p.get("current_scene_id")!=current["id"]:
         raise ArchiveError("Notion actor profile coverage or scene identity mismatch")
     return p
+
+
+def prepare_bound_profiles(capture,identities,memory,*,reviewer):
+    """Reuse exact database card IDs already present in the verified Notion graph.
+
+    Unlike a name-based match, the character-state row and current scene
+    relation independently identify the same source. Offscreen cards that
+    are not in the source graph remain unmapped, not guessed.
+    """
+    from local_web import canon_memory
+    canon_memory.validate(memory)
+    boundary,_=_scene_binding(capture,memory)
+    cards,_=_character_sources(memory)
+    tables={s["table"]:s["rows"] for s in capture["packet"]["sections"]}
+    mappings=[]
+    for row in tables["canon_character_state"]:
+        if row["world"]!=boundary["world"]:continue
+        ident=uuid_id(row["source_id"])
+        if ident not in cards:continue
+        mappings.append({"actor":row["actor"],"page_id":ident,
+            "evidence":"Exact existing canon_character_state.source_id matches a versioned character card in the verified Notion source graph."})
+    if not mappings:
+        raise ArchiveError("No exact runtime character-card links in Notion cache")
+    return prepare_notion_profiles(capture,identities,memory,mappings=mappings,reviewer=reviewer)
