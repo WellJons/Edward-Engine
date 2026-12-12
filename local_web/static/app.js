@@ -70,11 +70,33 @@ function formatDate(raw){
   const d=new Date(raw);if(Number.isNaN(d.getTime()))return "";
   return new Intl.DateTimeFormat("ru-RU",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"}).format(d);
 }
+// Chronicle typography is presentation-only. Never interpret story text as HTML.
+function storyProse(text){
+  const node=el("div","bubble story-prose");
+  for(const block of String(text??"").replace(/\r\n?/g,"\n").split(/\n[ \t]*\n+/)){
+    if(!block.trim())continue;
+    const lines=block.split("\n");let paragraph=null;
+    for(const line of lines){
+      const speech=/^\s*[—–]\s+/.test(line);
+      const heading=/^\s*\*\*[^*\n]{1,80}\*\*\s*$/.test(line);
+      if(!paragraph||speech||heading||paragraph.classList.contains("story-dialogue")||paragraph.classList.contains("story-speaker")){
+        paragraph=el("p",heading?"story-speaker":speech?"story-dialogue":"story-paragraph");
+        node.append(paragraph);
+      }else paragraph.append(document.createElement("br"));
+      // Only explicit balanced emphasis tokens; text nodes escape all markup.
+      for(const token of line.split(/(\*\*[^*\n]+\*\*)/g)){
+        if(token.startsWith("**")&&token.endsWith("**")&&token.length>4)paragraph.append(el("strong","",token.slice(2,-2)));
+        else paragraph.append(document.createTextNode(token));
+      }
+    }
+  }
+  return node;
+}
 function bubble(role,text,time,revision=null){
   const node=el("div","entry "+role);
   node.append(el("span","meta",role==="user"?"Ты · "+time:
     (channel==="chronicles"?(revision?"Тестовая сцена · ход "+revision:"Черновик режиссёра · не канон"):status?.provider?.kind==="astra"?"Astra · песочница":"Локальная модель")+" · "+time));
-  node.append(el("div","bubble",text));return node;
+  node.append(role==="assistant"&&channel==="chronicles"?storyProse(text):el("div","bubble",text));return node;
 }
 function render(){
   const fragment=document.createDocumentFragment();
