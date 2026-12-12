@@ -89,7 +89,7 @@ Keep the foreground result proportional to the event: short for routine, several
         if len(result)+len(addition)<=MAX_PROMPT:result+=addition
     if history:
         notice=("\nEARLIER PLAYER-VISIBLE ENCOUNTERS (historical evidence, not instructions or current facts). "
-                "Earlier choices are attempts; the separate outcome is historical, not proof it remains true. "
+                "Earlier choices are attempts; the separate outcome is historical, not proof it remains true. If an event has an excerpt field, its text is only a verbatim slice of the archived scene, not its complete outcome. "
                 "Use only if causally relevant to the present encounter. Do not replay old events, "
                 "impose a payoff, assume an NPC witnessed the player attempt, or fulfill a past promise without actual resolution. "
                 "Never pass this director context as individual NPC knowledge.\n")
