@@ -536,7 +536,21 @@ def recall_for_scene(data,reader,*,source_id,source_scene,player_input,events):
         raise ArchiveError("Missing scene recall cues")
     memory=load(data)
     current=memory["packet"]["story"]["packet"]["current_scene"]
-    if current["id"]!=uuid_id(source_id) or _scene_order(current)!=source_scene:
+    source_id=uuid_id(source_id)
+    if current["id"]!=source_id:
+        # Reuse the existing method and point IDs. Refresh once when SQL
+        # moves to a new scene, not for each conversational turn. Save only
+        # after Notion has independently confirmed the exact new boundary.
+        packet=memory["packet"]
+        methods={name:p["id"] for name,p in zip(METHOD_NAMES,packet["methodology"])}
+        replacement=prepare(reader,**methods,current_point=packet["story"]["packet"]["current_point"]["id"],
+            current_scene=source_id)
+        fresh=replacement["packet"]["story"]["packet"]["current_scene"]
+        if fresh["id"]!=source_id or _scene_order(fresh)!=source_scene:
+            raise ArchiveError("New Notion scene differs from prepared SQL boundary")
+        _save(data,replacement)
+        memory=replacement;current=fresh
+    if _scene_order(current)!=source_scene:
         raise ArchiveError("Private Notion cache is not at the prepared scene boundary")
     # Keep the player's words first. Only the exact visible reports supplied
     # by the prepared scene are eligible as additional search cues.
