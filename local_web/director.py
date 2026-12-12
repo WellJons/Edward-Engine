@@ -27,6 +27,8 @@ def main():
     recall.add_argument("--query",required=True)
     recall.add_argument("--out",type=Path,required=True)
     recall.add_argument("--max-new",type=int,default=8)
+    recall.add_argument("--archive",action="store_true",help="Search all earlier canonical scene metadata and relevant bodies")
+    recall.add_argument("--refresh-index",action="store_true",help="Refresh archive metadata even at the same scene")
     anchor=sub.add_parser("canon-resume-anchor",help="Locate an exact historical stopping point in private cached scene sources")
     anchor.add_argument("--scene",required=True)
     anchor.add_argument("--block")
@@ -155,13 +157,18 @@ def main():
                 if a.command=="canon-memory-recall":
                     token=os.environ.get("EDWARD_NOTION_TOKEN")
                     if not token:p.error("Set EDWARD_NOTION_TOKEN in this shell")
-                    result=canon_memory.recall_related(a.data,NotionCanonReader.from_token(token),a.query,max_new=a.max_new)
+                    reader=NotionCanonReader.from_token(token)
+                    if a.archive:
+                        result=canon_memory.recall_archive(a.data,reader,a.query,max_new=a.max_new,refresh_index=a.refresh_index)
+                    else:
+                        if a.refresh_index:p.error("--refresh-index requires --archive")
+                        result=canon_memory.recall_related(a.data,reader,a.query,max_new=a.max_new)
                 else:
                     result=canon_memory.excerpts(canon_memory.load(a.data),a.query)
                 a.out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
                 fd=os.open(a.out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
                 with os.fdopen(fd,"w",encoding="utf-8") as f:json.dump(result,f,ensure_ascii=False,allow_nan=False)
-                result={"status":"private_excerpts_saved","count":len(result["excerpts"]),**{k:result[k] for k in ("fetched_count","added_count","skipped_nonhistorical_count") if k in result}}
+                result={"status":"private_excerpts_saved","count":len(result["excerpts"]),**{k:result[k] for k in ("fetched_count","added_count","skipped_nonhistorical_count","indexed_scene_count","cached_body_count") if k in result}}
             print(json.dumps(result,ensure_ascii=False,allow_nan=False))
         except (ArchiveError,ValueError,OSError) as exc:
             p.error("Notion source memory unavailable: "+str(exc))
