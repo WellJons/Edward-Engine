@@ -165,6 +165,10 @@ class AstraNativeTests(unittest.TestCase):
         ids={x["event"]["id"] for x in selected}
         self.assertTrue({2,4,18}<=ids)
         self.assertNotIn(20,ids)
+        actor_only=encounter_sources(history,viewer="Traveler",location="gate",participants=["Mera"],
+            cue="серебряный медальон",actor_only=True)
+        self.assertTrue(actor_only)
+        self.assertTrue(all(x["event"]["actor"]=="Mera" and x["player_attempt"] is None for x in actor_only))
         recalled=next(x["event"] for x in selected if x["event"]["id"]==4)
         span=recalled["excerpt"]
         self.assertEqual(original[span["start"]:span["end"]],recalled["text"])
