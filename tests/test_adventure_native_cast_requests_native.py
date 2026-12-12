@@ -35,7 +35,7 @@ class NativeCastRequestTests(unittest.TestCase):
                 "attributes":attributes,"dialogue_instructions":"Direct and terse.",
                 "example_dialogue":[name+": Give me the address.",name+": I will be back by dusk."]})
             minute=w.clock_minutes
-            result=complete_new_cast(sim,model=model,after_id=last,scope="synthetic")
+            result=complete_new_cast(sim,model=model,after_id=last,scope="synthetic",diagnostic=True)
             self.assertEqual("synthetic_generated_individual",result["status"])
             self.assertEqual(receipt["source_id"],result["source_id"])
             rec=w.get_npc(name)
