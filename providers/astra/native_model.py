@@ -62,6 +62,26 @@ def restored_prose_prompt(prompt):
     prompt=prompt.replace(
         "Keep the foreground result proportional to the event: short for routine, several short paragraphs for consequential conflict, discovery or battle.",
         "Develop the foreground scene in proportion to what happens. Do not impose a two-sentence limit; keep routine transitions concise only when nothing else meaningfully changes.")
+
+    # The Adventure example is a mechanical puzzle demo. Its mandatory
+    # obstruction, tool discovery and offscreen sabotage are not saga rules.
+    # Replace only those clauses, retaining the native delta schema and
+    # the player's agency, location and actual physical constraints.
+    prompt=prompt.replace(
+        "Do NOT grant automatic or effortless success to risky, implausible, or confrontational actions—impose realistic friction, partial failure, tangible costs, suspicion, or NPC pushback.",
+        "Resolve actions according to actual circumstances. Easy actions can succeed directly. Risk, resistance and consequences arise from established facts and independent characters, not a mandatory obstacle.")
+    prompt=prompt.replace(
+        "When the player attempts overt force, prying, lock-breaking, or theft in a room where watchful or hostile NPCs are present, impose immediate physical interference or partial blockage unless a distraction, tool, or leverage was established.",
+        "When the player attempts force or theft, consider whether witnesses actually notice, have the means and motivation to intervene, and how the actor's abilities affect the outcome. Do not guarantee interference.")
+    prompt=prompt.replace(
+        "Whenever the player inspects a sub-area, stair, grate, or container without taking an item into inventory, add at least one concrete operable mechanism or grabbable evidence prop to \x60\"add_affordances\"\x60, and never repeat prior scene descriptions verbatim.",
+        "When inspection reveals a meaningful new local detail, describe it. Add an affordance only when actually useful and consistent with the world; ordinary inspection may reveal nothing new. Do not repeat prior scene descriptions verbatim.")
+    prompt=prompt.replace(
+        "actively manifest their physical consequence in this room so it alters physical traversal, jams or reroutes a doorway/chute/conduit, or forces the actor to physically navigate around the off-screen modification in \x60\"narrative_event\"\x60 and \x60\"add_affordances\"\x60 (never relegate off-screen events solely to background dialogue).",
+        "Let offscreen developments affect the scene when their established causes actually reach it. They may be conveyed through dialogue or evidence. Never force a physical obstruction merely because a rumor exists.")
+    prompt=prompt.replace(
+        "Use only the listed co-located NPCs; never create additional people here.",
+        "Use the established present participants for consequential acts. You may freely describe ordinary background atmosphere and nonpersistent sensory details consistent with the place, without inventing consequential witnesses, new named individuals or new state through prose alone.")
     return prompt
 
 def pack_visible_history(history,room):
