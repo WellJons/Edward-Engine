@@ -40,6 +40,74 @@ class NativeReviewedWorldPreludeTests(unittest.TestCase):
         finally:
             close(session)
 
+    def test_story_background_causal_chain_survives_reload_and_can_be_refused(self):
+        import json
+        from unittest.mock import patch
+        from examples.adventure.story_state import Storylet
+        from examples.adventure.world_ledger import NpcTier
+        from examples.adventure.runner import RichLocalMockModel
+        from scripts.native_session_rehearsal import initial,factory,snapshot,close
+        from scripts.native_turn import complete_remote_story_step
+        from integrations.adventure_checkpoint import restore
+        from integrations.adventure_world_initiative import opportunities
+        from integrations.adventure_turn_review import stage_autonomous
+        class ChoiceModel(RichLocalMockModel):
+            choice="DEFER NOW"
+            def sample_text(self,prompt,**kwargs):
+                if "Available local opportunities:" in prompt and "diagnostic_chain_" in prompt:
+                    return self.choice
+                return super().sample_text(prompt,**kwargs)
+        model=ChoiceModel()
+        session=initial([],model=model);reopened=None
+        key="edward.offscreen.diagnostic_chain"
+        def remote_step(active):
+            sim=active[0]
+            options=opportunities(sim,scope="synthetic",limit=3)
+            remote=[o for o in options if o["kind"]=="remote_initiative" and o["actor"]=="Oren"]
+            self.assertEqual(len(remote),1)
+            base=snapshot(active)
+            with patch("integrations.adventure_world_initiative.opportunities",return_value=remote):
+                self.assertTrue(complete_remote_story_step(active,base_world=base,profile={"mode":"fixture"}))
+            result=snapshot(active)
+            self.assertEqual([],stage_autonomous(result,base=base,scope="synthetic")["packet"]["entries"])
+            return result
+        try:
+            sim,_,routes,_,_=session;w=sim.ledger
+            routes.set_open("watch_house","storehouse",False)
+            sim.roster.rehydrate_from_cold("Oren",target_tier=NpcTier.WARM)
+            loc=w.get_npc("Oren").location_id
+            w.set_world_fact(key,"open")
+            for name,before,after in (("prepare","open","prepared"),("commit","prepared","PRIVATE_CHAIN_COMPLETED")):
+                beat=Storylet(id="diagnostic_chain_"+name,trigger="warm",once=True,
+                    tags=["edward-offscreen"],beat="Choose whether to advance the local supply obligation.",
+                    preconditions=[{"npc_present":"Oren"},{"location_is":loc},{"fact_is":[key,before]}],
+                    effects=[{"set_fact":[key,after]}])
+                w.story.storylets[beat.id]=beat
+            remote_step(session)
+            self.assertEqual("open",w.to_dict()["world_facts"][key])
+            self.assertFalse(w.story.fired.get("diagnostic_chain_prepare",0))
+            self.assertFalse(w.story.fired.get("diagnostic_chain_commit",0))
+            model.choice="EXECUTE diagnostic_chain_prepare"
+            saved=remote_step(session)
+            self.assertEqual("prepared",w.to_dict()["world_facts"][key])
+            self.assertEqual(1,w.story.fired["diagnostic_chain_prepare"])
+            self.assertFalse(w.story.fired.get("diagnostic_chain_commit",0))
+            reopened=restore(copy.deepcopy(saved),factory=lambda:factory([],model=model),scope="synthetic")
+            game=reopened[0];fresh=game.ledger
+            self.assertEqual("prepared",fresh.to_dict()["world_facts"][key])
+            model.choice="EXECUTE diagnostic_chain_commit"
+            remote_step(reopened)
+            self.assertEqual("PRIVATE_CHAIN_COMPLETED",fresh.to_dict()["world_facts"][key])
+            self.assertEqual(1,fresh.story.fired["diagnostic_chain_commit"])
+            completed=[json.loads(e["text"])["beat"] for e in fresh.get_narrative_log()
+                       if e["kind"]=="offscreen_resolution" and e["actor"]=="Oren"]
+            self.assertEqual(["diagnostic_chain_prepare","diagnostic_chain_commit"],completed)
+            self.assertNotIn("PRIVATE_CHAIN_COMPLETED",str(fresh.get_rumors()))
+            self.assertEqual(0,game.player_steps_completed)
+        finally:
+            if reopened is not None:close(reopened)
+            close(session)
+
     def test_real_warm_npc_world_step_precedes_next_explicit_human_turn(self):
         from examples.adventure.world_ledger import NpcTier
         from scripts.native_session_rehearsal import initial,factory,snapshot,close
