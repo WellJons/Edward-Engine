@@ -191,8 +191,12 @@ class BoundedBridge:
             seen=list(self.client.requests.glob(self.prefix+"*.json"))
             if not any(p.stem==ident for p in seen) and len(seen)>=CALL_BUDGET:
                 raise ProviderError("Native Astra request budget exhausted; no automatic continuation")
+            import time
+            started=time.monotonic()
+            if self.scope=="story-director":print(f"[astra] {kind} {len(text)} chars; prior requests={len(seen)}",flush=True)
             self.client.submit(ident,text,scope=self.scope)
             answer=self.client.result(ident,timeout=200)["text"].strip()
+            if self.scope=="story-director":print(f"[astra] complete in {time.monotonic()-started:.1f}s",flush=True)
             if not answer or len(answer)>min(60000,12*limit):
                 raise ProviderError("Native Astra answer exceeds diagnostic bound")
             return answer
