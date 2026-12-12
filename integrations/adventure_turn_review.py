@@ -393,7 +393,7 @@ def advance_world_step(sim,*,actor=None,minutes=None,local_initiative=False,mili
     casts=[]
     if minutes is None:
         from integrations.adventure_native_cast_requests import capture_resolved
-        casts=capture_resolved(sim,actor=actor,after_id=last,scope=scope)
+        casts=capture_resolved(sim,actor=actor,after_id=last,scope=scope,optional=True) if story_initiative else capture_resolved(sim,actor=actor,after_id=last,scope=scope)
     return {"scope":scope,"actor":actor,"minute":w.clock_minutes,"human_steps":before,
             "cast_requests":casts}
 
