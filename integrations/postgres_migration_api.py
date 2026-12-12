@@ -12,11 +12,11 @@ from integrations.postgres_migration_source import (
     BATCH_TABLES,SOURCE_TABLES,GLOBAL_TABLES,_section,_status,validate_capture,audit_actor_links,
 )
 
-SCHEMA_SQL="""SELECT c.table_name,c.column_name,c.data_type
+SCHEMA_SQL="""SELECT c.table_name,jsonb_agg(jsonb_build_object('name',c.column_name,'type',c.data_type) ORDER BY c.ordinal_position) AS columns
 FROM information_schema.columns c
 JOIN information_schema.tables t USING(table_catalog,table_schema,table_name)
 WHERE c.table_schema='engine' AND t.table_type='BASE TABLE'
-ORDER BY c.table_name,c.ordinal_position"""
+GROUP BY c.table_name ORDER BY c.table_name"""
 
 def literal(s):
     if not isinstance(s,str) or not re.fullmatch(r"[a-zA-Z0-9_:\-]+",s):
@@ -36,7 +36,9 @@ def inventory(rows):
     cols={}
     for row in rows:
         t=row["table_name"];ident(t)
-        cols.setdefault(t,[]).append({"name":row["column_name"],"type":row["data_type"]})
+        if t in cols or not isinstance(row["columns"],list) or not row["columns"]:
+            raise ValueError("Invalid source schema inventory")
+        cols[t]=row["columns"]
     return cols
 
 def query_plan(columns,expected,canon_world):
