@@ -77,5 +77,50 @@ class NativeFlowEvidenceTests(unittest.TestCase):
             _verified_flows(sim,actor="Oren",after_id=4)
 
 
+    def test_native_choice_window_retains_leading_choices_and_other_domains(self):
+        from integrations.adventure_offscreen import offer_window
+        rows=[("accept","political"),("decline","political"),("another treaty","political"),
+              ("another stance","political"),("supply","economic"),("march","military"),
+              ("promise","local_commitment")]
+        self.assertEqual(offer_window(rows),[rows[0],rows[1],rows[4],rows[5]])
+        self.assertEqual(offer_window(rows[:3]),rows[:3])
+        self.assertEqual(offer_window(rows[:5]),[rows[0],rows[1],rows[4],rows[2]])
+
+    def test_economic_offer_matches_actual_stock_without_creating_a_flow(self):
+        from integrations.adventure_offscreen import economic_offer
+        source="site:watch_house:granary";target="site:watch_house:reserve"
+        counts={source:5,target:1}
+        w=SimpleNamespace(clock_minutes=0)
+        stock=SimpleNamespace(holders=lambda:set(counts),
+                              stock=lambda holder,resource:counts[holder])
+        w._edward_resource_binding=SimpleNamespace(world=w,_closed=False,
+            _sync=lambda:None,ledger=stock)
+        beat=SimpleNamespace(effects=[{"edward_transfer":[source,target,"grain",3]}])
+        self.assertEqual(economic_offer(w,beat,"watch_house"),
+                         {"kind":"local_transfer","resource":"grain","amount":3})
+        self.assertEqual(counts,{source:5,target:1})
+        counts[source]=2
+        self.assertIs(economic_offer(w,beat,"watch_house"),False)
+        self.assertIsNone(economic_offer(w,SimpleNamespace(effects=[]),"watch_house"))
+
+    def test_shipment_offer_distinguishes_closed_route_from_future_arrival(self):
+        from integrations.adventure_offscreen import economic_offer
+        from unittest.mock import patch
+        w=SimpleNamespace(clock_minutes=50)
+        link=SimpleNamespace(source="s",target="d",resource="grain",latency=2)
+        route=SimpleNamespace(open=True,minutes=60)
+        stock=SimpleNamespace(tick=0,stock=lambda *_:4,remaining_capacity=lambda _:4)
+        w._edward_resource_binding=SimpleNamespace(world=w,_closed=False,
+            _sync=lambda:None,ledger=stock,epoch=0,minutes_per_tick=60)
+        beat=SimpleNamespace(effects=[{"edward_ship":["route",3]}])
+        with patch("integrations.adventure_offscreen._shipment_link",return_value=(link,route)):
+            self.assertEqual(economic_offer(w,beat,"watch_house"),{"kind":"route_shipment",
+                "resource":"grain","amount":3,"earliest_arrival_minute":120})
+            route.open=False
+            self.assertIs(economic_offer(w,beat,"watch_house"),False)
+            route.open=True;route.minutes=90
+            self.assertIs(economic_offer(w,beat,"watch_house"),False)
+
+
 if __name__=="__main__":
     unittest.main()

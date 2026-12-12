@@ -47,6 +47,25 @@ class NativeEconomicPoliticsTests(unittest.TestCase):
                 effects=[{"set_fact":[key,"exchanged"]},
                          {"edward_transfer":[source,target,"grain",3]}])
             w.story.storylets[beat.id]=beat
+            # Deliberately omit a stock predicate from four earlier/high
+            # priority authored offers. Availability must still be checked
+            # before they occupy the original native four-choice window.
+            for i in range(4):
+                bad_key=f"edward.offscreen.unfunded_trade_{i}"
+                w.set_world_fact(bad_key,"uncommitted")
+                bad=Storylet(id=f"unfunded_trade_{i}",trigger="warm",
+                    once=True,tags=["edward-offscreen"],weight=100,
+                    beat="A trade whose stock is unavailable.",
+                    preconditions=[{"npc_present":"Oren"},{"location_is":loc},
+                                   {"fact_is":[bad_key,"uncommitted"]}],
+                    effects=[{"set_fact":[bad_key,"exchanged"]},
+                             {"edward_transfer":[source,target,"grain",99]}])
+                w.story.storylets[bad.id]=bad
+            move=w.director.choose_warm_move(w.get_npc("Oren"))
+            self.assertIn(beat.id,[ident for ident,_ in move.offered])
+            self.assertFalse(any(ident.startswith("unfunded_trade_") for ident,_ in move.offered))
+            self.assertIn("Proposed quantity: 3 grain.",move.call_to_action)
+            self.assertEqual(5,res.ledger.stock(source,"grain"))
             offered=opportunities(sim,scope="synthetic")
             trade=next(x for x in offered if x["actor"]=="Oren")
             self.assertIn("local_transfer",trade["kinds"])

@@ -14,15 +14,12 @@ from core.turns import digest
 
 def _economic_choices(sim, *, limit=4):
     from examples.adventure.world_ledger import NpcTier
-    from integrations.adventure_offscreen import _allowed, _shipment_link
+    from integrations.adventure_offscreen import _allowed, economic_offer
     from integrations.adventure_physical import deceased
     w=sim.ledger
     resources=getattr(w,"_edward_resource_binding",None)
     if resources is None or resources._closed or resources.world is not w:
         return []
-    resources._sync()
-    stock=resources.ledger
-    holders=stock.holders()
     rows=[]
     for npc in w.npcs_in_tier(NpcTier.WARM):
         if (npc.location_id==w.player_location_id
@@ -35,28 +32,9 @@ def _economic_choices(sim, *, limit=4):
                 location_id=npc.location_id,npc_name=npc.name):
             if not _allowed(beat,npc):
                 continue
-            transfers=[e["edward_transfer"] for e in beat.effects if "edward_transfer" in e]
-            ships=[e["edward_ship"] for e in beat.effects if "edward_ship" in e]
-            if bool(transfers)==bool(ships):
-                continue
-            if transfers:
-                source,target,resource,amount=transfers[0]
-                if (source not in holders or target not in holders
-                    or stock.stock(source,resource)<amount):
-                    continue
-                kind="local_transfer"
-            else:
-                name,amount=ships[0]
-                pair=_shipment_link(w,resources,name,npc.location_id)
-                if pair is None:
-                    continue
-                link,route=pair
-                due=resources.epoch+(stock.tick+link.latency)*resources.minutes_per_tick
-                if (not route.open or due-w.clock_minutes<route.minutes
-                    or stock.stock(link.source,link.resource)<amount
-                    or stock.remaining_capacity(name)<amount):
-                    continue
-                kind="route_shipment"
+            offer=economic_offer(w,beat,npc.location_id)
+            if not offer:continue
+            kind=offer["kind"]
             offers.append({"id":beat.id,"hash":digest(beat.to_dict()),"kind":kind})
         if offers:
             offers=sorted(offers,key=lambda x:x["id"])[:4]

@@ -285,7 +285,8 @@ class AstraNativeTests(unittest.TestCase):
         base={"approved":"previous checkpoint"}
         profile={"mode":"astra_shared_synthetic"}
         after={"packet":{"minute":42},"sha256":"old"}
-        with patch("integrations.adventure_world_initiative.opportunities") as options, \
+        with patch("integrations.adventure_regional_response.opportunities",return_value=[]), \
+             patch("integrations.adventure_world_initiative.opportunities") as options, \
              patch("integrations.adventure_military.prepare_selected_commander",return_value=False), \
              patch("integrations.adventure_turn_review.advance_world_step") as advance, \
              patch("scripts.native_turn.snapshot",return_value=after) as snapshot, \
@@ -312,7 +313,8 @@ class AstraNativeTests(unittest.TestCase):
         from integrations.adventure_turn_review import WorldContinuationRequiresReview
         session=(object(),)
         profile={"mode":"astra_shared_synthetic"}
-        with patch("integrations.adventure_world_initiative.opportunities",return_value=[
+        with patch("integrations.adventure_regional_response.opportunities",return_value=[]), \
+             patch("integrations.adventure_world_initiative.opportunities",return_value=[
                 {"kind":"remote_initiative","actor":"Oren"}]), \
              patch("integrations.adventure_military.prepare_selected_commander",return_value=False), \
              patch("integrations.adventure_turn_review.advance_world_step"), \
@@ -354,7 +356,8 @@ class AstraNativeTests(unittest.TestCase):
         from unittest.mock import Mock
         from scripts.native_turn import complete_remote_story_step
         sim=Mock();session=(sim,);profile={"mode":"fixture"}
-        with patch("integrations.adventure_world_initiative.opportunities") as options, \
+        with patch("integrations.adventure_regional_response.opportunities",return_value=[]), \
+             patch("integrations.adventure_world_initiative.opportunities") as options, \
              patch("scripts.native_turn.story_checkpoint",side_effect=[
                  {"packet":{"minute":100}},{"packet":{"minute":101}}]) as checkpoint, \
              patch("integrations.adventure_turn_review.advance_world_step") as advance, \

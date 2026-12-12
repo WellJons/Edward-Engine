@@ -469,6 +469,66 @@ def _military_available(world,beat,*,actor,location):
     return True
 
 
+def economic_offer(world,beat,location):
+    """Project the already established material opportunity, not its success.
+
+    None means this is not an economic storylet; False means its actual
+    stock/route/capacity does not support the proposed operation now.
+    Shared by native choice and private economic discovery.
+    """
+    transfer=next((e["edward_transfer"] for e in beat.effects if "edward_transfer" in e),None)
+    shipment=next((e["edward_ship"] for e in beat.effects if "edward_ship" in e),None)
+    if transfer is None and shipment is None:return None
+    if transfer is not None and shipment is not None:return False
+    resources=getattr(world,"_edward_resource_binding",None)
+    if resources is None or resources._closed or resources.world is not world:return False
+    resources._sync()
+    stock=resources.ledger
+    if transfer is not None:
+        source,target,resource,amount=transfer
+        holders=stock.holders()
+        if source not in holders or target not in holders or stock.stock(source,resource)<amount:
+            return False
+        return {"kind":"local_transfer","resource":resource,"amount":amount}
+    name,amount=shipment
+    pair=_shipment_link(world,resources,name,location)
+    if pair is None:return False
+    link,route=pair
+    due=resources.epoch+(stock.tick+link.latency)*resources.minutes_per_tick
+    if (not route.open or due-world.clock_minutes<route.minutes
+        or stock.stock(link.source,link.resource)<amount or stock.remaining_capacity(name)<amount):
+        return False
+    return {"kind":"route_shipment","resource":link.resource,"amount":amount,
+            "earliest_arrival_minute":due}
+
+
+def offer_window(rows,*,limit=4):
+    """Keep the original two leading choices; make room for other domains.
+
+    Rows already passed the native eligibility checks and are in the
+    original StoryDirector order. This never selects the actor's decision.
+    The two leading choices preserve common paired branches (e.g. accept
+    or decline); use the remaining slots for different kinds of pressure.
+    """
+    if len(rows)<=limit:return list(rows)
+    selected=list(range(min(2,limit)))
+    kinds={rows[i][1] for i in selected}
+    for i,(_,kind) in enumerate(rows):
+        if len(selected)>=limit:break
+        if kind not in kinds:
+            selected.append(i);kinds.add(kind)
+    selected.extend(i for i in range(len(rows)) if i not in selected)
+    return [rows[i] for i in selected[:limit]]
+
+
+def offer_kind(beat,political,economic):
+    if political is not None:return "political"
+    if economic is not None:return "economic"
+    if any(any(k in e for k in ("edward_battle","edward_readiness","edward_departure","edward_report"))
+           for e in beat.effects):return "military"
+    return "local_commitment"
+
+
 def choose(director,npc):
     from examples.adventure.story_director import WarmMove
     world=director._ledger
@@ -477,16 +537,21 @@ def choose(director,npc):
         if current is None:
             return WarmMove(kind="pursue",call_to_action="No local action available. Reply DEFER NOW.")
         pool=[]
-        plans={}
+        plans={};material={}
         for beat in director.eligible("warm",location_id=current.location_id,npc_name=current.name):
             if not _allowed(beat,current):
                 continue
             plan=_political_plan(world,beat,current.name,current.location_id)
             if not _military_available(world,beat,actor=current.name,location=current.location_id):
                 continue
-            if plan is not False:
-                pool.append(beat)
-                plans[beat.id]=plan
+            if plan is False:
+                continue
+            economic=economic_offer(world,beat,current.location_id)
+            if economic is False:
+                continue
+            pool.append((beat,offer_kind(beat,plan,economic)))
+            plans[beat.id]=plan
+            material[beat.id]=economic
         if pool:
             import dataclasses
             from core.turns import digest
@@ -500,8 +565,17 @@ def choose(director,npc):
             # The native scheduler owns this transient in-flight decision.
             # Bind every offered authored opportunity by immutable digest.
             # No additional saved state, no unoffered action authority.
-            pool=pool[:4]
-            descriptions="; ".join(f"{b.id}: {political_rules.choice_text(b,plans[b.id])}" for b in pool)
+            pool=[b for b,_ in offer_window(pool)]
+            descriptions=[]
+            for b in pool:
+                description=political_rules.choice_text(b,plans[b.id])
+                offer=material[b.id]
+                if offer is not None:
+                    description+=f" Proposed quantity: {offer['amount']} {offer['resource']}."
+                    if offer["kind"]=="route_shipment":
+                        description+=" Dispatch is not delivery; estimated earliest arrival minute "+str(offer["earliest_arrival_minute"])+"."
+                descriptions.append(f"{b.id}: {description}")
+            descriptions="; ".join(descriptions)
             choices=" or ".join(f"EXECUTE {b.id}" for b in pool)
             return ScopedWarmMove(kind="storylet",storylet=pool[0],
                 actor=current.name,location=current.location_id,
