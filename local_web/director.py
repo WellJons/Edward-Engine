@@ -14,6 +14,14 @@ def main():
     canon.add_argument("--entity",action="append",default=[])
     canon.add_argument("--predecessors",type=int,default=3)
     canon.add_argument("--per-relation",type=int,default=3)
+    refresh=sub.add_parser("canon-refresh",help="Save private read-only source memory; no story mutation")
+    for key in ("runbook","protocol","v5","narrative-package","current-point","current-scene"):
+        refresh.add_argument("--"+key,required=True)
+    refresh.add_argument("--predecessors",type=int,default=3)
+    sub.add_parser("canon-memory-status",help="Inspect local cached source counts; no network")
+    search=sub.add_parser("canon-memory-find",help="Retrieve private exact source excerpts locally")
+    search.add_argument("--query",required=True)
+    search.add_argument("--out",type=Path,required=True)
     sub.add_parser("pending")
     sub.add_parser("native-enable")
     sub.add_parser("native-status")
@@ -47,6 +55,32 @@ def main():
             p.error("Notion preview failed: "+str(exc))
         return
     if a.data.resolve().is_relative_to(Path(__file__).resolve().parents[1]): p.error("Data must be outside repository")
+    if a.command in ("canon-refresh","canon-memory-status","canon-memory-find"):
+        from core.archive import ArchiveError
+        from local_web import canon_memory
+        from integrations.notion_canon_reader import NotionCanonReader
+        try:
+            if a.command=="canon-refresh":
+                token=os.environ.get("EDWARD_NOTION_TOKEN")
+                if not token:p.error("Set EDWARD_NOTION_TOKEN in this shell")
+                reader=NotionCanonReader.from_token(token)
+                result=canon_memory.refresh(a.data,reader,runbook=a.runbook,protocol=a.protocol,
+                    v5=a.v5,narrative_package=a.narrative_package,current_point=a.current_point,
+                    current_scene=a.current_scene,predecessors=a.predecessors)
+            elif a.command=="canon-memory-status":
+                result=canon_memory.summary(canon_memory.load(a.data))
+            else:
+                if a.out.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
+                    p.error("Use a private output file outside checkout")
+                result=canon_memory.excerpts(canon_memory.load(a.data),a.query)
+                a.out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+                fd=os.open(a.out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+                with os.fdopen(fd,"w",encoding="utf-8") as f:json.dump(result,f,ensure_ascii=False,allow_nan=False)
+                result={"status":"private_excerpts_saved","count":len(result["excerpts"])}
+            print(json.dumps(result,ensure_ascii=False,allow_nan=False))
+        except (ArchiveError,ValueError,OSError) as exc:
+            p.error("Notion source memory unavailable: "+str(exc))
+        return
     s=Store(a.data/"chat.sqlite3")
     if a.command=="pending": print(json.dumps(s.page("chronicles")["active"],ensure_ascii=False))
     elif a.command=="native-enable":
@@ -54,7 +88,6 @@ def main():
     elif a.command=="native-status":print(json.dumps(s.native_status()))
     elif a.command=="native-job-export":
         from local_web.jobs import Jobs,sealed
-        import os
         if a.out.resolve().is_relative_to(Path(__file__).resolve().parents[1]):p.error("Use private output outside checkout")
         job=Jobs(s).current()
         if job is None:print("No pending native job.")
@@ -85,7 +118,6 @@ def main():
         base=s.native_base()
         if base is None:print("No approved native base yet.")
         else:
-            import os
             raw=json.dumps(base,ensure_ascii=False,allow_nan=False).encode("utf-8")
             a.out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
             fd=os.open(a.out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
@@ -125,7 +157,6 @@ def main():
         except ProviderPending:
             print("Astra request pending; repeat the same command to check, not resubmit.")
             return
-        import os
         a.out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
         fd=os.open(a.out,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
         with os.fdopen(fd,"w",encoding="utf-8") as f:json.dump(result,f,ensure_ascii=False,allow_nan=False)

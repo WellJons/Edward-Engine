@@ -51,3 +51,24 @@ python -m local_web.director canon-preview --current-point "<current-point-page-
 ```
 
 The command is GET-only, does not create/open the local SQLite store, does not persist the token or snapshot, and prints source IDs, titles, edit timestamps, hashes and relation summaries only. It never prints page bodies, hidden profile properties or secrets. Repeat `--entity` for additional entity cards when needed. The output is a diagnostic report, not a story context handed to Astra and not a canonical publication.
+
+## Persistent private source memory
+
+`canon-refresh` reads runbook, protocol, V5 and narrative package first, then
+the exact current-point/scene relations, participants, threads, predecessors
+and scene-related world/arc pages. All IDs are supplied at runtime.
+
+```powershell
+python -m local_web.director --data "$HOME/edward-canon" canon-refresh --runbook "<id>" --protocol "<id>" --v5 "<id>" --narrative-package "<id>" --current-point "<id>" --current-scene "<id>"
+python -m local_web.director --data "$HOME/edward-canon" canon-memory-status
+python -m local_web.director --data "$HOME/edward-canon" canon-memory-find --query "пламенная молния" --out "$HOME/private-canon-excerpts.json"
+```
+
+Refresh uses the same EDWARD_NOTION_TOKEN environment variable as preview.
+The cache is a private atomically replaced file, separate from chat SQLite
+and Git. Failed refresh retains the previous file but does not attest that
+it is current. Status and exact excerpt lookup make no Notion/model calls.
+Lookup reuses core.retrieval; its lexical score is not a relevance guarantee
+or an actor knowledge filter. No automatic import into the synthetic world,
+no raw canon in shared Astra, no endpoint rollback or Notion write. The
+private directory and exports require local filesystem access controls.
