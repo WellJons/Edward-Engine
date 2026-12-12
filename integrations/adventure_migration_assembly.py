@@ -17,7 +17,7 @@ def assemble(capture,identities,geography,routes,physical,plan,*,scope,notion_pr
         raise ValueError("Detached structural rehearsal only")
     p=plan["packet"]
     if plan!=prepare_plan(capture,identities,geography,routes,physical,
-            placements=p["placements"],reviewer=p["reviewer"],notion_profiles=notion_profiles):
+            placements=p["placements"],reviewer=p["reviewer"],notion_profiles=notion_profiles,player_physical=p.get("player_physical")):
         raise ValueError("Changed integrated migration plan")
     world,guard=build_topology(capture,geography,routes,identities,scope=scope)
     resources=None
@@ -32,11 +32,15 @@ def assemble(capture,identities,geography,routes,physical,plan,*,scope,notion_pr
                 relationships=seed["relationships"],formative_memories=seed["memories"]))
             if seed["profile"] is not None:
                 profiles[seed["native_name"]]=seed["profile"]["packet"]["profile"]
+        human=p.get("player_physical")
+        if human is not None:profiles[p["player"]]=human["profile"]["packet"]["profile"]
         resources=ResourceBinding(world,scope=scope)
         binding=PhysicalBinding(guard,resources,profiles,scope=scope) if profiles else None
         if binding is None and any(s["conditions"] for s in p["seeds"]):
             raise ValueError("Prior conditions require a reviewed physical profile in this rehearsal")
-        for seed in p["seeds"]:
+        physical_seeds=list(p["seeds"])
+        if human is not None:physical_seeds.append({"native_name":p["player"],"conditions":human["conditions"]})
+        for seed in physical_seeds:
             for condition in seed["conditions"]:
                 c=condition["packet"]
                 ident="integration-test-prior-"+digest([capture["hash"],c["actor"],c["field"]])[:40]
