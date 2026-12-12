@@ -99,3 +99,34 @@ def review_player_resume(capture,plan,source,*,inventory,status,observation,evid
     return _seal({"source":source["hash"],"history":history_review["hash"] if history_review else None,
         "evidence":evidence,"resume":resume,"status":"private_reviewed_player_boundary",
         "canonical_activation_allowed":False})
+
+
+def resume_from_sources(capture,plan,source,memory,*,reviewer,scope):
+    """Open the exact recovered boundary without inventing a full inventory.
+
+    Only for a local rehearsal: the native list contains confirmed items,
+    not a statement that all other items are absent. The actual Notion
+    current scene must match the captured endpoint; the older character
+    card's dynamic status never overwrites the newer runtime condition.
+    """
+    import json
+    from local_web import canon_memory
+    from integrations.notion_stage import uuid_id
+    if scope!="synthetic" or source!=player_source(capture) or digest(plan["packet"])!=plan["hash"]:
+        raise ValueError("Exact local player source required")
+    s=source["packet"];p=plan["packet"]
+    canon_memory.validate(memory)
+    current=memory["packet"]["story"]["packet"]["current_scene"]
+    if (p["capture"]!=capture["hash"] or p["boundary"]!=s["boundary"]
+        or current["id"]!=uuid_id(s["boundary"]["source_id"])
+        or canon_memory._scene_order(current)!=s["boundary"]["source_scene"]
+        or current["properties"].get("Статус")!="Текущая"
+        or current["properties"].get("Конечная секунда")!=s["boundary"]["endpoint"]):
+        raise ValueError("Current Notion scene differs from captured player boundary")
+    condition=json.dumps(s["condition"],ensure_ascii=False,sort_keys=True)
+    return review_resume(plan,observation=s["boundary"]["endpoint"],inventory=[],
+        inventory_complete=False,status=condition,
+        evidence="Exact runtime player source "+source["hash"]+
+            "; current Notion scene "+current["source_hash"]+
+            "; inventory not fully established; no item absence inferred",
+        reviewer=reviewer,scope=scope)
