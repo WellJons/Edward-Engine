@@ -255,6 +255,54 @@ def inline_player_projection(inputs,inline,action):
     return {"observations":obs,"visible":[{"id":event["id"],"channel":"environment",
         "text":public,"evidence":"Visible outcome supplied by same native resolution","translated_from":None}]}
 
+
+def inline_npc_projection(inputs,inline):
+    """Reuse an NPC's own view only for the exact applied native action.
+
+    Translation, changed outcomes, or unmatched observations still need
+    the existing director projection; no fabricated translation is allowed.
+    """
+    if not isinstance(inline,dict):return None
+    events=inputs["events"]
+    if len(events)!=1 or events[0]["kind"]!="npc_resolution":return None
+    event=events[0]
+    action=inline.get("action")
+    if not isinstance(action,str) or not action.strip():return None
+    if event["text"] not in (action,event["actor"]+" "+action):return None
+    cast={a["native_name"]:a for a in inputs["cast"]}
+    actor=cast.get(event["actor"])
+    if actor is None or actor["access"] not in ("same_room","adjacent_visible"):return None
+    # A translator may have an actual prior utterance to translate. Let the
+    # director link that event instead of losing the translation relation.
+    if actor.get("translation_sources"):return None
+    view=inline.get("view")
+    if not isinstance(view,dict):return None
+    public=view.get("public")
+    channel=view.get("channel")
+    allowed={"direct":{"direct","nonverbal"},"nonverbal":{"nonverbal"},
+        "translation_required":{"untranslated","nonverbal"},"unknown":{"untranslated","nonverbal"}}
+    if channel not in allowed.get(actor["comprehension"],set()):return None
+    if actor["access"]=="adjacent_visible" and channel!="nonverbal":return None
+    if not isinstance(public,str) or not public.strip() or len(public)>16000:return None
+    keys=inline.get("cast")
+    recipients=view.get("recipients")
+    if not isinstance(keys,dict) or not isinstance(recipients,dict):return None
+    by_name={name:key for key,name in keys.items()}
+    obs=[]
+    for row in inputs["pending"]:
+        name=row["recipient"]
+        if row["text"]!=event["text"]:return None
+        key=by_name.get(name)
+        if key is None or key not in recipients:return None
+        text=recipients[key]
+        if text is not None and (not isinstance(text,str) or not text.strip() or len(text)>16000):return None
+        if name!=inputs["player"] and (name not in cast or cast[name]["access"] not in ("same_room","adjacent_visible")) and text is not None:return None
+        obs.append({"id":row["id"],"decision":"deliver" if text is not None else "omit",
+            "text":text,"evidence":"Perception supplied by same native NPC action"})
+    return {"observations":obs,"visible":[{"id":event["id"],"channel":channel,
+        "text":public,"evidence":"Visible outcome supplied by same native NPC action","translated_from":None}]}
+
+
 def project_with_astra(session,base,capture,identities,plan,source,binding,*,client,request,scope,timeout=200,prior_view=None,inline_action=None):
     """One batched shared-director projection, not independent review.
 
@@ -283,9 +331,13 @@ def project_with_astra(session,base,capture,identities,plan,source,binding,*,cli
     response=inline_player_projection(inputs,inline,inline_action) if prior_view is None else None
     if response is not None:
         print("[phase] reuse native inline player perception",flush=True)
-    elif not inputs["events"] and not inputs["pending"]:
+    elif len(inputs["events"])==1 and inputs["events"][0]["kind"]=="npc_resolution":
+        npc=sim.roster.get_live_entity(inputs["events"][0]["actor"])
+        response=inline_npc_projection(inputs,getattr(npc,"_edward_inline_projection",None))
+        if response is not None:print("[phase] reuse native inline NPC perception",flush=True)
+    if response is None and not inputs["events"] and not inputs["pending"]:
         response={"observations":[],"visible":[]}
-    else:
+    elif response is None:
         prompt=("Ты режиссёр Хроник Эдварда. Это репетиция на копии канона. Не вызывай инструменты. "
             "Разбери ТОЛЬКО уже разрешённые движком события и наблюдения. Не добавляй событий, слов, "
             "действий, исцелений или решений героя. Не принимай решения за NPC. Учитывай отдельную "
