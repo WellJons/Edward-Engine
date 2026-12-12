@@ -80,46 +80,9 @@ def discover(base,*,boundary,scope,factory=None,local_profile=None):
                         options.append(_option("formation_arrival",{"formation":formation}))
                         if len(options)>=8:
                             break
-                # Match only actual delivered historical reports to an
-                # established assigned NPC, not globally known journal data.
-                receipts={digest(r):r for e in log if e["kind"]=="military_review"
-                    for r in [json.loads(e["text"])]}
-                for recipient,actor in sorted(p["notices"].get("recipient_entities",{}).items()):
-                    npc=w.get_npc(actor)
-                    if (actor==w.player_name or npc is None or deceased(w,actor)
-                        or npc.tier.value not in ("hot","warm")
-                        or npc.location_id.startswith("edward_transit_")
-                        or (npc.tier.value=="hot")!=(npc.location_id==w.player_location_id)
-                        or sim.roster.get_live_entity(actor) is None):
-                        continue
-                    for line in notice.received(recipient).splitlines():
-                        if not line.startswith("- "):
-                            continue
-                        report=json.loads(line[2:])
-                        evidence=report.get("evidence","")
-                        if not re.fullmatch(r"native-formation:[a-f0-9]{64}",evidence):
-                            continue
-                        h=evidence.split(":")[1]
-                        r=receipts.get(h)
-                        if not r:
-                            continue
-                        formation=r["formation"]
-                        dispatch="edward.military.dispatch."+digest({"receipt":h,"recipient":recipient})
-                        used="edward.military.initiative."+digest({"formation":formation,"receipt":h,"actor":actor})
-                        key="edward.military.aftermath."+digest({"source":r["source_id"],"formation":formation})
-                        expected={"kind":"historical_formation_report","formation":formation,
-                            "faction":r["faction"],"location":r["location"],"minute":r["minute"],
-                            "personnel":r["after"],"spent":r["spent"]}
-                        try:
-                            actual=json.loads(report["claim"])
-                        except (ValueError,TypeError):
-                            continue
-                        if (actual==expected and facts.get("edward.military.commander."+formation)==actor
-                            and facts.get(dispatch)==str(report["message_id"])
-                            and facts.get(key)==h and used not in facts):
-                            options.append(_option("commander_initiative",{"formation":formation,
-                                "recipient":recipient,"message_id":report["message_id"]}))
-                            break
+                from integrations.adventure_military import commander_opportunities
+                options.extend(_option("commander_initiative",args)
+                    for args in commander_opportunities(session,log=log,facts=facts))
                 # Actual reviewed personal witness receipts, not an
                 # inference that every witness changed personality.
                 reviewed={(r["actor"],r["source_id"]) for e in log if e["kind"]=="psychology_review"
