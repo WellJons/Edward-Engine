@@ -459,8 +459,8 @@ def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None,arc
 def propose_world(*,base,preparation=None,model_name=None,embedding_model=None):
     """One bounded world initiative, not another human input.
 
-    Original agenda priority is retained. Specialized arrival/development
-    work must be reviewed through its own contract rather than skipped.
+    Urgent work retains its review boundary. Nonurgent private work
+    remains pending while an eligible visible scene can proceed.
     """
     from integrations.adventure_agenda import stage_next
     from integrations.adventure_turn_review import stage_world_turn,model_profile
@@ -483,7 +483,8 @@ def propose_world(*,base,preparation=None,model_name=None,embedding_model=None):
         # input list is a guard against requesting any human action.
         kwargs={"local_profile":profile,"factory":lambda:factory([],model=models("diagnostic-world"),embedder=embedders("diagnostic-world"))}
     result=stage_next(start_world,boundary="continue_world",
-        reviewer="fixture world proposal, not approval" if model_name is None else "Local model world proposal, not approval",scope="synthetic",**kwargs)["packet"]
+        reviewer="fixture world proposal, not approval" if model_name is None else "Local model world proposal, not approval",
+        scope="synthetic",visible_continuation=True,**kwargs)["packet"]
     if model_name is not None and installed_profile(model_name,embedding_model)!=profile:
         raise ValueError("Local model artifacts changed during speculative turn")
     if result.get("kind")=="local_initiative":raw=result["result"]["candidate"]

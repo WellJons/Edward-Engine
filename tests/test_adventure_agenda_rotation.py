@@ -65,6 +65,17 @@ class AgendaRotationTests(unittest.TestCase):
         timer=option(5,"native_timed_boundary")
         self.assertEqual(default_option([timer,*rows],local_profile=profile),timer)
 
+    def test_fixture_visible_continuation_retains_private_agenda_and_urgent_boundary(self):
+        rows=[option(1,"offscreen_development"),option(2,"remote_initiative"),
+              option(3,"commander_initiative"),option(4,"local_initiative")]
+        self.assertEqual(default_option(rows),rows[0])
+        self.assertEqual(default_option(rows,visible_continuation=True),rows[2])
+        self.assertEqual(default_option(rows,visible_continuation=True,
+            local_profile={"mode":"local_ollama"}),rows[3])
+        self.assertEqual(default_option(rows[:2],visible_continuation=True),rows[0])
+        due=option(5,"formation_arrival")
+        self.assertEqual(default_option([due,*rows],visible_continuation=True),due)
+
     def test_rejects_duplicate_or_malformed_agenda_options(self):
         row=option(1,"local_initiative")
         for rows,cursor,limit in (([row,row],0,31),([{"id":"bad","kind":"x","args":{}}],0,31),

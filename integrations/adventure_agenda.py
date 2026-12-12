@@ -52,17 +52,20 @@ def urgent_option(item):
             (item["kind"]=="native_journey_arrival" and item["args"].get("minutes",61)<=60))
 
 
-def default_option(options, *, local_profile=None):
+def default_option(options, *, local_profile=None, visible_continuation=False):
     """Choose within the qualified provider path without losing private work.
 
-    Local Ollama is qualified for a local initiative only. A nonurgent
-    specialist item remains offered in the agenda but need not block an
-    otherwise available local scene. An urgent first item retains the
-    specialist-review boundary, as does a world with no local choice.
+    Local Ollama is qualified for a local initiative only. The fixture
+    publication path can also stage a commander initiative. A nonurgent
+    specialist item remains in the private agenda but need not block an
+    available visible scene. Urgent work keeps its review boundary.
     """
     first=options[0]
-    if local_profile is not None and not urgent_option(first):
-        return next((o for o in options if o["kind"]=="local_initiative"),first)
+    if not urgent_option(first):
+        if local_profile is not None:
+            return next((o for o in options if o["kind"]=="local_initiative"),first)
+        if visible_continuation:
+            return next((o for o in options if o["kind"] in ("local_initiative","commander_initiative")),first)
     return first
 
 
@@ -384,12 +387,14 @@ def stage(base,agenda,*,choice,reviewer,scope,factory=None,local_profile=None):
         "publication_allowed":False})
 
 
-def stage_next(base,*,boundary,reviewer,scope,factory=None,local_profile=None):
+def stage_next(base,*,boundary,reviewer,scope,factory=None,local_profile=None,visible_continuation=False):
     """Select the first eligible item in the bounded private agenda.
 
     The native world controls what is actually eligible. Urgent work
     precedes the rotating private agenda. A qualified local-model path
     may select local initiative ahead of nonurgent specialist work.
+    Explicit visible continuation also limits fixture selection to its
+    supported visible candidate contracts.
     A trusted director can instead select another offered ID. Never loop automatically
     past a meaningful player boundary, and never approve one's own result.
     """
@@ -398,7 +403,8 @@ def stage_next(base,*,boundary,reviewer,scope,factory=None,local_profile=None):
     if p["status"]!="ready":
         return _seal({"scope":scope,"base":base["sha256"],"status":p["status"],
             "agenda_hash":agenda["hash"],"publication_allowed":False})
-    choice=default_option(p["options"],local_profile=local_profile)
+    choice=default_option(p["options"],local_profile=local_profile,
+        visible_continuation=visible_continuation)
     return stage(base,agenda,choice=choice["id"],reviewer=reviewer,
         scope=scope,factory=factory,local_profile=local_profile)
 

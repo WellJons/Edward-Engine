@@ -1008,11 +1008,15 @@ class NativeTurnReviewTests(unittest.TestCase):
 
     def test_offscreen_npcs_start_unscripted_dialogue_without_inventing_agreement(self):
         from examples.adventure.runner import RichLocalMockModel
-        from scripts.native_session_rehearsal import initial,close
+        from scripts.native_session_rehearsal import initial,close,snapshot,factory
         from integrations.adventure_turn_review import advance_world_step
-        from concordia.typing.entity import free_action_spec
-        from concordia.components.game_master.switch_act import DEFAULT_RESOLUTION_COMPONENT_KEY
-        import time,json
+        from integrations.adventure_talemate_progression import prepare
+        from integrations.adventure_checkpoint import restore
+        from integrations.adventure_talemate_scene import _entry
+        from core.turns import digest
+        from examples.adventure import roster_manager,world_ledger
+        from concordia.components.agent.memory import DEFAULT_MEMORY_COMPONENT_KEY
+        import json
         class DialogueModel(RichLocalMockModel):
             choice=""
             def sample_text(self,prompt,**kwargs):
@@ -1021,6 +1025,7 @@ class NativeTurnReviewTests(unittest.TestCase):
                 return super().sample_text(prompt,**kwargs)
         model=DialogueModel()
         session=self._local_political_fixture(treaty=True,session=initial([],model=model))
+        restored=None
         try:
             sim=session[0];w=sim.ledger
             move=self._political_offer(session,"Tarin")
@@ -1038,6 +1043,19 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertNotIn("I refuse to support your proposed levy.",str(sim.observation_queue.get_all().get(w.player_name,())))
             self.assertEqual(facts,w.to_dict()["world_facts"])
             self.assertEqual(before,sim.player_steps_completed)
+            saved=snapshot(session)
+            exact={rows[0]["id"]:digest(_entry(rows[0]))}
+            for actor in ("Tarin","Mera"):
+                brief=prepare(saved,actor=actor,reviewed_hashes=exact,
+                    reviewer="Fixture independent dialogue review",scope="synthetic")["packet"]
+                self.assertEqual("offscreen_address",brief["sources"][0]["kind"])
+                self.assertEqual(actor,brief["actor"])
+            with self.assertRaises(ValueError):
+                prepare(saved,actor="Oren",reviewed_hashes=exact,
+                    reviewer="Fixture unrelated NPC",scope="synthetic")
+            with self.assertRaises(ValueError):
+                prepare(saved,actor=w.player_name,reviewed_hashes=exact,
+                    reviewer="Fixture absent player",scope="synthetic")
             # A different real NPC now owns the response, not the sender.
             self._political_offer(session,"Mera")
             model.choice="SPEAK TO Tarin: Then explain who will pay the workers."
@@ -1047,12 +1065,29 @@ class NativeTurnReviewTests(unittest.TestCase):
             self.assertIn("Then explain who will pay the workers.",str(sim.observation_queue.get_all().get("Tarin",())))
             self.assertEqual(facts,w.to_dict()["world_facts"])
             self.assertEqual(before,sim.player_steps_completed)
+            # The addressed observation was actually consumed into Mera's
+            # original individual bank. Native hibernation and reload must
+            # retain it, not reconstruct it from an omniscient journal.
+            self._political_offer(session,"Mera")
+            mera=sim.roster.get_live_entity("Mera")
+            self.assertIsNotNone(mera)
+            memory=mera.get_component(DEFAULT_MEMORY_COMPONENT_KEY)
+            memory.update()
+            self.assertIn("I refuse to support your proposed levy.",str(roster_manager.extract_entity_memories(mera)))
+            sim.roster.hibernate_to_cold("Mera")
+            restored=restore(json.loads(json.dumps(snapshot(session))),
+                factory=lambda:factory([],model=model),scope="synthetic")
+            peer=restored[0].roster.rehydrate_from_cold("Mera",target_tier=world_ledger.NpcTier.WARM)
+            self.assertIn("I refuse to support your proposed levy.",str(roster_manager.extract_entity_memories(peer)))
+            self.assertNotIn("I refuse to support your proposed levy.",str(
+                roster_manager.extract_entity_memories(restored[0].player_entity)))
             # An unoffered target cannot receive an invented conversation.
             self._political_offer(session,"Tarin")
             model.choice="SPEAK TO "+w.player_name+": You must obey."
             advance_world_step(sim,actor="Tarin",scope="synthetic")
             self.assertEqual(2,len([e for e in w.get_narrative_log() if e["kind"]=="offscreen_address"]))
         finally:
+            if restored is not None:close(restored)
             close(session)
 
     def _political_execute(self,s,actor,id,move=None,*,native=False):
