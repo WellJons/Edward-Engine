@@ -1,6 +1,6 @@
 """Explicit player-selected local travel over the existing native route table.
 
-No natural-language intent guessing, new map edges, teleport, second clock,
+Exact natural-language route labels only; no intent guessing, new map edges, teleport, second clock,
 or hidden route disclosure. Only the current settled synthetic scene.
 """
 from integrations.adventure_turn_review import _native_ledger,model_profile
@@ -34,12 +34,43 @@ def choices(base):
         result.append({"id":target,"name":dest["name"],"minutes":route["minutes"]})
     return sorted(result,key=lambda r:(r["name"],r["id"]))
 
+def _normal_label(value):
+    return " ".join(value.casefold().replace("ё","е").split())
+
+
+def natural_destination(action):
+    """Recognize only a complete voluntary departure sentence.
+
+    The destination still has to match one exact actual route name or ID.
+    No fuzzy matching, compound actions, questions, conditional intent,
+    quoted speech, or arbitrary route creation.
+    """
+    import re
+    if not isinstance(action,str) or len(action)>240 or any(x in action for x in ("\n","\r","?","!")):
+        return None
+    text=_normal_label(action.strip().removesuffix("."))
+    match=re.fullmatch(
+        r"(?:(?:эд|эдвард) (?:идет|направляется|отправляется|движется)|(?:я )?(?:иду|направляюсь|отправляюсь|двигаюсь)) (?:в|к|на|до) (.+)",text)
+    if match is None:
+        match=re.fullmatch(r"(?:i go|i head|go|head) to (.+)",text)
+    if match is None:return None
+    target=match.group(1).strip()
+    if not target or len(target)>160:return None
+    return target
+
+
 def resolve(base,action):
     target=requested_destination(action)
+    if target is not None:
+        match=[r for r in choices(base) if r["id"]==target]
+        if len(match)!=1:raise ValueError("Этот путь сейчас недоступен")
+        return match[0]
+    target=natural_destination(action)
     if target is None:return None
-    match=[r for r in choices(base) if r["id"]==target]
-    if len(match)!=1:raise ValueError("Этот путь сейчас недоступен")
-    return match[0]
+    match=[r for r in choices(base) if target in (_normal_label(r["id"]),_normal_label(r["name"]))]
+    # A missing/ambiguous name is normal narrative input, not authorization.
+    # The existing GM receives no route permit in that case.
+    return match[0] if len(match)==1 else None
 
 
 def scene_reference(pair,turn,reference):
