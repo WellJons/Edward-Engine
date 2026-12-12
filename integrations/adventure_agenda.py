@@ -26,6 +26,76 @@ def _session(base,factory):
     from scripts.native_session_rehearsal import factory as fixture_factory
     return restore(copy.deepcopy(base),factory=factory or (lambda:fixture_factory([])),scope="synthetic")
 
+
+# Stable agenda lanes. Urgent native consequences stay first; other domains
+# rotate using the last accepted native journal ID (not wall-clock guessing).
+_URGENT_KINDS=frozenset({
+    "formation_arrival","native_journey_arrival","native_timed_boundary",
+    "native_road_impact_review",
+})
+_AGENDA_LANES=(
+    frozenset({"psychology_proposal","offscreen_development","native_cast_proposal"}),
+    frozenset({"native_political_initiative","native_macro_treaty_review","regional_report_response"}),
+    frozenset({"native_economic_initiative"}),
+    frozenset({"local_initiative","remote_initiative","commander_initiative"}),
+    frozenset({"regional_crisis_review"}),
+    frozenset({"frontier_expansion"}),
+)
+_PROTECTED_KINDS=frozenset({
+    "local_initiative","remote_initiative","native_political_initiative",
+    "native_economic_initiative","native_journey_arrival",
+})
+
+
+def prioritize_options(options, *, cursor, limit=31):
+    """Fairly expose independent world domains without delaying due events.
+
+    This is ordering only: it neither executes a world action nor changes
+    the underlying NPC decision. A monotonically increasing accepted journal
+    ID rotates domain lanes, so a busy politics/economy stream cannot always
+    occupy the first agenda slot. Rejected/no-op candidates do not advance it.
+    """
+    if (not isinstance(options,list) or len(options)>256
+        or type(cursor) is not int or cursor<0
+        or type(limit) is not int or not 1<=limit<=64):
+        raise ValueError("Bounded native agenda required")
+    seen=set()
+    groups={i:[] for i in range(len(_AGENDA_LANES))}
+    urgent=[];other=[]
+    for item in options:
+        if (not isinstance(item,dict) or set(item)!={"id","kind","args"}
+            or not isinstance(item["id"],str) or len(item["id"])!=64
+            or item["id"] in seen or not isinstance(item["kind"],str)
+            or not item["kind"] or not isinstance(item["args"],dict)):
+            raise ValueError("Unique sealed native agenda options required")
+        seen.add(item["id"])
+        kind=item["kind"]
+        if kind in _URGENT_KINDS:
+            urgent.append(item)
+            continue
+        lane=next((i for i,kinds in enumerate(_AGENDA_LANES) if kind in kinds),None)
+        if lane is None:other.append(item)
+        else:groups[lane].append(item)
+    ordered=list(urgent)
+    start=cursor%len(_AGENDA_LANES)
+    for offset in range(len(_AGENDA_LANES)):
+        ordered.extend(groups[(start+offset)%len(_AGENDA_LANES)])
+    ordered.extend(other)
+    if len(ordered)<=limit:
+        return ordered
+    # Retain one available route for each autonomous/remote domain before
+    # filling remaining capacity in the rotated order.
+    head=ordered[:min(15,limit)]
+    chosen={x["id"] for x in head}
+    protected=[]
+    for kind in sorted(_PROTECTED_KINDS):
+        item=next((x for x in ordered if x["kind"]==kind and x["id"] not in chosen),None)
+        if item is not None:
+            protected.append(item);chosen.add(item["id"])
+    result=head+protected
+    result.extend(x for x in ordered if x["id"] not in chosen)
+    return result[:limit]
+
 def discover(base,*,boundary,scope,factory=None,local_profile=None):
     """Offer existing eligible work; never advance time or choose for player.
 
@@ -175,17 +245,13 @@ def discover(base,*,boundary,scope,factory=None,local_profile=None):
                 for stub in sorted(w.unexpanded_adjacent_locations(w.player_location_id),
                                    key=lambda x:x.location_id)[:3]:
                     options.append(_option("frontier_expansion",{"location_id":stub.location_id}))
-                # Bounded deterministic choices; always retain local
-                # initiative if available, even when remote work is queued.
-                # Preserve at least one path to autonomous agency under
-                # a large backlog of private receipts. The native actor
-                # still chooses their own action, not the agenda ranking.
-                protected={"local_initiative","remote_initiative",
-                           "native_political_initiative","native_economic_initiative",
-                           "native_journey_arrival"}
-                options=options[:15]+[x for x in options[15:]
-                    if x["kind"] in protected][:16]
+                # Deduplicate before fair domain rotation. Due arrivals and
+                # already-scheduled consequences stay first; personal, political,
+                # economic, local/remote agency, regional and frontier work then
+                # rotate against the last accepted native journal ID.
                 options=list({x["id"]:x for x in options}.values())
+                cursor=log[-1]["id"] if log else 0
+                options=prioritize_options(options,cursor=cursor,limit=31)
                 if not options:
                     status="no_eligible_work"
             return _seal({"scope":scope,"base":base["sha256"],"minute":p["minute"],

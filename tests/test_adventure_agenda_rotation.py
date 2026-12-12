@@ -1,0 +1,51 @@
+import unittest
+
+from integrations.adventure_agenda import prioritize_options
+
+
+def option(n,kind):
+    return {"id":f"{n:064x}","kind":kind,"args":{"n":n}}
+
+
+class AgendaRotationTests(unittest.TestCase):
+    def test_due_native_consequences_remain_before_rotating_work(self):
+        rows=[option(1,"native_economic_initiative"),option(2,"formation_arrival"),
+              option(3,"native_timed_boundary"),option(4,"local_initiative"),
+              option(5,"native_journey_arrival")]
+        ranked=prioritize_options(rows,cursor=0)
+        self.assertEqual([x["kind"] for x in ranked[:3]],
+            ["formation_arrival","native_timed_boundary","native_journey_arrival"])
+
+    def test_world_domains_rotate_with_accepted_native_history(self):
+        rows=[option(1,"psychology_proposal"),option(2,"native_political_initiative"),
+              option(3,"native_economic_initiative"),option(4,"local_initiative"),
+              option(5,"regional_crisis_review"),option(6,"frontier_expansion")]
+        a=prioritize_options(rows,cursor=0)
+        b=prioritize_options(rows,cursor=1)
+        self.assertNotEqual([x["kind"] for x in a],[x["kind"] for x in b])
+        self.assertEqual({x["id"] for x in a},{x["id"] for x in rows})
+        self.assertEqual({x["id"] for x in b},{x["id"] for x in rows})
+
+    def test_protected_world_agency_survives_large_backlog(self):
+        rows=[option(i,"psychology_proposal") for i in range(40)]
+        rows += [option(50,"local_initiative"),option(51,"remote_initiative"),
+                 option(52,"native_political_initiative"),option(53,"native_economic_initiative"),
+                 option(54,"native_journey_arrival")]
+        ranked=prioritize_options(rows,cursor=14,limit=20)
+        kinds={x["kind"] for x in ranked}
+        self.assertTrue({"local_initiative","remote_initiative",
+            "native_political_initiative","native_economic_initiative",
+            "native_journey_arrival"}<=kinds)
+        self.assertLessEqual(len(ranked),20)
+
+    def test_rejects_duplicate_or_malformed_agenda_options(self):
+        row=option(1,"local_initiative")
+        for rows,cursor,limit in (([row,row],0,31),([{"id":"bad","kind":"x","args":{}}],0,31),
+                                  ([row],-1,31),([row],0,0),("bad",0,31)):
+            with self.subTest(rows=rows,cursor=cursor,limit=limit):
+                with self.assertRaises(ValueError):
+                    prioritize_options(rows,cursor=cursor,limit=limit)
+
+
+if __name__=="__main__":
+    unittest.main()
