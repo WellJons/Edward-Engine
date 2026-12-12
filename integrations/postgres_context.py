@@ -66,7 +66,14 @@ def load_prepared_context(conn,world,session,scene,player_input,budget=65000,*,n
     package=bind_scene_context(scene,sources,player_input,viewer,
         load_continuity(conn,world,scene['id']),
         load_threads(conn,world,scene['source_manifest']),budget)
-    if notion_data is None and notion_reader is None:return package
+    if notion_data is None and notion_reader is None:
+        import os
+        notion_data=os.environ.get("EDWARD_NOTION_MEMORY_DIR")
+        if not notion_data:return package
+        token=os.environ.get("EDWARD_NOTION_TOKEN")
+        if not token:raise ContextError("Configured Notion memory requires EDWARD_NOTION_TOKEN")
+        from integrations.notion_canon_reader import NotionCanonReader
+        notion_reader=NotionCanonReader.from_token(token)
     if notion_data is None or notion_reader is None:
         raise ContextError('Configure both private Notion memory and reader')
     # The source_id and scene number come from the same existing runtime,
@@ -136,6 +143,10 @@ def prepare_rehearsal(conn, world, session, minutes=1, budget=65000):
                    'reading_plan_hash':p['reading']['hash'],
                    'simulated_minutes': tick.get('minute'),
                    'model_called': False}
+        if 'historical_recall' in p:
+            h=p['historical_recall']
+            summary['historical_recall']={k:h[k] for k in ('status','indexed_scene_count','cached_body_count','fetched_count')}
+            summary['historical_recall']['excerpt_count']=len(h['excerpts'])
     finally:
         conn.rollback()
     conn.execute('SET TRANSACTION READ ONLY')
