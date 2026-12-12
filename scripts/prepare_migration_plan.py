@@ -11,6 +11,7 @@ def main():
         parser.add_argument("--"+name,type=Path,required=True)
     parser.add_argument("--notion-profiles",type=Path,
         help="Optional sealed Notion actor profile receipt; required to apply canonical character cards")
+    parser.add_argument("--player-physical",type=Path,help="Reviewed protagonist physical profile and prior conditions")
     parser.add_argument("--reviewer",required=True)
     args=parser.parse_args()
     root=Path(__file__).resolve().parents[1]
@@ -46,11 +47,17 @@ def main():
             if notion_path.stat().st_size>64*1024*1024:
                 parser.error("Notion profile receipt exceeds its private input budget")
             notion_profiles=json.loads(notion_path.read_text(encoding="utf-8-sig"))
+        player_physical=None
+        if args.player_physical is not None:
+            path=args.player_physical.resolve()
+            if path.is_relative_to(root) or path.stat().st_size>16*1024*1024:
+                raise ValueError("Expected bounded private protagonist physical review outside checkout")
+            player_physical=json.loads(path.read_text(encoding="utf-8-sig"))
         from integrations.canon_migration_plan import prepare_plan,plan_summary
         from scripts.native_turn import write_new
         plan=prepare_plan(values["capture"],values["identities"],g["geography"],g["routes"],
             values["physical"],placements=values["placements"],reviewer=args.reviewer,
-            notion_profiles=notion_profiles)
+            notion_profiles=notion_profiles,player_physical=player_physical)
         write_new(paths[-1],plan)
         print(json.dumps(plan_summary(plan),ensure_ascii=False,allow_nan=False))
     except (ArchiveError,ValueError,KeyError,TypeError,OSError) as exc:
