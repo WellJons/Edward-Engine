@@ -137,7 +137,7 @@ def restored_step(store,config,*,timeout=1800):
         if not out.is_file():
             python=Path(config["python"])
             env={k:v for k,v in os.environ.items() if k.upper() in ALLOWED_ENV}
-            env.update(PYTHONUTF8="1",PYTHONHASHSEED="0",PYTHONPATH=os.pathsep.join(map(str,(ROOT,python.parents[2]/"vendor"/"concordia")))))
+            env.update(PYTHONUTF8="1",PYTHONHASHSEED="0",PYTHONPATH=os.pathsep.join(map(str,(ROOT,python.parents[2]/"vendor"/"concordia"))))
             token=os.environ.get("EDWARD_NOTION_TOKEN")
             if token:env["EDWARD_NOTION_TOKEN"]=token
             cmd=[str(python),"-m","scripts.assemble_chronicles_preview","--data",config["restored_data"],
