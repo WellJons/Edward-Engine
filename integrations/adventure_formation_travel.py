@@ -52,6 +52,58 @@ def route_changed(world,origin,destination,is_open):
             trip.update(status="traveling",due=world.clock_minutes+trip["remaining"],remaining=None)
             _write(world,trip)
 
+def departure_shape(value):
+    return (isinstance(value,dict) and set(value)=={"formation","faction","destination","provisions"}
+        and all(_validate_id(value[k]) for k in ("formation","faction","destination"))
+        and isinstance(value["provisions"],dict) and "food" in value["provisions"]
+        and not set(value["provisions"])-set(_SUPPLIES)
+        and all(type(v) is int and 1<=v<=10**9 for v in value["provisions"].values()))
+
+
+def departure_plan(w,res,routes,*,formation,faction,commander,origin,destination,provisions):
+    facts=w.to_dict()["world_facts"]
+    asset="formation_"+formation
+    fac=w.story.factions.get(faction)
+    npc=w.get_npc(commander)
+    route=routes.routes.get((origin,destination))
+    from integrations.adventure_physical import deceased
+    old=_read(w,formation)
+    if (route is None or not route.open or origin.startswith("edward_transit_")
+        or routes._target(origin,destination)!=destination
+        or fac is None or asset not in fac.assets or npc is None
+        or npc.location_id!=origin or npc.faction!=faction or deceased(w,commander)
+        or facts.get("edward.military.commander."+formation)!=commander
+        or facts.get("edward.military.formation."+formation)!=faction+":"+origin
+        or (old and old["status"]!="arrived")):
+        raise ValueError("Established local command, unused order and open route required")
+    source="site:"+origin+":"+asset
+    target="site:"+destination+":"+asset
+    transit="formation-transit:"+formation
+    holdings=res.ledger.holdings(source)
+    if (not holdings or not holdings.get("personnel_fit")
+        or set(holdings)-set(_RESOURCES) or any(v<0 or int(v)!=v for v in holdings.values())
+        or res.ledger.holdings(target) or res.ledger.holdings(transit)
+        or any(holdings.get(k,0)<v for k,v in provisions.items())):
+        raise ValueError("Established aggregate roster and sufficient reviewed travel provisions required")
+    return route,source,transit,holdings
+
+
+def departure_available(world,value,*,actor,location):
+    if not departure_shape(value) or location==world.player_location_id:return False
+    res=getattr(world,"_edward_resource_binding",None)
+    routes=getattr(world,"_edward_route_binding",None)
+    if res is None or res._closed or routes is None:return False
+    try:departure_plan(world,res,routes,commander=actor,origin=location,**value)
+    except ValueError:return False
+    return True
+
+
+def apply_authored_departure(world,value,*,source,beat_id):
+    return apply_departure(world,world._edward_resource_binding,world._edward_route_binding,
+        commander=source["actor"],source_id=source["id"],source_hash=digest(_entry(source)),
+        **value,reviewer="authored native storylet:"+beat_id,scope="synthetic")
+
+
 def apply_departure(w,res,routes,*,formation,faction,commander,source_id,source_hash,destination,
                     provisions,reviewer,scope,log=None):
     """Reuse the original aggregate departure on an already live native fork."""
@@ -73,33 +125,13 @@ def apply_departure(w,res,routes,*,formation,faction,commander,source_id,source_
     e=matches[0]
     origin=e["location_id"]
     with w.lock:
-        facts=w.to_dict()["world_facts"]
-        asset="formation_"+formation
-        fac=w.story.factions.get(faction)
-        npc=w.get_npc(commander)
-        route=routes.routes.get((origin,destination))
-        from integrations.adventure_physical import deceased
         suffix=digest({"source":source_id,"formation":formation})
         used="edward.military.departure."+suffix
-        old=_read(w,formation)
         if (e["tick"]!=w.tick or e["clock"]!=w.format_clock()
-            or route is None or not route.open or origin.startswith("edward_transit_")
-            or routes._target(origin,destination)!=destination
-            or fac is None or asset not in fac.assets or npc is None
-            or npc.location_id!=origin or npc.faction!=faction or deceased(w,commander)
-            or facts.get("edward.military.commander."+formation)!=commander
-            or facts.get("edward.military.formation."+formation)!=faction+":"+origin
-            or used in facts or (old and old["status"]!="arrived")):
+            or used in w.to_dict()["world_facts"]):
             raise ValueError("Established local command, unused order and open route required")
-        source="site:"+origin+":"+asset
-        target="site:"+destination+":"+asset
-        transit="formation-transit:"+formation
-        holdings=res.ledger.holdings(source)
-        if (not holdings or not holdings.get("personnel_fit")
-            or set(holdings)-set(_RESOURCES) or any(v<0 or int(v)!=v for v in holdings.values())
-            or res.ledger.holdings(target) or res.ledger.holdings(transit)
-            or any(holdings.get(k,0)<v for k,v in provisions.items())):
-            raise ValueError("Established aggregate roster and sufficient reviewed travel provisions required")
+        route,source,transit,holdings=departure_plan(w,res,routes,formation=formation,
+            faction=faction,commander=commander,origin=origin,destination=destination,provisions=provisions)
         res.apply_resolved({"kind":"produce","holder":source,
             "recipe":Recipe("reviewed_formation_travel",inputs=provisions,outputs={}),
             "batches":1,"evidence":"formation-travel:"+suffix})
