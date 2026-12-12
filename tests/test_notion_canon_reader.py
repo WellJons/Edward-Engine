@@ -81,9 +81,6 @@ class NotionCanonReaderTests(unittest.TestCase):
     def setUp(self):
         self.http=FakeNotion()
         self.http.pages[POINT]=page(POINT,"Текущая точка истории")
-        self.http.blocks[(POINT,None)]={"results":[page_mention(
-            "00000000-0000-4000-8000-000000000003",SCENE)],
-            "has_more":False,"next_cursor":None}
         self.http.pages[SCENE]=page(SCENE,"Сцена 294",{
             "Статус":{"id":"status","type":"status","status":{"name":"Текущая"}},
             "Персонажи":relation("Персонажи","r1",[P1,P2]),
@@ -96,6 +93,9 @@ class NotionCanonReaderTests(unittest.TestCase):
             self.http.pages[ident]=page(ident,f"Предшественник {i+1}")
         for ident in (POINT,SCENE,P1,P2,THREAD,*PREDS):
             add_empty_blocks(self.http,ident)
+        self.http.blocks[(POINT,None)]={"results":[page_mention(
+            "00000000-0000-4000-8000-000000000003",SCENE)],
+            "has_more":False,"next_cursor":None}
 
     def reader(self,**limits):
         return NotionCanonReader(self.http,**limits)
