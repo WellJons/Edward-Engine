@@ -60,6 +60,9 @@ def scene_reference(pair,turn,reference):
     result["reviewer"]="synthetic structural projection"
     result["scene"].update(title="Текущая сцена",place=node["name"],
         date=native["clock_formatted"])
+    from integrations.adventure_story_combat import pending_counter,RESPONSE_HINT
+    if pending_counter(w):
+        result["scene"].update(description=RESPONSE_HINT,mood="danger")
     # Do not publish the world node description: it may be omniscient.
     # Keep the actual native viewer identity in the saved reference.
     result["hero"]["inventory"]=list(native["player_inventory"])
