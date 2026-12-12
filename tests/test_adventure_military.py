@@ -297,6 +297,16 @@ class MilitaryTests(unittest.TestCase):
                 scope="synthetic")["packet"]["result"]["packet"]
             self.assertEqual(done["trip"]["status"],"arrived")
             self.assertEqual(done["trip"]["arrived"]-done["trip"]["started"],35)
+            from integrations.adventure_formation_travel import arrival_opportunities,complete_due_offscreen_arrival
+            minute=a.ledger.clock_minutes
+            self.assertEqual([name],arrival_opportunities(traveling,offscreen_only=True))
+            self.assertTrue(complete_due_offscreen_arrival(traveling))
+            self.assertFalse(complete_due_offscreen_arrival(traveling))
+            self.assertEqual(minute,a.ledger.clock_minutes)
+            self.assertEqual(0,a.player_steps_completed)
+            self.assertEqual({"personnel_fit":30,"personnel_wounded":4,"food":9,"equipment":9},
+                ar.ledger.holdings(target))
+            self.assertTrue(ar.ledger.is_conserved())
             arrived=restore(done["world"],factory=lambda:factory([]),scope="synthetic")
             final=arrived[1].ledger
             self.assertEqual(final.holdings(target),{"personnel_fit":30,"personnel_wounded":4,
