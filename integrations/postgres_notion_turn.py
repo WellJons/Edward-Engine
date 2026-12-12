@@ -1,0 +1,51 @@
+"""Commit an already reviewed live scene and its Notion plan atomically.
+
+No new game mechanic, narrator call, or SQL schema. The caller owns the
+transaction and the existing V5 review. This module is not a live narrator.
+"""
+from core.archive import ArchiveError
+from integrations.notion_canon_reconcile import attach_publication_plan, committed_publication_plan
+from integrations.postgres_context import scalar
+
+
+def commit_with_projection(conn,world,scene,prose,endpoint,review,metadata,updates):
+    """Use authoritative prepared event IDs, never a model's guessed receipt."""
+    row=conn.execute("""
+        SELECT l.source_id,l.source_scene,p.event_ids
+        FROM engine.live_story_runtime l
+        JOIN engine.story_sessions s ON s.world=l.world AND s.id='rehearsal'
+        JOIN engine.director_plans p ON (p.world,p.id)=(s.world,s.pending_scene)
+        JOIN engine.worlds w ON w.id=l.world
+        WHERE l.world=%s AND l.status='turn_open' AND p.id=%s
+          AND p.state='draft' AND p.revision=w.revision
+        FOR UPDATE OF l
+    """,(world,scene)).fetchone()
+    if row is None:
+        raise ArchiveError("Expected the existing prepared live scene")
+    source,number,events=row
+    committed={"world":world,"receipt":scene,"previous_source":source,
+        "previous_scene":number,"scene_number":number+1,"prose":prose,
+        "endpoint":endpoint,"event_ids":list(events)}
+    extended=attach_publication_plan(review,committed,metadata,updates)
+    from psycopg.types.json import Jsonb
+    result=scalar(conn,"SELECT engine.live_story_commit_turn(%s,%s,%s,%s,%s)",
+        (world,scene,prose,endpoint,Jsonb(extended)))
+    # SQL must retain the plan verbatim in the same transaction. On failure
+    # caller rolls back; no remote Notion writes before durable SQL commit.
+    envelope,changes=committed_publication_plan(conn,world)
+    if envelope["hash"]!=extended["notion_projection"]["envelope_hash"] or changes!=extended["notion_projection"]["updates"]:
+        raise ArchiveError("SQL did not preserve the exact scene projection")
+    if result.get("live_status")!="notion_pending":
+        raise ArchiveError("Expected committed pending Notion state")
+    return result
+
+
+def resume_publication(conn,world,*,http,source,point,outbox_dir):
+    """After durable SQL commit, publish the stored plan with no regeneration.
+
+    A read-only connection is sufficient; source reimport and SQL ack are
+    still a separate boundary, so this never claims a new turn is enabled.
+    """
+    from integrations.notion_canon_reconcile import publish_and_reconcile
+    return publish_and_reconcile(conn,world,http=http,source=source,
+        point=point,outbox_dir=outbox_dir)
