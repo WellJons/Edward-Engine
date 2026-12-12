@@ -270,6 +270,30 @@ class AstraNativeTests(unittest.TestCase):
             stage.assert_called_once_with({"packet":{"minute":101}},
                 base={"packet":{"minute":100}},scope="synthetic")
 
+    def test_style_profile_only_affects_native_gm_and_is_frozen_per_job(self):
+        from unittest.mock import Mock
+        from providers.astra.style_feedback import profile_from_votes
+        from local_web.native_worker import step
+        p=profile_from_votes([["too_bookish"],["good_dialogue"]])
+        prompt="You are the Game Master of a living, consequence-driven interactive world.\nPutative Action by Traveler: inspect gate"
+        result=guarded_resolver_prompt(prompt,style_profile=p)
+        self.assertIn("Пожелания игрока к подаче",result)
+        self.assertIn(p["avoid"][0]["guidance"],result)
+        self.assertEqual("NPC choice",guarded_resolver_prompt("NPC choice",style_profile=p))
+        cfg=policy(python="python",bridge="bridge",astra_world=True,astra_story_play=True)
+        store=Mock();store.story_style_profile.return_value=p
+        with patch("local_web.native_worker.Jobs") as jobs,patch("local_web.native_worker.propose_local",return_value={}) as propose,patch("local_web.native_preparation.for_request",return_value=None):
+            jobs.return_value.current.return_value={"request_id":"r","stage":None,"policy":None}
+            step(store,cfg)
+            saved=cfg|{"style_profile":p}
+            jobs.return_value.begin.assert_called_once_with("r",saved)
+            self.assertEqual(saved,propose.call_args.args[2])
+            jobs.return_value.current.return_value={"request_id":"r","stage":"retry_proposal","policy":saved}
+            store.story_style_profile.return_value=profile_from_votes([["flat_npcs"]])
+            step(store,cfg)
+            self.assertEqual(saved,propose.call_args.args[2])
+            store.story_style_profile.assert_called_once()
+
     def test_existing_pending_story_versions_resume_without_changing_policy(self):
         from unittest.mock import Mock
         from local_web.native_worker import step
