@@ -56,11 +56,14 @@ def _fact_transitions(beat,location):
     for effect in beat.effects:
         if not isinstance(effect,Mapping) or len(effect)!=1:
             return False
-        if "edward_battle" in effect or "edward_readiness" in effect:
+        if any(k in effect for k in ("edward_battle","edward_readiness","edward_departure")):
             from integrations.adventure_military import battle_shape,readiness_shape
             military+=1
             key=next(iter(effect))
-            tag,shape=("edward-battle",battle_shape) if key=="edward_battle" else ("edward-readiness",readiness_shape)
+            from integrations.adventure_formation_travel import departure_shape
+            tag,shape={"edward_battle":("edward-battle",battle_shape),
+                "edward_readiness":("edward-readiness",readiness_shape),
+                "edward_departure":("edward-departure",departure_shape)}[key]
             if military>1 or beat.trigger!="warm" or tag not in beat.tags or not shape(effect[key]):
                 return False
             continue
@@ -456,6 +459,9 @@ def _military_available(world,beat,*,actor,location):
         if "edward_readiness" in effect:
             from integrations.adventure_military import readiness_available
             return readiness_available(world,effect["edward_readiness"],actor=actor,location=location)
+        if "edward_departure" in effect:
+            from integrations.adventure_formation_travel import departure_available
+            return departure_available(world,effect["edward_departure"],actor=actor,location=location)
     return True
 
 
@@ -564,6 +570,7 @@ def _commit(director,beat,*,source,location,kind):
         return ""
     battle=next((e["edward_battle"] for e in beat.effects if "edward_battle" in e),None)
     readiness=next((e["edward_readiness"] for e in beat.effects if "edward_readiness" in e),None)
+    departure=next((e["edward_departure"] for e in beat.effects if "edward_departure" in e),None)
     if not _military_available(world,beat,actor=source,location=location):return ""
     receipt=None
     shipment=None
@@ -616,6 +623,7 @@ def _commit(director,beat,*,source,location,kind):
         data["political"]=political
     if battle is not None:data["military"]=battle
     if readiness is not None:data["military_readiness"]=readiness
+    if departure is not None:data["military_departure"]=departure
     result=json.dumps(data,ensure_ascii=False,sort_keys=True)
     entry=world.append_narrative_entry(kind=kind,actor=source,location_id=location,text=result)
     if battle is not None:
@@ -624,6 +632,9 @@ def _commit(director,beat,*,source,location,kind):
     elif readiness is not None:
         from integrations.adventure_military import apply_authored_readiness
         apply_authored_readiness(world,readiness,source=entry,beat_id=beat.id)
+    elif departure is not None:
+        from integrations.adventure_formation_travel import apply_authored_departure
+        apply_authored_departure(world,departure,source=entry,beat_id=beat.id)
     return result
 
 
