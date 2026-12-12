@@ -9,6 +9,29 @@ from integrations.canon_migration_perception import candidates
 from scripts.prepare_migration_bundle import read_drafts,projections,merge_history_documents
 from test_canon_migration_plan import fixture_inputs
 
+def history_ready_capture(capture,*,prior=False):
+    """Complete only the history fields omitted by the original mapping fixture."""
+    from integrations.postgres_migration_source import _section
+    from core.turns import digest
+    c=copy.deepcopy(capture)
+    p=c["packet"]
+    tables={s["table"]:s for s in p["sections"]}
+    snapshots=[r|{"source_role":"character","body":"Fixture source."}
+        for r in tables["canon_source_snapshots"]["rows"]]
+    batches=[{"id":i,"world":p["canon_world"],"status":"reviewed"}
+        for i in sorted({r["batch"] for r in snapshots})]
+    if prior:
+        snapshots.append({"batch":batches[0]["id"],"source_id":"prior","content_hash":"prior-hash",
+            "source_role":"historical_scene","body":"Earlier promise."})
+    tables["canon_import_batches"]=_section("canon_import_batches",[],batches,scope="world")
+    tables["canon_source_snapshots"]=_section("canon_source_snapshots",[],snapshots,scope="batch")
+    p["sections"]=[tables[k] for k in sorted(tables)]
+    p["boundary"]["source_id"]="current"
+    if prior:p["boundary"]["source_scene"]=294
+    c["hash"]=digest(p)
+    return c
+
+
 class MigrationBundleTests(unittest.TestCase):
     def test_exact_zip_boundary_and_no_extraction(self):
         boundary={"world":"fixture","revision":1}
@@ -28,7 +51,9 @@ class MigrationBundleTests(unittest.TestCase):
             with self.assertRaises(ValueError): read_drafts(p)
     def test_independent_projections_and_explicit_missing_history(self):
         args,_=fixture_inputs(include_economy=True,include_perception=True)
-        c,i,_,_,_=args
+        from integrations.canon_migration_mapping import prepare_mapping
+        c=history_ready_capture(args[0])
+        i=prepare_mapping(c,identities=args[1]["packet"]["identities"],reviewer="fixture")
         original=copy.deepcopy(c)
         s=candidates(c,i)
         a=next(x for x in s["packet"]["candidates"] if x["actor"]=="n1")
@@ -63,23 +88,9 @@ class MigrationBundleTests(unittest.TestCase):
             merge_history_documents([a],[a|{"excerpt":"other"}])
 
     def test_bundle_uses_existing_history_with_or_without_valid_supplement(self):
-        from integrations.postgres_migration_source import _section
-        from core.turns import digest
         args,_=fixture_inputs(include_economy=True,include_perception=True)
-        c=copy.deepcopy(args[0])
+        c=history_ready_capture(args[0],prior=True)
         p=c["packet"]
-        # The existing fixture contains all actor/mapping tables but may not
-        # supply historical snapshots. Install a controlled history source.
-        tables={s["table"]:s for s in p["sections"]}
-        for k,rows in {
-            "canon_import_batches":[{"id":"historical-batch","world":p["canon_world"],"status":"reviewed"}],
-            "canon_source_snapshots":[{"batch":"historical-batch","source_id":"prior",
-                "content_hash":"prior-hash","source_role":"historical_scene","body":"Earlier promise."}],
-        }.items():
-            tables[k]=_section(k,[],rows,scope="world")
-        p["sections"]=[tables[k] for k in sorted(tables)]
-        p["boundary"]["source_scene"]=294
-        c["hash"]=digest(p)
         draft={"boundary":p["boundary"],"actors":[]}
         sid="12345678-1234-1234-1234-123456789abc"
         doc={"source_id":sid,"page_url":"https://app.notion.com/p/"+sid.replace("-",""),
