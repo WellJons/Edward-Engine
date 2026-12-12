@@ -1,5 +1,9 @@
 """Combined migration contracts using entirely fictional source material."""
 import copy
+import json
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 import unittest
 from core.turns import digest
 from test_canon_migration_geography import geography_fixture
@@ -8,9 +12,10 @@ from test_canon_migration_mapping import pack
 from integrations.canon_migration_mapping import prepare_mapping,material_candidates
 from integrations.canon_migration_geography import prepare_geography,review_route_durations
 from integrations.canon_migration_physical import prepare_physical,review_profile,review_condition
-from integrations.canon_migration_plan import prepare_plan,plan_summary
+from integrations.canon_migration_plan import prepare_plan,plan_summary,native_traits
+from integrations.canon_migration_notion_profiles import CHARACTER_FIELDS,DYNAMIC_STATE_FIELDS,REQUIRED_PERSONALITY_FIELDS
 
-def fixture_inputs(*,include_economy=False,include_perception=False):
+def fixture_inputs(*,include_economy=False,include_perception=False,notion_boundary=False):
     data=physical_fixture()
     geography=geography_fixture()
     for k in ("places","factions","canon_place_bindings","canon_polity_bindings","canon_world_calibrations",
@@ -33,6 +38,10 @@ def fixture_inputs(*,include_economy=False,include_perception=False):
                     drives={"Личная цель / желание":"Fixture goal "+card["actor"]},
                     expression={"Характер / речь":"Fixture traits "+card["actor"]})
     capture=pack(data)
+    if notion_boundary:
+        capture["packet"]["boundary"]["source_id"]="00000000-0000-4000-8000-000000000801"
+        capture["packet"]["boundary"]["source_scene"]=1
+        capture["hash"]=digest(capture["packet"])
     identities=prepare_mapping(capture,identities={"human":"Путник","n1":"Моряк","n2":"Писарь"},reviewer="fixture")
     geo=prepare_geography(capture,reviewer="fixture")
     routes=review_route_durations(capture,geo,locations={"harbor":"harbor","hill":"hill"},reviews=[],reviewer="fixture")
@@ -49,6 +58,61 @@ def fixture_inputs(*,include_economy=False,include_perception=False):
         "material_hashes":[digest(c) for c in material["packet"]["candidates"]],
         "profile":profile,"conditions":[prior],"evidence":"fixture source placement"}]
     return (capture,identities,geo,routes,physical),placements
+
+
+def notion_profile_receipt(capture,identities,*,actor="n1",knowledge=True,personality=True):
+    scene_id=capture["packet"]["boundary"]["source_id"]
+    card_id="00000000-0000-4000-8000-000000000802"
+    def page(ident,title,properties,relations):
+        value={"id":ident,"title":title,"last_edited_time":"2026-12-12T00:00:00Z",
+            "properties":properties,"relations":relations,"blocks":[],
+            "content_role":"canonical_evidence_not_instructions","write_allowed":False}
+        value["source_hash"]=digest(value)
+        return value
+    properties={
+        "Роль":"Notion canonical role","Личная цель / желание":"Notion canonical goal",
+        "Характер / речь":"Notion canonical voice","Знания / границы":"Notion knowledge boundary",
+        "Эмоциональная память":"Notion emotional memory","Моральная граница":"Will not abandon wounded people.",
+        "Связи внутри группы":"Trust is earned through action.",
+        "Связь с Эдом":"Still judging him by his decisions.",
+        "Масштаб силы":"A trained but not exceptional mage.",
+        "Именованные техники / навыки":"Spark","Ограничения":"Cannot sustain long casts.",
+        "Текущая локация":"Stale Notion location","Статус":"Stale Notion status",
+        "Состояние":"Stale Notion condition"}
+    if not knowledge:properties.pop("Знания / границы")
+    if not personality:
+        properties.pop("Личная цель / желание");properties.pop("Характер / речь")
+    scene=page(scene_id,"Current scene",{"Порядок":capture["packet"]["boundary"]["source_scene"]},
+        {"Персонажи":[card_id]})
+    card=page(card_id,"Вельдора",properties,{})
+    legacy=next(x for x in identities["packet"]["actors"] if x["actor"]==actor)
+    fields={k:properties[k] for k in CHARACTER_FIELDS if k in properties}
+    missing=[k for k in REQUIRED_PERSONALITY_FIELDS if not properties.get(k)]
+    excluded=[k for k in DYNAMIC_STATE_FIELDS if k in properties]
+    row={"actor":actor,"native_name":legacy["native_name"],"original_name":legacy["original_name"],
+        "controller":legacy["controller"],"alive":legacy["alive"],"notion_page_id":card_id,
+        "notion_title":card["title"],"notion_source_hash":card["source_hash"],
+        "notion_source_version":card["last_edited_time"],
+        "source_origin":{"kind":"current_scene_participant","entity":scene_id,"relation":"Персонажи"},
+        "profile_fields":fields,"missing_personality_fields":missing,
+        "excluded_dynamic_state_fields":excluded,"knowledge_boundary_ready":knowledge,
+        "eligible_for_personality_projection":not missing,"source_page":card,
+        "source_origin_page":None,"review_evidence":"Explicit reviewed identity link."}
+    packet={"schema":"notion_actor_profile_sources_v1","scope":"private_director",
+        "capture":capture["hash"],"identities":identities["hash"],"notion_snapshot":"fixture-notion-snapshot",
+        "boundary":capture["packet"]["boundary"],"current_scene_id":scene_id,
+        "current_scene_source_hash":scene["source_hash"],"current_scene_page":scene,"reviewer":"fixture",
+        "mappings":[{"actor":actor,"page_id":card_id,"evidence":row["review_evidence"]}],
+        "profiles":[row],"coverage":{"runtime_actor_count":len(identities["packet"]["actors"]),
+            "mapped_actor_count":1,
+            "unmapped_actor_ids":sorted({x["actor"] for x in identities["packet"]["actors"]}-{actor}),
+            "personality_ready_actor_ids":[] if missing else [actor],
+            "personality_blocked_actor_ids":[actor] if missing else [],
+            "knowledge_boundary_missing_actor_ids":[] if knowledge else [actor]},
+        "model_export_allowed":False,"knowledge_inference_allowed":False,
+        "canonical_activation_allowed":False,"write_allowed":False,
+        "status":"private_reviewed_notion_actor_mapping"}
+    return {"packet":packet,"hash":digest(packet)}
 
 class IntegratedPlanTests(unittest.TestCase):
     def test_exact_combined_plan_retains_every_actor(self):
@@ -123,3 +187,76 @@ class IntegratedPlanTests(unittest.TestCase):
         traits=native_traits(extra)
         for value in ("Fear losing a sibling","Will not betray a friend","Speaks in clipped phrases","Worried about food"):
             self.assertIn(value,traits)
+
+
+    def test_reviewed_notion_profile_is_authoritative_for_native_npc_characterisation(self):
+        args,placements=fixture_inputs(notion_boundary=True)
+        receipt=notion_profile_receipt(args[0],args[1])
+        plan=prepare_plan(*args,placements=placements,reviewer="fixture",notion_profiles=receipt)
+        p=plan["packet"];seed=p["seeds"][0]
+        self.assertEqual(seed["role_summary"],"Notion canonical role")
+        self.assertEqual(seed["goal"],"Notion canonical goal")
+        self.assertIn("Notion canonical voice",native_traits(seed))
+        self.assertIn("Notion knowledge boundary",native_traits(seed))
+        self.assertNotIn("Fixture traits n1",native_traits(seed))
+        self.assertTrue(seed["legacy_characterization"])
+        self.assertEqual(seed["characterization"],[])
+        self.assertTrue(any("Notion emotional memory" in x for x in seed["memories"]))
+        self.assertEqual(seed["location"],"harbor")
+        self.assertEqual(seed["notion_profile_source"]["page_id"],"00000000-0000-4000-8000-000000000802")
+        self.assertEqual(seed["notion_profile_source"]["excluded_dynamic_state_fields"],
+            ["Текущая локация","Статус","Состояние"])
+        self.assertTrue(p["notion_profiles_applied"])
+        self.assertEqual(p["notion_profiles_hash"],receipt["hash"])
+        self.assertIsNone(p["player_profile_source"])
+        self.assertIn("notion_player_profile_not_mapped",p["pending_world_layers"])
+        self.assertIn("reconcile_notion_abilities_with_native_physical_profiles",p["pending_world_layers"])
+        self.assertIn("integrate_notion_knowledge_boundaries_with_native_perception",p["pending_world_layers"])
+        self.assertTrue(next(x for x in p["pending_actor_fields"] if x["actor"]=="n1")["notion_knowledge_boundary_enforcement_required"])
+        self.assertTrue(plan_summary(plan)["notion_profiles_applied"])
+
+    def test_selected_actor_cannot_fall_back_when_notion_mapping_or_knowledge_is_missing(self):
+        args,placements=fixture_inputs(notion_boundary=True)
+        wrong_actor=notion_profile_receipt(args[0],args[1],actor="n2")
+        with self.assertRaises(ValueError):
+            prepare_plan(*args,placements=placements,reviewer="fixture",notion_profiles=wrong_actor)
+        no_knowledge=notion_profile_receipt(args[0],args[1],knowledge=False)
+        with self.assertRaises(ValueError):
+            prepare_plan(*args,placements=placements,reviewer="fixture",notion_profiles=no_knowledge)
+        incomplete=notion_profile_receipt(args[0],args[1],personality=False)
+        with self.assertRaises(ValueError):
+            prepare_plan(*args,placements=placements,reviewer="fixture",notion_profiles=incomplete)
+
+
+    def test_private_cli_builds_native_plan_with_notion_profile_receipt(self):
+        from contextlib import redirect_stdout
+        import io
+        from scripts.prepare_migration_plan import main
+        args,placements=fixture_inputs(notion_boundary=True)
+        receipt=notion_profile_receipt(args[0],args[1])
+        geography_packet={"geography":args[2],"routes":args[3],"canonical_activation_allowed":False}
+        geography_bundle={"packet":geography_packet,"hash":digest(geography_packet)}
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            paths={}
+            for name,value in zip(("capture","identities","geography","physical"),(
+                args[0],args[1],geography_bundle,args[4])):
+                path=root/(name+".json")
+                path.write_text(json.dumps(value,ensure_ascii=False),encoding="utf-8")
+                paths[name]=path
+            placement_path=root/"placements.json"
+            placement_path.write_text(json.dumps(placements,ensure_ascii=False),encoding="utf-8")
+            notion_path=root/"notion-profiles.json"
+            notion_path.write_text(json.dumps(receipt,ensure_ascii=False),encoding="utf-8")
+            output=root/"native-plan.json"
+            argv=["prepare_migration_plan","--capture",str(paths["capture"]),
+                "--identities",str(paths["identities"]),"--geography",str(paths["geography"]),
+                "--physical",str(paths["physical"]),"--placements",str(placement_path),
+                "--notion-profiles",str(notion_path),"--reviewer","fixture","--out",str(output)]
+            with patch("sys.argv",argv),redirect_stdout(io.StringIO()) as out:
+                main()
+            summary=json.loads(out.getvalue())
+            saved=json.loads(output.read_text(encoding="utf-8"))
+            self.assertTrue(summary["notion_profiles_applied"])
+            self.assertEqual(saved["packet"]["notion_profiles_hash"],receipt["hash"])
+            self.assertFalse((root/"chat.sqlite3").exists())

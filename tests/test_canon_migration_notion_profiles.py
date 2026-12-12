@@ -11,7 +11,7 @@ from integrations.notion_canon_reader import NotionCanonReader
 from integrations.canon_migration_mapping import prepare_mapping
 from integrations.canon_migration_notion_profiles import (
     character_index,validate_character_index,prepare_notion_profiles,
-    validate_notion_profiles,profile_summary)
+    validate_notion_profiles,validate_notion_profile_receipt,profile_summary)
 from local_web import canon_memory
 from test_notion_canon_reader import (
     FakeNotion,page,rich,relation,add_empty_blocks,page_mention)
@@ -87,6 +87,9 @@ class NotionProfileMigrationTests(unittest.TestCase):
         self.assertTrue(record["eligible_for_personality_projection"])
         self.assertTrue(record["knowledge_boundary_ready"])
         self.assertEqual(record["source_origin"]["kind"],"current_scene_participant")
+        self.assertIsNone(record["source_origin_page"])
+        self.assertEqual(p["current_scene_page"]["id"],SCENE)
+        self.assertEqual(validate_notion_profile_receipt(self.capture,self.identities,profiles)["current_scene_id"],SCENE)
         self.assertEqual(p["coverage"]["unmapped_actor_ids"],["human","n2"])
         self.assertFalse(p["model_export_allowed"])
         self.assertFalse(p["knowledge_inference_allowed"])

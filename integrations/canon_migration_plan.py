@@ -5,18 +5,66 @@ in registered locations can become diagnostic roster seeds. Other actors
 remain in the immutable source, never silently dropped or teleported.
 """
 from __future__ import annotations
+import json
 from core.turns import digest
 from integrations.canon_migration_mapping import (prepare_mapping,review_actor_claims,
     material_candidates,review_actor_material,_seal)
 from integrations.canon_migration_geography import prepare_geography,review_route_durations
 from integrations.canon_migration_physical import prepare_physical,review_profile,review_condition
 
-def prepare_plan(capture,identities,geography,routes,physical,*,placements,reviewer):
+
+
+def _profile_text(value):
+    if isinstance(value,str):return value.strip()
+    return json.dumps(value,ensure_ascii=False,sort_keys=True)
+
+
+def _notion_profile_traits(fields):
+    labels=(
+        ("Характер / речь","Характер и манера речи"),
+        ("Знания / границы","Граница знаний персонажа (не расширять без реального канала передачи)"),
+        ("Связи внутри группы","Канонический исходный контекст связей (учитывать более поздние события)"),
+        ("Связь с Эдом","Канонический исходный контекст связи с Эдом (учитывать более поздние взаимодействия)"),
+        ("Моральная граница","Моральная граница"),
+        ("Масштаб силы","Канонический масштаб силы (не автоматическая механическая мощность)"),
+        ("Именованные техники / навыки","Канонические техники (не считать автоматически доступными)"),
+        ("Ограничения","Канонические ограничения"),
+        ("Страх потери","Страх потери"),
+        ("Чего боится потерять","Чего боится потерять"),
+        ("Поведенческие триггеры","Поведенческие триггеры"),
+        ("Анти-паттерны","Анти-паттерны"),
+        ("Эталонные сцены","Эталонные сцены"),
+        ("Возраст","Возраст"),
+        ("Внешность","Внешность"),
+        ("Оружие","Фирменное оружие (не текущий инвентарь)"),
+    )
+    lines=[]
+    for key,label in labels:
+        value=fields.get(key)
+        if value is not None and (not isinstance(value,str) or value.strip()):
+            rendered=_profile_text(value)
+            if rendered:lines.append(label+": "+rendered)
+    result="\n".join(lines)
+    if not result or len(result)>12000:
+        raise ValueError("Notion character profile traits are empty or exceed the native field budget")
+    return result
+
+
+def _notion_profile_reference(profile):
+    return {"page_id":profile["notion_page_id"],"title":profile["notion_title"],
+        "source_hash":profile["notion_source_hash"],"source_version":profile["notion_source_version"],
+        "source_origin":profile["source_origin"],"review_evidence":profile["review_evidence"],
+        "knowledge_boundary_ready":profile["knowledge_boundary_ready"],
+        "excluded_dynamic_state_fields":profile["excluded_dynamic_state_fields"],
+        "has_named_abilities":bool(profile["profile_fields"].get("Именованные техники / навыки")),
+        "has_power_scale":bool(profile["profile_fields"].get("Масштаб силы"))}
+def prepare_plan(capture,identities,geography,routes,physical,*,placements,reviewer,notion_profiles=None):
     """One exact input revision and explicit per-actor reviewed placement.
 
-    Native fields are projections from the old personal card and the
-    independently reviewed material. Never seed the complete GM catalog.
-    This is still a noncanonical, stopped structural rehearsal.
+    Legacy capture supplies runtime state. When a Notion profile receipt is
+    supplied, exact characterisation fields come from the reviewed canonical
+    Notion card; selected actors cannot silently fall back to legacy traits.
+    This remains a noncanonical, stopped structural rehearsal.
     """
     if not isinstance(reviewer,str) or not reviewer.strip() or len(reviewer)>500:
         raise ValueError("Explicit integration reviewer required")
@@ -32,6 +80,12 @@ def prepare_plan(capture,identities,geography,routes,physical,*,placements,revie
     actors={a["actor"]:a for a in i["actors"]}
     positions={a["actor"]:a for a in g["positions"]}
     player=next(a for a in actors.values() if a["controller"]=="player")
+    notion_packet=None
+    notion_by_actor={}
+    if notion_profiles is not None:
+        from integrations.canon_migration_notion_profiles import validate_notion_profile_receipt
+        notion_packet=validate_notion_profile_receipt(capture,identities,notion_profiles)
+        notion_by_actor={x["actor"]:x for x in notion_packet["profiles"]}
     tables={s["table"]:s["rows"] for s in capture["packet"]["sections"]}
     cards={c["actor"]:c for c in tables["canon_character_state"] if c["world"]==i["boundary"]["world"]}
     selected={}
@@ -57,10 +111,35 @@ def prepare_plan(capture,identities,geography,routes,physical,*,placements,revie
             if not isinstance(v,str) or not v.strip() or len(v)>12000:
                 raise ValueError("Required personal card field needs source review: "+key)
             return v
-        # These exact old card fields are reviewed by placement card_hash.
-        role=field("identity","Роль")
-        goal=field("drives","Личная цель / желание")
-        traits=field("expression","Характер / речь")
+        # Legacy values remain available for audit. Canonical Notion profile
+        # is authoritative when explicitly supplied; never blend the two.
+        notion_profile=notion_by_actor.get(aid) if notion_packet is not None else None
+        if notion_packet is None:
+            legacy_role=field("identity","Роль")
+            legacy_goal=field("drives","Личная цель / желание")
+            legacy_traits=field("expression","Характер / речь")
+        else:
+            # Keep legacy values for audit without making them prerequisites
+            # or allowing them to override the canonical Notion card.
+            legacy_role=(card.get("identity") or {}).get("Роль")
+            legacy_goal=(card.get("drives") or {}).get("Личная цель / желание")
+            legacy_traits=(card.get("expression") or {}).get("Характер / речь")
+        if notion_packet is not None:
+            if notion_profile is None:
+                raise ValueError("Selected NPC requires an explicit Notion character-card mapping")
+            if not notion_profile["eligible_for_personality_projection"]:
+                raise ValueError("Selected NPC Notion card lacks required personality fields")
+            if not notion_profile["knowledge_boundary_ready"]:
+                raise ValueError("Selected NPC Notion card lacks a knowledge boundary")
+            fields=notion_profile["profile_fields"]
+            role=fields.get("Роль")
+            goal=fields.get("Личная цель / желание")
+            if (not isinstance(role,str) or not role.strip() or len(role)>12000
+                or not isinstance(goal,str) or not goal.strip() or len(goal)>12000):
+                raise ValueError("Notion role and personal goal must be exact nonempty text within the native field budget")
+            traits=_notion_profile_traits(fields)
+        else:
+            role,goal,traits=legacy_role,legacy_goal,legacy_traits
         claims=review_actor_claims(capture,identities,actor=aid,
             reviewed_hashes=review["claim_hashes"],reviewer=reviewer)
         offered=material_candidates(capture,identities,actor=aid)
@@ -71,6 +150,12 @@ def prepare_plan(capture,identities,geography,routes,physical,*,placements,revie
         memories.extend("Imported personal recollection (not a new event): "+m["text"] for m in mp["memory"])
         memories.extend("Imported relationship recollection (not a new event): "+m["text"]
             for m in mp["relationships"] if m["key"]=="source_memory")
+        if notion_profile is not None:
+            emotional=notion_profile["profile_fields"].get("Эмоциональная память")
+            if isinstance(emotional,str) and emotional.strip():
+                if len(emotional)>12000:
+                    raise ValueError("Notion emotional-memory summary exceeds the native field budget")
+                memories.append("Canonical subjective emotional-memory summary from Notion (not a new event): "+emotional.strip())
         if len(set(memories))!=len(memories):
             raise ValueError("Duplicate reviewed personal recollection")
         relations={}
@@ -100,9 +185,13 @@ def prepare_plan(capture,identities,geography,routes,physical,*,placements,revie
                 **{k:q[k] for k in fields}):
                 raise ValueError("Condition belongs to different actor or source")
             seen.add(q["field"])
+        notion_ref=_notion_profile_reference(notion_profile) if notion_profile is not None else None
         selected[aid]={"actor":aid,"native_name":a["native_name"],"location":review["location"],
             "card_hash":a["card_hash"],"role_summary":role,"goal":goal,"traits":traits,
-            "memories":memories,"relationships":relations,"characterization":mp["characterization"],
+            "memories":memories,"relationships":relations,
+            "characterization":[] if notion_profile is not None else mp["characterization"],
+            "legacy_characterization":{"role":legacy_role,"goal":legacy_goal,"traits":legacy_traits,
+                "additional":mp["characterization"]},"notion_profile_source":notion_ref,
             "profile":pr,"conditions":conditions,"claim_review":claims["hash"],
             "material_review":material["hash"],"evidence":review["evidence"]}
     disposition=[]
@@ -120,18 +209,41 @@ def prepare_plan(capture,identities,geography,routes,physical,*,placements,revie
         pr=s["profile"]["packet"] if s and s["profile"] else None
         codes={c["code"] for c in p["capabilities"] if c["actor"]==aid}
         fields=next(x["physical_fields"] for x in p["conditions"] if x["actor"]==aid)
+        notion_profile=notion_by_actor.get(aid) if notion_packet is not None else None
         pending.append({"actor":aid,
             "unmapped_capabilities":sorted(codes-set(pr["profile"]["abilities"] if pr else {})),
             "unmapped_physical_fields":sorted(set(fields)-{c["packet"]["field"] for c in s["conditions"]} if s else set(fields)),
             "unselected_claim_candidates":len(a["known_claim_candidates"])-len(next((v["claim_hashes"]
                 for v in placements if v["actor"]==aid),[])),
-            "withheld_claims":len(a["withheld"])})
+            "withheld_claims":len(a["withheld"]),
+            "notion_profile_status":("applied" if s and s.get("notion_profile_source") else
+                "mapped_not_seeded" if notion_profile else "not_mapped" if notion_packet is not None else "not_supplied"),
+            "notion_knowledge_boundary_missing":bool(notion_profile and not notion_profile["knowledge_boundary_ready"]),
+            "notion_knowledge_boundary_enforcement_required":bool(notion_profile),
+            "notion_ability_reconciliation_required":bool(notion_profile and (
+                notion_profile["profile_fields"].get("Именованные техники / навыки")
+                or notion_profile["profile_fields"].get("Масштаб силы")))})
+    player_profile=notion_by_actor.get(player["actor"]) if notion_packet is not None else None
+    pending_world=["player_inventory_and_physical_state","political_affiliations_and_stocks",
+        "world_calendar","historical_archive","actual_native_simulation","real_model_qualification"]
+    if notion_packet is None:
+        pending_world.append("canonical_notion_character_profiles_not_applied")
+    else:
+        pending_world.append("reconcile_notion_abilities_with_native_physical_profiles")
+        pending_world.append("integrate_notion_knowledge_boundaries_with_native_perception")
+        if player_profile is None:
+            pending_world.append("notion_player_profile_not_mapped")
+        else:
+            pending_world.append("notion_player_profile_and_ability_reconciliation")
     return _seal({"capture":capture["hash"],"identities":identities["hash"],"geography":geography["hash"],
         "routes":routes["hash"],"physical":physical["hash"],"boundary":i["boundary"],
         "placements":placements,"reviewer":reviewer,"actor_disposition":disposition,
         "seeds":[selected[k] for k in sorted(selected)],"pending_actor_fields":pending,
-        "pending_world_layers":["player_inventory_and_physical_state","political_affiliations_and_stocks",
-            "world_calendar","historical_archive","actual_native_simulation","real_model_qualification"],
+        "pending_world_layers":pending_world,
+        "notion_profiles_hash":notion_profiles["hash"] if notion_profiles is not None else None,
+        "notion_profiles_applied":notion_profiles is not None,
+        "notion_profile_coverage":notion_packet["coverage"] if notion_packet is not None else None,
+        "player_profile_source":_notion_profile_reference(player_profile) if player_profile is not None else None,
         "player":player["native_name"],
         "player_location":r["locations"][player["source_location"]],
         "status":"private_integrated_rehearsal_plan","canonical_activation_allowed":False})
@@ -149,6 +261,8 @@ def plan_summary(plan):
         "unmapped_capabilities":sum(len(a["unmapped_capabilities"]) for a in p["pending_actor_fields"]),
         "unmapped_physical_fields":sum(len(a["unmapped_physical_fields"]) for a in p["pending_actor_fields"]),
         "unselected_claim_candidates":sum(a["unselected_claim_candidates"] for a in p["pending_actor_fields"]),
+        "notion_profiles_applied":p.get("notion_profiles_applied",False),
+        "notion_profile_count":(p.get("notion_profile_coverage") or {}).get("mapped_actor_count",0),
         "canonical_activation_allowed":False}
 
 
@@ -162,6 +276,8 @@ def native_traits(seed):
     labels={"fear":"Страх потери","boundary":"Личная граница",
         "voice":"Манера речи","current_concern":"Текущая забота",
         "goal":"Дополнительная личная цель","speech_mode":"Режим собственной речи"}
+    if seed.get("notion_profile_source") is not None:
+        return seed["traits"]
     traits=seed["traits"]
     lines=[]
     for record in seed["characterization"]:

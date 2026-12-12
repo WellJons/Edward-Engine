@@ -9,7 +9,7 @@ from core.turns import digest
 from integrations.canon_migration_plan import prepare_plan,native_traits
 from integrations.adventure_migration_topology import build_topology
 
-def assemble(capture,identities,geography,routes,physical,plan,*,scope):
+def assemble(capture,identities,geography,routes,physical,plan,*,scope,notion_profiles=None):
     from examples.adventure.world_ledger import NpcRecord,NpcTier
     from integrations.adventure_resources import ResourceBinding
     from integrations.adventure_physical import PhysicalBinding
@@ -17,7 +17,7 @@ def assemble(capture,identities,geography,routes,physical,plan,*,scope):
         raise ValueError("Detached structural rehearsal only")
     p=plan["packet"]
     if plan!=prepare_plan(capture,identities,geography,routes,physical,
-            placements=p["placements"],reviewer=p["reviewer"]):
+            placements=p["placements"],reviewer=p["reviewer"],notion_profiles=notion_profiles):
         raise ValueError("Changed integrated migration plan")
     world,guard=build_topology(capture,geography,routes,identities,scope=scope)
     resources=None

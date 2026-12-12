@@ -24,7 +24,7 @@ def review_resume(plan,*,observation,inventory,status,evidence,reviewer,scope):
         "canonical_activation_allowed":False})
 
 def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope,
-                   macro_attachment=None,encounter=None):
+                   macro_attachment=None,encounter=None,notion_profiles=None):
     """Build original human/GM/NPC agents using only reviewed local seed data.
 
     The caller supplies a trusted offline fixture model. A zero relative
@@ -42,7 +42,7 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
         raise ValueError("Explicit offline fixture and human reader required")
     p=plan["packet"]
     if plan!=prepare_plan(capture,identities,geography,routes,physical,
-            placements=p["placements"],reviewer=p["reviewer"]):
+            placements=p["placements"],reviewer=p["reviewer"],notion_profiles=notion_profiles):
         raise ValueError("Exact integrated plan required")
     q=resume["packet"]
     if resume!=review_resume(plan,observation=q["observation"],inventory=q["inventory"],
@@ -52,7 +52,7 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
         raise ValueError("Diagnostic requires at least one reviewed local NPC")
     # Reuse the qualified structural assembly rather than reconstructing
     # profiles, conditions or map semantics in a second simulator.
-    detached,old_guard,old_resources=assemble(capture,identities,geography,routes,physical,plan,scope=scope)
+    detached,old_guard,old_resources=assemble(capture,identities,geography,routes,physical,plan,scope=scope,notion_profiles=notion_profiles)
     try:
         topology=detached.to_dict()["locations"]
         stock=old_resources.snapshot()
@@ -193,7 +193,7 @@ def snapshot_local(session,*,scope):
         return {"packet":payload,"hash":_digest(payload)}
 
 def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,resume,*,input_reader,model,scope,
-                  macro_attachment=None,encounter=None):
+                  macro_attachment=None,encounter=None,notion_profiles=None):
     """Fresh local native restore; no macro-world invented for missing data."""
     from integrations.adventure_checkpoint import _digest,_json,verify_native_roster
     from integrations.adventure_resources import ResourceBinding
@@ -224,7 +224,7 @@ def restore_local(checkpoint,capture,identities,geography,routes,physical,plan,r
     if encounter is not None and p["encounter"]!=encounter["binding"]["hash"]:
         raise ValueError("Saved encounter differs from reviewed source")
     sim,res,guard=open_rehearsal(capture,identities,geography,routes,physical,plan,resume,
-        input_reader=input_reader,model=model,scope=scope,encounter=encounter)
+        input_reader=input_reader,model=model,scope=scope,encounter=encounter,notion_profiles=notion_profiles)
     attached=[]
     try:
         guard.close()
