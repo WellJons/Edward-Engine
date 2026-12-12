@@ -34,6 +34,12 @@ jobs:
       - name: Verify pinned capability catalog symbols without importing upstream code
         run: python -m scripts.engine_capabilities verify
       - run: python -m pip install -e ./vendor/concordia pytest-xdist
+      - name: Native migration from reviewed Notion actor profiles
+        env:
+          EDWARD_REQUIRE_NATIVE_CONCORDIA: "1"
+          PYTHONPATH: "${{ github.workspace }}/vendor/concordia"
+          PYTHONHASHSEED: "0"
+        run: python -m unittest discover -s tests -p test_adventure_migration_notion.py -v
       - name: Upstream world, director, autonomous playtests and human input tests
         working-directory: vendor/concordia
         run: python -m pytest -n0 -q examples/adventure/story_state_test.py examples/adventure/story_director_test.py concordia/components/agent/human_act_component_test.py concordia/contrib/components/game_master/stock_flow_ledger_test.py concordia/contrib/components/game_master/numeric_time_test.py
