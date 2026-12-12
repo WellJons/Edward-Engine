@@ -80,6 +80,42 @@ class PhysicalTests(unittest.TestCase):
             if fresh is not None:close(fresh)
             close(session)
 
+    def test_authored_exchange_reuses_other_techniques_and_persists_harm(self):
+        from integrations.adventure_story_combat import Exchange,Contact,InjuryEffect,resolve_authored_exchange
+        session=self.session();fresh=None
+        try:
+            sim,res,routes,notices,macro=session
+            actor=sim.ledger.player_name
+            # This is an independently authored hazardous encounter, not
+            # the harmless story exercise or an inferred universal hit law.
+            res.ledger.deposit("body:tarin","equipment:shield",1)
+            encounter=Exchange("fire","shield_parry","fixture:hazardous-contact",
+                "fixture:reviewed-source","fixture:reviewed-source","visible_close_swing",
+                "A visible close-range attack.",
+                Contact("blocked","The shield stops the attack."),
+                Contact("partial_contact","The impact injures the repairer's leg.",
+                    InjuryEffect("Injured leg",("strike",),True,60)))
+            result=resolve_authored_exchange(session,actor=actor,target="Tarin",
+                action="Attempt fire.",exchange=encounter)
+            self.assertEqual("partial_contact",result["result"])
+            self.assertEqual(2,res.ledger.stock("body:player","mana"))
+            self.assertEqual(0,res.ledger.stock("body:player","stamina"))
+            injury=routes.physical.injuries("Tarin")[0]
+            self.assertEqual("Injured leg",injury.description)
+            self.assertTrue(routes.physical.movement_blocked("Tarin"))
+            self.assertEqual("injury_blocks_ability",routes.physical.eligibility("Tarin","strike","world")["reason"])
+            sim.ledger.advance_clock(1)
+            saved=capture(sim,resources=res,routes=routes,notices=notices,macro=macro,scope="synthetic")
+            fresh=restore(json.loads(json.dumps(saved)),factory=self.factory,scope="synthetic")
+            q=fresh[2].physical
+            self.assertEqual((injury,),q.injuries("Tarin"))
+            self.assertTrue(q.movement_blocked("Tarin"))
+            self.assertEqual("partial_contact",next(iter(q._outcomes.values())).result)
+            self.assertTrue(fresh[1].ledger.is_conserved())
+        finally:
+            if fresh is not None:self.close(fresh)
+            self.close(session)
+
     def test_native_attempt_cost_player_permission_and_eligibility(self):
         session=self.session()
         sim,res,routes,_,_=session
