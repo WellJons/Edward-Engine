@@ -19,8 +19,17 @@ def _profile_text(value):
     return json.dumps(value,ensure_ascii=False,sort_keys=True)
 
 
-def _notion_profile_traits(fields):
+def _notion_profile_traits(fields, source_properties=None):
+    # These stable identity/speech anchors already exist in the validated
+    # source page. Do not require a separate hand-authored character prompt
+    # or change the receipt schema for previously captured Notion cards.
+    if source_properties is not None:
+        fields=fields|{k:source_properties[k] for k in ("Раса / природа","Рост","Речевые якоря","Канонические реплики / жесты") if k in source_properties}
     labels=(
+        ("Раса / природа","Каноническая природа персонажа"),
+        ("Рост","Физический масштаб"),
+        ("Речевые якоря","Канонические возможности и манера общения"),
+        ("Канонические реплики / жесты","Примеры характерного поведения, не новые события"),
         ("Характер / речь","Характер и манера речи"),
         ("Знания / границы","Граница знаний персонажа (не расширять без реального канала передачи)"),
         ("Связи внутри группы","Канонический исходный контекст связей (учитывать более поздние события)"),
@@ -137,7 +146,7 @@ def prepare_plan(capture,identities,geography,routes,physical,*,placements,revie
             if (not isinstance(role,str) or not role.strip() or len(role)>12000
                 or not isinstance(goal,str) or not goal.strip() or len(goal)>12000):
                 raise ValueError("Notion role and personal goal must be exact nonempty text within the native field budget")
-            traits=_notion_profile_traits(fields)
+            traits=_notion_profile_traits(fields,notion_profile["source_page"]["properties"])
         else:
             role,goal,traits=legacy_role,legacy_goal,legacy_traits
         claims=review_actor_claims(capture,identities,actor=aid,
