@@ -20,6 +20,59 @@ class LocalStoreTests(unittest.TestCase):
         self.path=Path(self.temp.name)/"chat.sqlite3"
         self.s=Store(self.path)
     def tearDown(self): self.temp.cleanup()
+    def test_restored_seed_and_publication_keep_one_native_timeline(self):
+        from core.turns import digest
+        from local_web.jobs import Jobs
+        from local_web.native_publication import restored_boundary
+        def seal(p):return {"packet":p,"hash":digest(p)}
+        plan=seal({"boundary":{"source_scene":7,"endpoint":"A known opening."}})
+        binding=seal({"plan":plan["hash"],"hidden":[],
+            "review":{"packet":{"actors":[{"native_name":"Private Name",
+                "public_label":"Guard","access":"same_room"}]}}})
+        resume=seal({"observation":"Opening."})
+        def checkpoint(minute,log):
+            ledger={"player_name":"Player","clock_minutes":minute,
+                "player_location_id":"gate","locations":{"gate":{"name":"Gate"}},
+                "npcs":{"Private Name":{"location_id":"gate","goal":"SECRET_GOAL"}},
+                "player_inventory":[],"player_status":"{}","narrative_log":log}
+            return seal({"schema":1,"scope":"synthetic","status":"private_local_rehearsal",
+                "canonical_activation_allowed":False,"plan":plan["hash"],"resume":resume["hash"],
+                "player":"Player","minute":minute,"inventory_complete":False,
+                "astra_director_profile":{"scope":"story-director"},
+                "native_adventure":{"game_masters":{"GM":{"components":{"context_components":{"__world_ledger__":ledger}}}}}})
+        initial={"status":"native_restored_initial_session","canonical_activation_allowed":False,
+            "plan":plan,"encounter_binding":binding,"resume":resume,"checkpoint":checkpoint(0,[])}
+        self.s.enable_native()
+        self.s.enable_restored(initial)
+        self.s.enable_restored(initial)
+        self.assertEqual(self.s.restored_base(),(0,initial))
+        ref=self.s.world_reference()["reference"]
+        self.assertEqual(ref["people"][0]["name"],"Guard")
+        self.assertIsNone(ref["hero"]["inventory"])
+        self.assertNotIn("SECRET_GOAL",json.dumps(ref))
+        action="Look around"
+        req=rid()
+        self.s.send("chronicles",req,action)
+        Jobs(self.s).begin(req,{"restored_data":"fixture"})
+        candidate=initial|{"status":"native_restored_local_candidate",
+            "previous_checkpoint":initial["checkpoint"]["hash"],"step":{"action":action}}
+        candidate["checkpoint"]=checkpoint(1,[{"id":1,"kind":"player_action","text":action}])
+        candidate["projection"]=seal({"base":initial["checkpoint"]["hash"],
+            "candidate":candidate["checkpoint"]["hash"],"binding":binding["hash"],
+            "visible":["The guard nods."]})
+        candidate["talemate"]=seal({"checkpoint":candidate["checkpoint"]["hash"],
+            "projection":candidate["projection"]["hash"],"viewer":"Player","minute":1,
+            "canonical_activation_allowed":False})
+        self.assertEqual(self.s.restored_publish(req,candidate)["revision"],1)
+        reopened=Store(self.path)
+        self.assertEqual(reopened.restored_base(),(1,candidate))
+        self.assertEqual(reopened.page("chronicles")["turns"][-1]["reply"],"The guard nods.")
+        self.assertEqual(reopened.world_reference()["reference"]["revision"],1)
+        self.assertTrue(reopened.native_status()["restored_local"])
+        self.assertEqual(reopened.story_routes(),[])
+        with self.assertRaises(Conflict):reopened.native_publish(req,{})
+        reopened.send("chronicles",rid(),"Продолжай",command="continue_world")
+
     def test_persistent_paginated_history_and_idempotency(self):
         for i in range(125):
             request=rid()
