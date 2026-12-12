@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import ssl
+import time
 import urllib.request
 import urllib.parse
 import urllib.error
@@ -35,10 +36,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class NotionHTTP:
-    def __init__(self,token):
+    def __init__(self,token,*,timeout=35,deadline=None):
         if not isinstance(token,str) or not re.fullmatch(r'[A-Za-z0-9_-]+',token):
             raise ArchiveError('Invalid Notion integration token')
         self.token=token
+        self.timeout=timeout
+        self.deadline=deadline
         self.opener=urllib.request.build_opener(NoRedirect(),urllib.request.HTTPSHandler(context=ssl.create_default_context()))
 
     def call(self,method,path,body=None):
@@ -49,8 +52,12 @@ class NotionHTTP:
             raise ArchiveError('Notion request exceeds staging budget')
         req=urllib.request.Request(BASE+path,data=raw,method=method,headers={
             'Authorization':'Bearer '+self.token,'Notion-Version':VERSION,'Content-Type':'application/json'})
+        timeout=self.timeout
+        if self.deadline is not None:
+            timeout=min(timeout,self.deadline-time.monotonic())
+            if timeout<=0:raise ArchivePending("Optional Notion lookup time budget exhausted")
         try:
-            with self.opener.open(req,timeout=35) as res:
+            with self.opener.open(req,timeout=timeout) as res:
                 data=res.read(2_000_001)
             if len(data)>2_000_000:
                 raise ArchiveError('Notion response exceeds budget')
