@@ -30,7 +30,7 @@ def policy(*,python,model=None,embedding=None,bridge=None,astra_world=False,astr
         "model":model,"embedding":embedding,"narrator":"astra" if bridge else "source_only",
         "bridge":str(Path(bridge).resolve()) if bridge else None,"narrator_style":2}
     if astra_world:config["astra_world"]=True
-    if astra_story_play:config.update(astra_story_play=True,story_context_version=2)
+    if astra_story_play:config.update(astra_story_play=True,story_context_version=2,story_delivery="native")
     return config
 
 def propose_local(row,base,config,*,timeout=300,preparation=None):
@@ -73,7 +73,7 @@ def narrative_local(row,base,config,*,source_plan=None):
     context=export_context(row["candidate"],row["approval"],base=base)
     from local_web.fast_play import EVIDENCE,exact_draft
     if config.get("astra_world") and row["approval"]["packet"]["evidence"]==EVIDENCE:
-        if config.get("astra_story_play"):
+        if config.get("astra_story_play") and config.get("story_delivery")!="native":
             from local_web.astra_narrator import draft_from_context
             from providers.astra.client import ProviderError,ProviderPending
             try:
@@ -109,10 +109,11 @@ def step(store,config,*,timeout=300):
     if row["policy"] is not None and row["policy"]!=config:
         # Resume older pending jobs with their original prompt version.
         # All other model/bridge/interpreter settings must still match.
-        legacy={k:v for k,v in config.items() if k!="story_context_version"}
+        legacy_delivery={k:v for k,v in config.items() if k!="story_delivery"}
+        legacy={k:v for k,v in legacy_delivery.items() if k!="story_context_version"}
         older={k:v for k,v in legacy.items() if k!="narrator_style"}
-        prior_story=config|{"story_context_version":1} if config.get("story_context_version")==2 else None
-        if row["policy"]==legacy or row["policy"]==prior_story or (row["policy"]==older and config.get("narrator_style")==2):
+        prior_story=legacy_delivery|{"story_context_version":1} if config.get("story_context_version")==2 else None
+        if row["policy"]==legacy_delivery or row["policy"]==legacy or row["policy"]==prior_story or (row["policy"]==older and config.get("narrator_style")==2):
             config=row["policy"]
         else:return "configuration_mismatch"
     try:
