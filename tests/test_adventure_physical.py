@@ -51,6 +51,35 @@ class PhysicalTests(unittest.TestCase):
         for b in (macro,notices,routes,res): b.close()
         sim.stop()
 
+    def test_story_practice_distinct_defenses_and_fatigue_survive_reload(self):
+        from scripts.native_session_rehearsal import initial,factory,snapshot,close
+        from integrations.adventure_story_combat import resolve_training,ACTION,DODGE_ACTION
+        session=initial([],story_combat=True);fresh=None
+        try:
+            sim,res,routes,_,_=session
+            self.assertEqual("blocked",resolve_training(session,ACTION)["result"])
+            self.assertEqual(4,res.ledger.stock("body:player","mana"))
+            self.assertEqual(2,res.ledger.stock("body:mera","mana"))
+            sim.ledger.advance_clock(1)
+            self.assertEqual("avoided",resolve_training(session,"Эд направляет учебный импульс в Тарина.")["result"])
+            self.assertEqual(0,res.ledger.stock("body:tarin","stamina"))
+            self.assertEqual(2,res.ledger.stock("body:player","mana"))
+            fresh=restore(json.loads(json.dumps(snapshot(session))),factory=lambda:factory([]),scope="synthetic")
+            game,stock,rt,_,_=fresh
+            game.ledger.advance_clock(1)
+            self.assertEqual("contact",resolve_training(fresh,DODGE_ACTION)["result"])
+            self.assertEqual(0,stock.ledger.stock("body:player","mana"))
+            self.assertEqual((),rt.physical.injuries("Tarin"))
+            before=rt.physical.snapshot()
+            self.assertEqual("unavailable",resolve_training(fresh,ACTION)["result"])
+            self.assertEqual(before,rt.physical.snapshot())
+            self.assertEqual(2,stock.ledger.stock("body:mera","mana"))
+            self.assertTrue(stock.ledger.is_conserved())
+            self.assertEqual(3,len(before["outcomes"]))
+        finally:
+            if fresh is not None:close(fresh)
+            close(session)
+
     def test_native_attempt_cost_player_permission_and_eligibility(self):
         session=self.session()
         sim,res,routes,_,_=session
