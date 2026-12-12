@@ -153,6 +153,11 @@ def restored_step(store,config,*,timeout=1800):
         return "idle"
     except Conflict:return "changed"
     except Exception:
+        # Preserve the actual error, including failures outside the child
+        # process. Do not log the subprocess arguments or secret environment.
+        import traceback
+        with (folder/"worker.log").open("a",encoding="utf-8") as log:
+            traceback.print_exc(file=log)
         jobs.move(req,"proposing","failed",error_code="proposal_failed")
         return "failed"
 
