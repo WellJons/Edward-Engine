@@ -108,6 +108,34 @@ def complete_local_response(sim):
     return True
 
 
+def complete_combat_witness_response(sim,training):
+    """Allow one actual third-party witness to act before the next decision.
+
+    Only called for an established mechanical exchange with directed witness
+    receipts. Do not schedule a crowd, repeat an existing response or make
+    a routine conversational turn more expensive. The original actor
+    chooses their own reaction; the native resolver owns the consequences.
+    """
+    if not training or not training.get("witnesses"):
+        return False
+    from integrations.adventure_turn_review import advance_world_step
+    from integrations.adventure_physical import deceased
+    w=sim.ledger
+    if deceased(w,w.player_name):
+        return False
+    log=w.get_narrative_log()
+    last=next(e["id"] for e in reversed(log) if e["kind"]=="player_action")
+    answered={e["actor"] for e in log if e["id"]>last and e["kind"]=="npc_resolution"}
+    candidates=[r for r in w.npcs_at_location(w.player_location_id)
+        if r.name in training["witnesses"] and r.name not in answered
+        and r.tier.value=="hot" and sim.roster.get_live_entity(r.name) is not None
+        and not deceased(w,r.name)]
+    if not candidates:return False
+    actor=min(candidates,key=lambda r:(r.last_active_tick,r.name)).name
+    advance_world_step(sim,actor=actor,foreground_response=True,scope="synthetic")
+    return True
+
+
 def propose(action,*,base=None,model_name=None,embedding_model=None,destination=None,preparation=None,
             reviewed_remote_world=None,astra_bridge=None,astra_request=None,story_context_version=0):
     if type(story_context_version) is not int or story_context_version not in (0,1,2) or (story_context_version and astra_bridge is None):
@@ -200,6 +228,7 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
             complete_local_response(sim)
             if story_context_version>=2 and training is not None:
                 from integrations.adventure_story_combat import counter_opportunity
+                complete_combat_witness_response(sim,training)
                 counter_opportunity(session,action,training)
         world=snapshot(session)
         if model_name is not None and installed_profile(model_name,embedding_model)!=profile:
