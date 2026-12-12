@@ -31,6 +31,7 @@ def cast_policy(original,cast,revealed=()):
     """Extend encounter dispositions without mutating the source binding."""
     result=copy.deepcopy(original)
     if not isinstance(cast,list) or len(cast)>MAX_LOCAL_CAST:raise ValueError("Invalid generated local cast")
+    if not cast:return local_known_name_policy(result,revealed)
     actors=result["review"]["packet"]["actors"]
     names={a["native_name"].casefold() for a in actors+result["hidden"]}
     labels={a["public_label"].casefold() for a in actors}
