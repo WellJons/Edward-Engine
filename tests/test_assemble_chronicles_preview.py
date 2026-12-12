@@ -174,3 +174,43 @@ class ChroniclesPreviewTests(unittest.TestCase):
         self.assertIsNone(row["next_minute"])
         self.assertEqual(validate_state(closed),closed)
         self.assertIsNone(propose(closed,change,**(args|{"now":5000})))
+
+
+    def test_completed_offscreen_threads_do_not_exhaust_world_lifetime(self):
+        from integrations.adventure_local_threads import MAX_THREADS,propose,validate_state
+        remote={f"npc{i}":"town" for i in range(MAX_THREADS+1)}
+        args={"now":10,"remote":remote,"source_id":1,"source_hash":"a"*64}
+        state=[]
+        for i in range(MAX_THREADS):
+            state,row=propose(state,{"op":"open","actor":f"npc{i}","note":"A plan","next_in_minutes":1},**args)
+        idea={"op":"open","actor":f"npc{MAX_THREADS}","note":"A new plan","next_in_minutes":1}
+        self.assertIsNone(propose(state,idea,**args))
+        first=state[0]
+        state,closed=propose(state,{"op":"advance","id":first["id"],"note":"Finished","next_in_minutes":None},
+                             **(args|{"now":11,"source_id":2}))
+        renewed,new=propose(state,idea,**(args|{"now":12,"source_id":3}))
+        self.assertEqual(len(renewed),MAX_THREADS)
+        self.assertNotIn(closed["id"],{row["id"] for row in renewed})
+        self.assertIn(closed,state)
+        self.assertEqual({row["id"] for row in renewed},{row["id"] for row in state[1:]}|{new["id"]})
+        self.assertEqual(validate_state(renewed),renewed)
+
+    def test_offscreen_context_prioritizes_active_remote_actors(self):
+        from types import SimpleNamespace
+        from integrations.adventure_local_threads import director_context,propose
+        def npc(location):
+            return SimpleNamespace(location_id=location,tier=SimpleNamespace(value="warm"),role_summary="Citizen",goal="Live")
+        actors={f"a{i:03}":npc("town") for i in range(100)}
+        actors["Zara"]=npc("town")
+        world=SimpleNamespace(clock_minutes=12,player_location_id="camp",all_npcs=lambda:actors)
+        state,row=propose([],{"op":"open","actor":"Zara","note":"A plan","next_in_minutes":1},
+                          now=10,remote={"Zara":"town"},source_id=1,source_hash="a"*64)
+        context=director_context(world,state)
+        self.assertEqual(context["remote_actors"][0]["actor"],"Zara")
+        self.assertTrue(context["threads"][0]["due"])
+        actors["Zara"].location_id="camp"
+        self.assertEqual(director_context(world,state)["threads"],[])
+        actors["Zara"].location_id="another_town"
+        self.assertEqual(director_context(world,state)["threads"],[])
+        actors["Zara"].location_id="town"
+        self.assertTrue(director_context(world,state)["threads"][0]["due"])
