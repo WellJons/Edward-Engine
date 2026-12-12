@@ -219,7 +219,43 @@ def normalize_director_projection(od,vd,policy,player):
             d.update(channel="omit",text=None,translated_from=None,evidence="Translation source withheld")
     return od,vd
 
-def project_with_astra(session,base,capture,identities,plan,source,binding,*,client,request,scope,timeout=200,prior_view=None):
+
+def inline_player_projection(inputs,inline,action):
+    """Reuse the GM's perception of its exact resolved event, if complete.
+
+    Any additional native observation or changed journal text falls back
+    to the existing semantic projection. No inference from mere co-location.
+    """
+    if not isinstance(inline,dict) or not isinstance(action,str):return None
+    events=inputs["events"]
+    if len(events)!=1 or events[0]["kind"]!="scene_resolution" or events[0]["actor"]!=inputs["player"]:return None
+    event=events[0]
+    if inline.get("event")!=event["text"]:return None
+    view=inline.get("view")
+    if not isinstance(view,dict):return None
+    public=view.get("public")
+    recipients=view.get("recipients")
+    if not isinstance(public,str) or not public.strip() or len(public)>16000 or not isinstance(recipients,dict):return None
+    cast={a["native_name"]:a for a in inputs["cast"]}
+    # An empty/missing or malformed receipt is optional, not a failed turn.
+    obs=[]
+    for row in inputs["pending"]:
+        name=row["recipient"]
+        if name!=inputs["player"] and name not in cast:return None
+        if row["text"]==event["text"]:key="event"
+        elif row["text"]==inputs["player"]+": "+action:key="action"
+        else:return None
+        r=recipients.get(name)
+        if not isinstance(r,dict) or key not in r:return None
+        text=r[key]
+        if text is not None and (not isinstance(text,str) or not text.strip() or len(text)>16000):return None
+        if name in cast and cast[name]["access"] not in ("same_room","adjacent_visible") and text is not None:return None
+        obs.append({"id":row["id"],"decision":"deliver" if text is not None else "omit",
+            "text":text,"evidence":"Perception supplied by same native resolution"})
+    return {"observations":obs,"visible":[{"id":event["id"],"channel":"environment",
+        "text":public,"evidence":"Visible outcome supplied by same native resolution","translated_from":None}]}
+
+def project_with_astra(session,base,capture,identities,plan,source,binding,*,client,request,scope,timeout=200,prior_view=None,inline_action=None):
     """One batched shared-director projection, not independent review.
 
     Use the original recipient queue and visible-event validator. No extra
@@ -243,7 +279,11 @@ def project_with_astra(session,base,capture,identities,plan,source,binding,*,cli
         # its text and source hashes; only ask about newly appended events.
         inputs["earlier_visible_events"]=[e|{"projection":d} for e,d in zip(inputs["events"],previous) if e["id"]==d["id"]]
         inputs["events"]=[e for e in inputs["events"] if e["id"] not in ids]
-    if not inputs["events"] and not inputs["pending"]:
+    inline=getattr(getattr(sim,"_edward_director_model",None),"inline_projection",None)
+    response=inline_player_projection(inputs,inline,inline_action) if prior_view is None else None
+    if response is not None:
+        print("[phase] reuse native inline player perception",flush=True)
+    elif not inputs["events"] and not inputs["pending"]:
         response={"observations":[],"visible":[]}
     else:
         prompt=("Ты режиссёр Хроник Эдварда. Это репетиция на копии канона. Не вызывай инструменты. "
