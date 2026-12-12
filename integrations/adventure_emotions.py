@@ -354,6 +354,7 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
                     view_cast={"player":sim.ledger.player_name}|{str(i):a["native_name"] for i,a in enumerate(rows) if a["access"] in ("same_room","adjacent_visible")}
                     public_cast={"player":{"label":"Эд","access":"same_room"}}|{str(i):{"label":a["public_label"],"access":a["access"],"speech_mode":a["speech_mode"]} for i,a in enumerate(rows) if str(i) in view_cast}
                     prompt+=("\nДополнительно необязательное поле edward_view: {\"public\":\"видимая Эду часть того же действия\",\"channel\":\"direct/nonverbal/untranslated\",\"recipients\":{\"ключ участника\":\"только его личное восприятие действия\", ...}}. "
+                        "Если ты представляешься и Эд понимает твою речь, не скрывай собственное произнесённое имя в public. "
                         "Не придумывай перевод или чужую реплику. Для непонятной Эду речи — только видимые движения и слышимые звуки без смысла. "
                         "Учитывай доступ и язык; для неизвестного восприятия используй null. Включи ключи всех получателей. "
                         "Если не уверен, не добавляй edward_view. "
