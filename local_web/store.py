@@ -48,6 +48,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS native_quality_attempts(request_id TEXT NOT NULL REFERENCES native_jobs(request_id),attempt INTEGER NOT NULL,stage TEXT NOT NULL,original_draft TEXT NOT NULL,brief_hash TEXT NOT NULL,inputs TEXT NOT NULL,plan TEXT NOT NULL,profile TEXT NOT NULL,report TEXT,repaired_draft TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(request_id,attempt));
             CREATE TABLE IF NOT EXISTS world_reference(revision INTEGER PRIMARY KEY,digest TEXT NOT NULL UNIQUE,body TEXT NOT NULL,created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS story_style_feedback(turn_id INTEGER PRIMARY KEY REFERENCES turns(id),tag TEXT NOT NULL,created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS bookmarks(turn_id INTEGER PRIMARY KEY REFERENCES turns(id),created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS notes(channel TEXT PRIMARY KEY CHECK(channel IN ('chronicles','sandbox')), body TEXT NOT NULL, revision INTEGER NOT NULL, updated_at TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS channel_history ON turns(channel,id);
@@ -165,13 +166,32 @@ class Store:
             last=c.execute("SELECT private_json,bundle_digest FROM native_publications ORDER BY revision DESC LIMIT 1").fetchone()
             return choices(unpack(c,last["private_json"],last["bundle_digest"])["pair"]) if last else []
 
+    def story_feedback(self,turn_id,tag):
+        from providers.astra.style_feedback import tags
+        if type(turn_id) is not int or turn_id<1 or not isinstance(tag,str) or tag not in tags():
+            raise ValueError("Invalid story style feedback")
+        with self.db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("SELECT t.id FROM turns t JOIN native_publications p ON p.request_id=t.request_id WHERE t.id=? AND t.channel='chronicles' AND t.status='done'",(turn_id,)).fetchone()
+            if row is None:raise Conflict("Оценивать можно только сохранённую сцену")
+            old=c.execute("SELECT tag FROM story_style_feedback WHERE turn_id=?",(turn_id,)).fetchone()
+            if old and old["tag"]!=tag:raise Conflict("Оценка этой сцены уже сохранена")
+            c.execute("INSERT OR IGNORE INTO story_style_feedback VALUES(?,?,?)",(turn_id,tag,now()))
+        return {"tag":tag}
+
+    def story_style_profile(self):
+        from providers.astra.style_feedback import profile_from_votes
+        with self.db() as c:
+            votes=c.execute("SELECT f.tag FROM story_style_feedback f JOIN turns t ON t.id=f.turn_id JOIN native_publications p ON p.request_id=t.request_id WHERE t.status='done' ORDER BY p.revision DESC LIMIT 256").fetchall()
+        return profile_from_votes([[r["tag"]] for r in votes])
+
     def page(self,ch,before=None,limit=40,*,include_world=False,known_world=None):
         channel(ch)
         if type(limit) is not int or not 1<=limit<=100 or (before is not None and (type(before) is not int or before<1)):
             raise ValueError("Invalid page")
         with self.db() as c:
             if include_world:c.execute("BEGIN")
-            q="SELECT turns.*,(SELECT revision FROM native_publications WHERE request_id=turns.request_id) AS native_revision,EXISTS(SELECT 1 FROM bookmarks WHERE turn_id=turns.id) AS bookmarked FROM turns WHERE channel=?"; args=[ch]
+            q="SELECT turns.*,(SELECT revision FROM native_publications WHERE request_id=turns.request_id) AS native_revision,EXISTS(SELECT 1 FROM bookmarks WHERE turn_id=turns.id) AS bookmarked,(SELECT tag FROM story_style_feedback WHERE turn_id=turns.id) AS style_feedback FROM turns WHERE channel=?"; args=[ch]
             if before is not None: q+=" AND id<?"; args.append(before)
             rows=c.execute(q+" ORDER BY id DESC LIMIT ?",[*args,limit+1]).fetchall()
             active=c.execute("SELECT * FROM turns WHERE channel=? AND status IN ('queued','running')",(ch,)).fetchone()
