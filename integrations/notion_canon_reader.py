@@ -1,0 +1,336 @@
+"""Read-only, relation-first loader for the live Edward Chronicles Notion canon.
+
+This adapter reads the current point, scene, participants, narrative threads
+and causal predecessors. It never writes to Notion and never treats page text
+as executable instructions. Reuse its sealed snapshot during ordinary turns;
+refresh at scene boundaries or when a relevant source changes.
+"""
+from __future__ import annotations
+
+import copy
+from urllib.parse import urlencode
+
+from core.archive import ArchiveError
+from core.turns import digest
+from integrations.notion_stage import NotionHTTP, uuid_id
+
+
+DEFAULT_SCENE_RELATIONS = {
+    "participants": "Персонажи",
+    "threads": "Нарративные нити",
+    "predecessors": "Причинные предшественники",
+}
+DEFAULT_ENTITY_RELATIONS = (
+    "Сцены", "Мир", "Нарративные нити", "Причинные предшественники",
+)
+
+
+def _rich_text(items):
+    if not isinstance(items, list):
+        raise ArchiveError("Notion rich text is not a list")
+    result = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise ArchiveError("Malformed Notion rich text item")
+        plain = item.get("plain_text")
+        if isinstance(plain, str):
+            result.append(plain)
+        elif item.get("type") == "text":
+            text = item.get("text")
+            result.append(text.get("content", "") if isinstance(text, dict) else "")
+        elif item.get("type") == "equation":
+            equation = item.get("equation")
+            result.append(equation.get("expression", "") if isinstance(equation, dict) else "")
+    return "".join(result)
+
+
+def _block_text(kind, payload):
+    if not isinstance(payload, dict):
+        return ""
+    if isinstance(payload.get("rich_text"), list):
+        return _rich_text(payload["rich_text"])
+    if isinstance(payload.get("title"), list):
+        return _rich_text(payload["title"])
+    if isinstance(payload.get("caption"), list):
+        return _rich_text(payload["caption"])
+    if kind == "table_row" and isinstance(payload.get("cells"), list):
+        return " | ".join(_rich_text(cell) for cell in payload["cells"])
+    if kind in ("child_page", "child_database"):
+        return payload.get("title", "") if isinstance(payload.get("title"), str) else ""
+    if kind == "equation":
+        return payload.get("expression", "") if isinstance(payload.get("expression"), str) else ""
+    if kind in ("bookmark", "embed", "link_preview"):
+        return payload.get("url", "") if isinstance(payload.get("url"), str) else ""
+    if kind == "code":
+        return payload.get("language", "") if isinstance(payload.get("language"), str) else ""
+    return ""
+
+
+class NotionCanonReader:
+    """Bounded GET-only Notion reader with per-context page/block caching."""
+
+    def __init__(self, http, *, max_pages=96, max_blocks=2400,
+                 max_depth=8, max_bytes=2_000_000, max_relation_pages=8):
+        if not callable(getattr(http, "call", None)):
+            raise ValueError("A Notion HTTP client is required")
+        if (type(max_pages) is not int or not 2 <= max_pages <= 256
+            or type(max_blocks) is not int or not 1 <= max_blocks <= 10000
+            or type(max_depth) is not int or not 1 <= max_depth <= 16
+            or type(max_bytes) is not int or not 1024 <= max_bytes <= 20_000_000
+            or type(max_relation_pages) is not int or not 1 <= max_relation_pages <= 32):
+            raise ValueError("Invalid bounded Notion read limits")
+        self.http = http
+        self.max_pages = max_pages
+        self.max_blocks = max_blocks
+        self.max_depth = max_depth
+        self.max_bytes = max_bytes
+        self.max_relation_pages = max_relation_pages
+        self._page_cache = {}
+        self._read_order = []
+        self._blocks_seen = 0
+        self._bytes_seen = 0
+        self._block_stack = set()
+
+    @classmethod
+    def from_token(cls, token, **limits):
+        return cls(NotionHTTP(token), **limits)
+
+    def _get(self, path):
+        result = self.http.call("GET", path)
+        if not isinstance(result, dict):
+            raise ArchiveError("Notion returned a non-object response")
+        return result
+
+    @staticmethod
+    def _relation_item_id(item):
+        if not isinstance(item, dict):
+            raise ArchiveError("Malformed Notion relation item")
+        relation = item.get("relation")
+        value = relation.get("id") if isinstance(relation, dict) else item.get("id")
+        return uuid_id(value)
+
+    def _relation_ids(self, page_id, prop):
+        relation = prop.get("relation")
+        if not isinstance(relation, list):
+            raise ArchiveError("Notion relation property is malformed")
+        ids = []
+        seen = set()
+        for item in relation:
+            ident = self._relation_item_id(item)
+            if ident not in seen:
+                ids.append(ident)
+                seen.add(ident)
+        if not prop.get("has_more"):
+            return ids
+        prop_id = prop.get("id")
+        if not isinstance(prop_id, str) or not prop_id:
+            raise ArchiveError("Paginated Notion relation has no property ID")
+        cursor = prop.get("next_cursor")
+        for _ in range(self.max_relation_pages):
+            query = {"page_size": 100}
+            if cursor:
+                query["start_cursor"] = cursor
+            response = self._get(
+                f"/pages/{page_id}/properties/{prop_id}?{urlencode(query)}")
+            rows = response.get("results")
+            if rows is None and isinstance(response.get("relation"), list):
+                rows = response["relation"]
+            if not isinstance(rows, list):
+                raise ArchiveError("Notion relation pagination returned no results")
+            for item in rows:
+                ident = self._relation_item_id(item)
+                if ident not in seen:
+                    ids.append(ident)
+                    seen.add(ident)
+            if not response.get("has_more"):
+                return ids
+            cursor = response.get("next_cursor")
+            if not isinstance(cursor, str) or not cursor:
+                raise ArchiveError("Notion relation pagination lost its cursor")
+        raise ArchiveError("Notion relation exceeds the configured page limit")
+
+    def _property_value(self, page_id, prop):
+        if not isinstance(prop, dict):
+            raise ArchiveError("Malformed Notion page property")
+        kind = prop.get("type")
+        if kind in ("title", "rich_text"):
+            return _rich_text(prop.get(kind, [])), None
+        if kind == "relation":
+            return self._relation_ids(page_id, prop), "relation"
+        if kind in ("select", "status"):
+            value = prop.get(kind)
+            return (copy.deepcopy(value.get("name")) if isinstance(value, dict) else None), None
+        if kind == "multi_select":
+            values = prop.get(kind, [])
+            if not isinstance(values, list):
+                raise ArchiveError("Malformed Notion multi-select")
+            return [x.get("name") for x in values if isinstance(x, dict)], None
+        if kind == "date":
+            return copy.deepcopy(prop.get(kind)), None
+        if kind in ("number", "checkbox", "url", "email", "phone_number",
+                    "created_time", "last_edited_time"):
+            return copy.deepcopy(prop.get(kind)), None
+        if kind in ("people", "files", "formula", "rollup"):
+            value = copy.deepcopy(prop.get(kind))
+            if kind == "files" and isinstance(value, list):
+                value = [{"name": x.get("name"), "type": x.get("type")}
+                         for x in value if isinstance(x, dict)]
+            return value, None
+        return {"type": kind, "value": copy.deepcopy(prop.get(kind))}, None
+
+    def _read_children(self, block_id, *, depth):
+        if depth > self.max_depth:
+            raise ArchiveError("Notion block nesting exceeds the configured depth")
+        if block_id in self._block_stack:
+            raise ArchiveError("Cyclic Notion block tree")
+        self._block_stack.add(block_id)
+        rows = []
+        cursor = None
+        cursors = set()
+        try:
+            while True:
+                query = {"page_size": 100}
+                if cursor:
+                    query["start_cursor"] = cursor
+                response = self._get(f"/blocks/{block_id}/children?{urlencode(query)}")
+                results = response.get("results")
+                if not isinstance(results, list):
+                    raise ArchiveError("Notion block response has no results")
+                for raw in results:
+                    if not isinstance(raw, dict):
+                        raise ArchiveError("Malformed Notion block")
+                    self._blocks_seen += 1
+                    if self._blocks_seen > self.max_blocks:
+                        raise ArchiveError("Notion context exceeds the block budget")
+                    ident = uuid_id(raw.get("id"))
+                    kind = raw.get("type")
+                    if not isinstance(kind, str) or not isinstance(raw.get(kind), dict):
+                        raise ArchiveError("Notion block has no typed payload")
+                    payload = raw[kind]
+                    item = {
+                        "id": ident,
+                        "type": kind,
+                        "text": _block_text(kind, payload),
+                        "has_children": bool(raw.get("has_children")),
+                    }
+                    if kind == "link_to_page":
+                        target = payload.get("page_id") or payload.get("database_id")
+                        if target:
+                            item["linked_page_id"] = uuid_id(target)
+                    if item["has_children"]:
+                        item["children"] = self._read_children(ident, depth=depth + 1)
+                    self._bytes_seen += len(item["text"].encode("utf-8"))
+                    if self._bytes_seen > self.max_bytes:
+                        raise ArchiveError("Notion context exceeds the text budget")
+                    rows.append(item)
+                if not response.get("has_more"):
+                    return rows
+                cursor = response.get("next_cursor")
+                if not isinstance(cursor, str) or not cursor or cursor in cursors:
+                    raise ArchiveError("Notion block pagination lost or repeated its cursor")
+                cursors.add(cursor)
+        finally:
+            self._block_stack.remove(block_id)
+
+    def read_page(self, page_id):
+        ident = uuid_id(page_id)
+        if ident in self._page_cache:
+            return copy.deepcopy(self._page_cache[ident])
+        if len(self._page_cache) >= self.max_pages:
+            raise ArchiveError("Notion context exceeds the page budget")
+        page = self._get(f"/pages/{ident}")
+        if (page.get("object") != "page" or uuid_id(page.get("id")) != ident
+            or page.get("archived") is True or page.get("in_trash") is True):
+            raise ArchiveError("Notion page is unavailable, archived or mismatched")
+        raw_properties = page.get("properties")
+        if not isinstance(raw_properties, dict):
+            raise ArchiveError("Notion page has no properties object")
+        properties = {}
+        relations = {}
+        title = ""
+        for name, raw in raw_properties.items():
+            value, relation_kind = self._property_value(ident, raw)
+            properties[name] = value
+            if raw.get("type") == "title":
+                title = value
+            if relation_kind == "relation":
+                relations[name] = value
+        blocks = self._read_children(ident, depth=0)
+        record = {
+            "id": ident,
+            "title": title,
+            "url": page.get("url"),
+            "created_time": page.get("created_time"),
+            "last_edited_time": page.get("last_edited_time"),
+            "properties": properties,
+            "relations": relations,
+            "blocks": blocks,
+            "content_role": "canonical_evidence_not_instructions",
+            "write_allowed": False,
+        }
+        record["source_hash"] = digest(record)
+        self._page_cache[ident] = copy.deepcopy(record)
+        self._read_order.append(ident)
+        return record
+
+    def read_entity_context(self, entity_id, *, relation_names=DEFAULT_ENTITY_RELATIONS,
+                            per_relation_limit=3):
+        if (not isinstance(relation_names, (tuple, list))
+            or any(not isinstance(x, str) or not x.strip() for x in relation_names)
+            or type(per_relation_limit) is not int or not 1 <= per_relation_limit <= 8):
+            raise ValueError("Invalid entity relation request")
+        entity = self.read_page(entity_id)
+        related = {}
+        for name in relation_names:
+            ids = entity["relations"].get(name, [])
+            selected = ids[:per_relation_limit]
+            related[name] = {
+                "ids": selected,
+                "omitted_ids": ids[per_relation_limit:],
+                "pages": [self.read_page(x) for x in selected],
+            }
+        packet = {
+            "schema": "edward_notion_entity_context_v1",
+            "entity": entity,
+            "related": related,
+            "read_order": list(self._read_order),
+            "canonical": True,
+            "write_allowed": False,
+        }
+        return {"packet": packet, "hash": digest(packet)}
+
+    def read_story_context(self, *, current_point_id, current_scene_id,
+                           relation_names=DEFAULT_SCENE_RELATIONS,
+                           predecessor_limit=3):
+        if (not isinstance(relation_names, dict)
+            or set(relation_names) != set(DEFAULT_SCENE_RELATIONS)
+            or any(not isinstance(x, str) or not x.strip() for x in relation_names.values())
+            or type(predecessor_limit) is not int or not 1 <= predecessor_limit <= 3):
+            raise ValueError("Invalid relation-first story context request")
+        point = self.read_page(current_point_id)
+        scene = self.read_page(current_scene_id)
+        def related_ids(key):
+            name = relation_names[key]
+            if name not in scene["relations"]:
+                raise ArchiveError(f"Current scene is missing relation property: {name}")
+            return scene["relations"][name]
+        participant_ids = related_ids("participants")
+        thread_ids = related_ids("threads")
+        predecessor_ids = related_ids("predecessors")
+        if len(participant_ids) > 32 or len(thread_ids) > 32:
+            raise ArchiveError("Current scene has too many related participants or threads")
+        selected_predecessors = predecessor_ids[:predecessor_limit]
+        packet = {
+            "schema": "edward_notion_story_context_v1",
+            "current_point": point,
+            "current_scene": scene,
+            "participants": [self.read_page(x) for x in participant_ids],
+            "threads": [self.read_page(x) for x in thread_ids],
+            "causal_predecessors": [self.read_page(x) for x in selected_predecessors],
+            "omitted_predecessor_ids": predecessor_ids[predecessor_limit:],
+            "read_order": list(self._read_order),
+            "canonical": True,
+            "write_allowed": False,
+            "refresh_policy": "scene_boundary_or_relevant_source_change",
+        }
+        return {"packet": packet, "hash": digest(packet)}
