@@ -84,7 +84,8 @@ def restored_boundary(saved):
 def restored_reference(saved,revision,*,description=None):
     """Only public labels and known local position, never private actor cards."""
     p,w=restored_boundary(saved)
-    policy=saved["encounter_binding"]["packet"]
+    from integrations.canon_migration_perception import local_known_name_policy
+    policy=local_known_name_policy(saved["encounter_binding"]["packet"],p.get("revealed_names",[]))
     people=[]
     for i,a in enumerate(policy["review"]["packet"]["actors"]):
         if a["access"] not in ("same_room","adjacent_visible"):continue
@@ -117,7 +118,7 @@ def restored_reference(saved,revision,*,description=None):
 
 def prepare_restored_publication(saved,*,base,action,revision):
     from core.turns import digest
-    from integrations.canon_migration_perception import _contains_identity
+    from integrations.canon_migration_perception import _contains_identity,local_known_name_policy,discover_local_names
     from integrations.adventure_talemate_checkpoint import match_journal_extension
     old,previous=restored_boundary(base)
     new,current=restored_boundary(saved)
@@ -142,7 +143,11 @@ def prepare_restored_publication(saved,*,base,action,revision):
     if human!=([action] if action is not None else []):
         raise ValueError("Unexpected human action in restored native journal")
     visible=q["visible"]
-    if any(_contains_identity(t,h) for t in visible for h in saved["encounter_binding"]["packet"]["hidden"]):
+    policy=saved["encounter_binding"]["packet"]
+    revealed=discover_local_names(policy,added,q["decisions"],old.get("revealed_names",[]))
+    if revealed!=new.get("revealed_names",[]):raise ValueError("Unestablished local name discovery")
+    effective=local_known_name_policy(policy,revealed)
+    if any(_contains_identity(t,h) for t in visible for h in effective["hidden"]):
         raise ValueError("Hidden identity in player-facing text")
     if not visible:raise ValueError("No visible consequence; keep last playable boundary")
     reply=message("\n\n".join(visible))
