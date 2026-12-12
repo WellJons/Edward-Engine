@@ -54,63 +54,131 @@ def seed_resources(resources):
     resources.ledger.deposit("body:tarin","stamina",1)
 
 
+# These are authored exercise data, not hardcoded branches of the resolver.
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class InjuryEffect:
+    description: str
+    blocks: tuple[str,...] = ()
+    prevents_movement: bool = False
+    min_recovery_minutes: int | None = None
+
+@dataclass(frozen=True)
+class Contact:
+    result: str
+    visible: str
+    injury: InjuryEffect | None = None
+
+@dataclass(frozen=True)
+class Exchange:
+    attack: str
+    defense: str
+    source: str
+    attack_source: str
+    defense_source: str
+    cue_kind: str
+    cue: str
+    defended: Contact
+    exhausted: Contact | None = None
+    exhausted_reason: str = "insufficient_resources"
+
+TRAINING={
+    "Mera":Exchange(ATTACK,DEFENSE,SOURCE,SOURCE,SOURCE,"training_pulse",
+        "Видимый безвредный учебный импульс направлен к партнёру.",
+        Contact("blocked","Учебный магический импульс Эда столкнулся с барьером Меры и был остановлен. Никто не получил ранения.")),
+    "Tarin":Exchange(ATTACK,DODGE,SOURCE,SOURCE,SOURCE,"training_pulse",
+        "Видимый безвредный учебный импульс направлен к партнёру.",
+        Contact("avoided","Тарин ушёл с линии учебного импульса. Заклинание прошло мимо."),
+        Contact("contact","Тарин не смог повторить учебное уклонение. Безвредный импульс коснулся его одежды и рассеялся. Ранения нет.")),
+}
+
+def resolve_authored_exchange(session,*,actor,target,action,exchange):
+    """Apply one authored, perceived, immediate exchange on a stopped fork.
+
+    The caller supplies the actual chosen action (human or world controlled),
+    known contact law and perceived cue. No free model text becomes a law.
+    No extra inference: the defender's established reflex and stock decide
+    which of the authored branches is available. The same native ledger
+    retains attempts, reactions, outcomes, injuries and witness receipts.
+    Caller must discard the whole disposable fork on unexpected failure.
+    """
+    from integrations.adventure_physical import InteractionRule,deceased,CONTACT_RESULTS
+    sim,_,routes,_,_=session
+    w=sim.ledger;bound=routes.physical
+    if not isinstance(exchange,Exchange):
+        raise TypeError("Expected authored exchange")
+    for contact in (exchange.defended,exchange.exhausted):
+        if contact is not None and (contact.result not in CONTACT_RESULTS or
+            (contact.injury is not None and contact.result not in ("contact","partial_contact"))):
+            raise ValueError("Invalid authored contact consequence")
+    player=w.player_name
+    controller="player" if actor==player else "world"
+    known=bound._profiles.get(actor,{}).get("abilities",{}).get(exchange.attack,{})
+    guard=bound._profiles.get(target,{}).get("abilities",{}).get(exchange.defense,{})
+    if known.get("source")!=exchange.attack_source or guard.get("source")!=exchange.defense_source:
+        return {"result":"unavailable","visible":"Необходимая техника пока не установлена в данном сохранении."}
+    # This adapter only covers actual world-controlled trained defenders.
+    # A conscious player defense must remain a separate explicit decision.
+    npc=w.get_npc(target)
+    if (actor==target or target==player or npc is None or npc.tier.value!="hot"
+        or deceased(w,target) or deceased(w,actor)
+        or (actor!=player and (w.get_npc(actor) is None or w.get_npc(actor).tier.value!="hot"))
+        or npc.location_id!=routes._origin(actor)):
+        return {"result":"unavailable","visible":"Участники столкновения сейчас не находятся в подходящей позиции."}
+    if bound.eligibility(actor,exchange.attack,controller)["status"]!="eligible":
+        return {"result":"unavailable","visible":"Не удалось применить технику: сейчас она недоступна."}
+    status=bound.eligibility(target,exchange.defense,"world")
+    can_defend=status["status"]=="eligible"
+    contact=exchange.defended if can_defend else exchange.exhausted
+    if contact is None or (not can_defend and status.get("reason")!=exchange.exhausted_reason):
+        return {"result":"unavailable","visible":"Защитная техника сейчас недоступна. Это столкновение не началось."}
+    if can_defend and not any(r["cue_kind"]==exchange.cue_kind and r["ability"]==exchange.defense
+        for r in bound._profiles[target].get("reflexes",{}).values()):
+        return {"result":"unavailable","visible":"Для этого столкновения не установлена соответствующая защитная реакция."}
+    suffix=digest({"actor":actor,"target":target,"action":action,"minute":w.clock_minutes,
+                   "step":sim.player_steps_completed})[:20]
+    ident="integration-test-pulse-"+suffix
+    reaction_id="integration-test-ward-"+suffix
+    if controller=="player":
+        bound.authorize_player(id=ident,ability=exchange.attack,target=target,action=action)
+    bound.attempt(id=ident,actor=actor,ability=exchange.attack,target=target,controller=controller,
+                  action=action,evidence=exchange.source)
+    if can_defend:
+        response=bound.react_to_perceived_cue(incoming=ident,id=reaction_id,actor=target,
+            cue_kind=exchange.cue_kind,cue=exchange.cue,perceived=True,evidence=exchange.source)
+        if response is None:
+            raise RuntimeError("Authored reflex failed; discard speculative turn")
+    else:
+        response=bound.respond(incoming=ident,id=reaction_id,actor=target,
+            ability=None,controller="world",action="Established defensive technique unavailable.",
+            cue=exchange.cue,evidence=exchange.source)
+    law=InteractionRule("integration-test-exchange-"+contact.result.replace("_","-"),
+        actor,exchange.attack,target,response.ability,("perceived_cue",),contact.result,exchange.source)
+    outcome=bound.resolve_interaction(ident,rules=[law],
+        facts={"perceived_cue":exchange.source},evidence=exchange.source)
+    if outcome is None:
+        raise RuntimeError("Authored contact rule failed")
+    # A wound is a separate authored consequence, never inferred from contact.
+    if contact.injury is not None:
+        i=contact.injury
+        bound.record_injury(id="integration-test-wound-"+suffix,attempt=ident,
+            description=i.description,blocks=i.blocks,prevents_movement=i.prevents_movement,
+            min_recovery_minutes=i.min_recovery_minutes,evidence=exchange.source)
+    # Both participants actually perceive this explicitly authored exchange.
+    # No automatic witness broadcast, including to a distant player.
+    for viewer in (actor,target):
+        bound.publish_recognized_outcome(sim,incoming=ident,viewer=viewer,
+            evidence=exchange.source,scope="synthetic")
+    return {"result":outcome.result,"visible":contact.visible,"target":target}
+
 def resolve_training(session,action):
     target=training_target(action)
     if target is None:
         return None
-    from integrations.adventure_physical import InteractionRule,deceased
-    sim,_,routes,_,_=session
-    w=sim.ledger;bound=routes.physical
-    player=w.player_name
-    defense=DEFENSE if target=="Mera" else DODGE
-    known=bound._profiles.get(player,{}).get("abilities",{}).get(ATTACK,{})
-    guard=bound._profiles.get(target,{}).get("abilities",{}).get(defense,{})
-    if known.get("source")!=SOURCE or guard.get("source")!=SOURCE:
-        return {"result":"unavailable","visible":"Эта учебная техника пока не установлена в данном сохранении."}
-    npc=w.get_npc(target)
-    if (npc is None or npc.location_id!=w.player_location_id or npc.tier.value!="hot"
-        or deceased(w,target) or deceased(w,player)):
-        return {"result":"unavailable","visible":"Выбранный участник учебной дуэли сейчас недоступен."}
-    if bound.eligibility(player,ATTACK,"player")["status"]!="eligible":
-        return {"result":"unavailable","visible":"Эд не смог выпустить учебный импульс: техника сейчас недоступна."}
-    can_defend=bound.eligibility(target,defense,"world")["status"]=="eligible"
-    # This is an authored practice, not an NPC's inferred decision or a
-    # universal rule that failure to defend guarantees a hit. For Mera
-    # a ward is required; Tarin's harmless pulse may make contact if the
-    # practiced dodge is unavailable due specifically to spent stamina.
-    if not can_defend:
-        status=bound.eligibility(target,defense,"world")
-        if target!="Tarin" or status.get("reason")!="insufficient_resources":
-            return {"result":"unavailable","visible":"Защитная техника сейчас недоступна. Тренировка не началась."}
-    suffix=digest({"actor":player,"action":action,"minute":w.clock_minutes,
-                   "step":sim.player_steps_completed})[:20]
-    ident="integration-test-pulse-"+suffix
-    reaction_id="integration-test-ward-"+suffix
-    bound.authorize_player(id=ident,ability=ATTACK,target=target,action=action)
-    bound.attempt(id=ident,actor=player,ability=ATTACK,target=target,controller="player",
-                  action=action,evidence=SOURCE)
-    cue="Видимый безвредный учебный импульс направлен к партнёру."
-    if can_defend:
-        response=bound.react_to_perceived_cue(incoming=ident,id=reaction_id,actor=target,
-            cue_kind="training_pulse",cue=cue,perceived=True,evidence=SOURCE)
-        if response is None:
-            raise RuntimeError("Authored training reflex failed; discard speculative turn")
-        result="blocked" if target=="Mera" else "avoided"
-        visible=("Учебный магический импульс Эда столкнулся с барьером Меры и был остановлен. Никто не получил ранения."
-                 if target=="Mera" else "Тарин ушёл с линии учебного импульса. Заклинание прошло мимо.")
-    else:
-        response=bound.respond(incoming=ident,id=reaction_id,actor=target,
-            ability=None,controller="world",action="Учебное уклонение недоступно: выносливость исчерпана.",
-            cue=cue,evidence=SOURCE)
-        result="contact"
-        visible="Тарин не смог повторить учебное уклонение. Безвредный импульс коснулся его одежды и рассеялся. Ранения нет."
-    law=InteractionRule("integration-test-training-"+result,player,ATTACK,target,response.ability,
-                        ("training_cue",),"blocked" if result=="blocked" else result,SOURCE)
-    outcome=bound.resolve_interaction(ident,rules=[law],
-        facts={"training_cue":SOURCE},evidence=SOURCE)
-    if outcome is None:
-        raise RuntimeError("Authored training contact rule failed")
-    bound.publish_recognized_outcome(sim,incoming=ident,viewer=player,evidence=SOURCE,scope="synthetic")
-    bound.publish_recognized_outcome(sim,incoming=ident,viewer=target,evidence=SOURCE,scope="synthetic")
-    return {"result":outcome.result,"visible":visible,"target":target,
-            "player_mana":bound.resources.ledger.stock("body:player","mana")}
+    sim,resources,routes,_,_=session
+    result=resolve_authored_exchange(session,actor=sim.ledger.player_name,target=target,
+        action=action,exchange=TRAINING[target])
+    if result["result"]!="unavailable":
+        result["player_mana"]=resources.ledger.stock("body:player","mana")
+    return result
