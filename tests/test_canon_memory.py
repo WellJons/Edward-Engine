@@ -236,3 +236,30 @@ class CanonMemoryTests(unittest.TestCase):
             changed["runtime"][key]=value
             with self.assertRaises((ArchiveError,ValueError)):
                 canon_memory.reviewed_resume_boundary(cached,changed)
+
+
+    def test_automatic_recall_uses_related_actor_without_manual_page_selection(self):
+        older="00000000-0000-4000-8000-000000000290"
+        future="00000000-0000-4000-8000-000000000291"
+        unrelated="00000000-0000-4000-8000-000000000292"
+        props=self.http.pages[SCENE]["properties"]
+        props["Порядок"]={"type":"number","number":294}
+        self.http.pages[P1]["properties"]["Name"]["title"]=[{"type":"text","plain_text":"Вельдора","text":{"content":"Вельдора"}}]
+        self.http.pages[P1]["properties"]["Сцены"]=relation("","scenes",[older,future])
+        for sid,order,title in ((older,100,"Вельдора"),(future,295,"Вельдора"),(unrelated,90,"Вельдора")):
+            self.http.pages[sid]=page(sid,title,{"Порядок":{"type":"number","number":order},
+                "Статус":{"type":"select","select":{"name":"Канон"}}})
+            self.http.blocks[(sid,None)]={"results":[block(
+                "00000000-0000-4000-8000-000000000299","paragraph","Вельдора вспомнил клятву.")],
+                "has_more":False}
+        canon_memory.refresh(self.data,NotionCanonReader(self.http),**PARAMS)
+        result=canon_memory.recall_related(self.data,NotionCanonReader(self.http),"Вельдора",max_new=2)
+        self.assertEqual(result["added_count"],1)
+        self.assertEqual(result["skipped_nonhistorical_count"],1)
+        self.assertFalse(result["model_export_allowed"])
+        cached=canon_memory.load(self.data)
+        ids={p["id"] for p in canon_memory.validate(cached)}
+        self.assertIn(older,ids)
+        self.assertNotIn(future,ids)
+        self.assertNotIn(unrelated,ids)
+        self.assertTrue(any(x["id"]==older for x in result["excerpts"]))
