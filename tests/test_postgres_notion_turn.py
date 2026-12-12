@@ -36,3 +36,25 @@ class CommitProjectionTests(unittest.TestCase):
         with patch("integrations.postgres_notion_turn.scalar") as scalar:
             with self.assertRaises(ArchiveError):self.commit()
             scalar.assert_not_called()
+
+
+    def test_notion_failure_occurs_after_sql_commit(self):
+        from contextlib import contextmanager
+        from integrations.postgres_notion_turn import complete_director_result
+        first,second=Mock(),Mock()
+        queue=iter([first,second])
+        @contextmanager
+        def connect():
+            yield next(queue)
+        p=self.p
+        def failed(conn,world,**kwargs):
+            first.commit.assert_called_once()
+            self.assertIs(conn,second)
+            raise TimeoutError("Notion unavailable")
+        with patch("integrations.postgres_notion_turn.commit_director_result",return_value={"live_status":"notion_pending"}) as commit,             patch("integrations.postgres_notion_turn.resume_publication",side_effect=failed):
+            with self.assertRaises(TimeoutError):
+                complete_director_result(connect,p["world"],p["receipt"],p["prose"],p["endpoint"],
+                    {"canon":True},memory={},authored={},http=Mock(),source="source",point="point",outbox_dir="private")
+            commit.assert_called_once()
+            first.commit.assert_called_once()
+            second.rollback.assert_called_once()
