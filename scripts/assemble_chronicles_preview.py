@@ -154,6 +154,35 @@ def initialize_session(data,target,args,binding,profiles,*,bridge):
 
 
 
+def scene_followup_actor(sim,projection):
+    """Use an optional actor handoff from the existing NPC inference.
+
+    No planning call and no forced crowd reaction. The native actor still
+    chooses their own action from approved personal observations.
+    """
+    from integrations.adventure_physical import deceased
+    decisions=projection["packet"]["decisions"]
+    if not decisions or decisions[-1]["channel"] not in ("direct","nonverbal"):return None
+    ids={d["id"] for d in decisions}
+    events=[e for e in sim.ledger.get_narrative_log() if e["id"] in ids and e["kind"]=="npc_resolution"]
+    if not events or events[-1]["id"]!=decisions[-1]["id"]:return None
+    source=events[-1]
+    npc=sim.roster.get_live_entity(source["actor"])
+    flow=getattr(npc,"_edward_scene_flow",None)
+    if not isinstance(flow,dict) or not isinstance(flow.get("action"),str):return None
+    norm=lambda text:" ".join(text.split())
+    if norm(source["text"]) not in (norm(flow["action"]),norm(source["actor"]+" "+flow["action"])):return None
+    name=flow.get("next_actor")
+    if not isinstance(name,str) or name in {e["actor"] for e in events}:return None
+    w=sim.ledger
+    if name==w.player_name or deceased(w,w.player_name):return None
+    rec=w.get_npc(name)
+    if rec is None or rec.location_id!=w.player_location_id or rec.tier.value!="hot":return None
+    if sim.roster.get_live_entity(name) is None or deceased(w,name):return None
+    if not sim.observation_queue.get_all().get(name):return None
+    return name
+
+
 def pending_interpreter(sim,projection):
     """Select an established available interpreter only for a new utterance."""
     inbox=getattr(sim,"_edward_reviewed_observations",None)
@@ -254,6 +283,19 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action,t
                 step["minute"]=checkpoint["packet"]["minute"]
                 step["npc_response_completed"]=True
         interpreter=pending_interpreter(session[0],projection)
+        # One optional conversational handoff, only if the previous NPC
+        # requested it and no outstanding translation already needs a turn.
+        # This is not a mandatory extra generation for every reply.
+        if interpreter is None:
+            followup=scene_followup_actor(session[0],projection)
+            if followup is not None:
+                print("[phase] natural NPC interaction",flush=True)
+                advance_world_step(session[0],actor=followup,story_initiative=True,scope="synthetic")
+                checkpoint,projection=project_with_astra(session,base,args[0],args[1],plan,
+                    review["source"],binding,client=client,request=request+"-interaction",scope="synthetic",prior_view=projection)
+                step["minute"]=checkpoint["packet"]["minute"]
+                step["npc_interaction_completed"]=True
+                interpreter=pending_interpreter(session[0],projection)
         if interpreter is not None:
             print("[phase] complete established interpreter reply",flush=True)
             advance_world_step(session[0],actor=interpreter,foreground_response=True,translation_reply=True,scope="synthetic")
