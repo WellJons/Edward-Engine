@@ -24,6 +24,49 @@ class NativeTurnReviewTests(unittest.TestCase):
         finally:
             close(session)
 
+    def test_remote_resolver_context_uses_actor_site_not_player_site(self):
+        from scripts.native_session_rehearsal import initial,close
+        from scripts.native_turn import foreground_context
+        session=initial([])
+        try:
+            sim=session[0]
+            w=sim.ledger
+            remote=foreground_context(sim,actor="Oren",allow_cast_request=True,
+                prior_turns=[])
+            self.assertTrue(remote["remote_scene"])
+            self.assertEqual(remote["location"],w.get_location(w.get_npc("Oren").location_id).name)
+            self.assertIn("Oren",[r["name"] for r in remote["present"]])
+            self.assertNotIn("Tarin",[r["name"] for r in remote["present"]])
+            for key in ("player_inventory","player_capability","prior_visible_encounters","allow_cast_request"):
+                self.assertNotIn(key,remote)
+            self.assertIn("acting_capability",remote)
+            self.assertIsNone(remote["approved_route"])
+        finally:
+            close(session)
+
+    def test_background_activity_is_bounded_by_actual_elapsed_time(self):
+        from unittest.mock import patch
+        from scripts.native_session_rehearsal import initial,close
+        from scripts.native_turn import complete_story_background
+        session=initial([])
+        try:
+            w=session[0].ledger
+            kwargs={"origin":w.player_location_id,"destination":None,
+                "before_minute":w.clock_minutes-30,"profile":{"mode":"fixture"}}
+            with patch("scripts.native_turn.local_addressed",return_value=set()),patch(
+                    "scripts.native_turn.complete_remote_story_step",return_value=True) as step:
+                self.assertFalse(complete_story_background(session,**(kwargs|{"before_minute":w.clock_minutes-29})))
+                self.assertFalse(complete_story_background(session,**kwargs,training={"visible":"combat"}))
+                step.assert_not_called()
+                self.assertTrue(complete_story_background(session,**kwargs))
+                step.assert_called_once()
+            with patch("scripts.native_turn.local_addressed",return_value={"Tarin"}),patch(
+                    "scripts.native_turn.complete_remote_story_step") as step:
+                self.assertFalse(complete_story_background(session,**kwargs))
+                step.assert_not_called()
+        finally:
+            close(session)
+
     def test_native_candidate_requires_explicit_review_and_rejects_bad_action(self):
         candidate=propose(FIRST)
         old=copy.deepcopy(candidate)

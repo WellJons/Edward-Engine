@@ -87,7 +87,12 @@ Keep the foreground result proportional to the event: short for routine, several
                  "Distinguish an attempted strike from a landed one. The NPC may act against Ed without his permission; "
                  "do not turn every hostile action into a polite warning. Preserve the NPC's established speech. "
                  "Do not grant either participant unestablished magic or lasting wounds through prose alone.")
-    if not actor_is_player and foreground is not None and foreground.get("allow_cast_request"):
+    if not actor_is_player and foreground is not None and foreground.get("remote_scene"):
+        result+=("\nREMOTE NPC RESOLUTION: the authoritative location, terrain and present roster describe "
+                 "the acting NPC's actual site, NOT Ed's location. Ed is absent. Resolve the local NPC's action "
+                 "and local consequences only; do not address, move, injure or grant items to the absent player. "
+                 "Do not imply that Ed witnessed this event or received any report. No new cast request.")
+    if not actor_is_player and foreground is not None and foreground.get("allow_cast_request") and not foreground.get("remote_scene"):
         result+=("\nIf the NPC's actual action calls for a previously unestablished ordinary individual, "
                  "the existing native spawn_npc delta may request that exact name at the current location. "
                  "This only requests a future character profile. Do not depict the newcomer as already present, "

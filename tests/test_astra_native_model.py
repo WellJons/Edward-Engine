@@ -244,6 +244,15 @@ class AstraNativeTests(unittest.TestCase):
         self.assertIn("Do not turn combat into negotiations",local_performance_direction(initiative=False))
         self.assertIn("blank line",local_performance_direction(initiative=True))
 
+    def test_remote_resolver_prompt_explicitly_excludes_absent_player(self):
+        p="You are the Game Master of a living, consequence-driven interactive world.\nPutative Action by Oren: inspect the watch house"
+        result=guarded_resolver_prompt(p,foreground={"actor_is_player":False,
+            "acting_actor":"Oren","remote_scene":True,"location":"Watch House",
+            "present":[{"name":"Oren","role":"watch"}],"allow_cast_request":True})
+        self.assertIn("Ed is absent",result)
+        self.assertIn("Do not imply that Ed witnessed this event",result)
+        self.assertNotIn("spawn_npc delta may request",result)
+
     def test_npc_resolver_does_not_inherit_player_route_or_forbid_npc_speech(self):
         p="You are the Game Master of a living, consequence-driven interactive world.\nPutative Action by Mera: counter"
         result=guarded_resolver_prompt(p,foreground={"actor_is_player":False,"acting_actor":"Mera",

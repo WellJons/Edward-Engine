@@ -42,17 +42,25 @@ def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,tra
     from integrations.adventure_physical import deceased,player_physical_report,own_physical_report
     w=sim.ledger
     with w.lock:
-        loc=w.get_location(w.player_location_id)
         actor=actor or w.player_name
         player_turn=actor==w.player_name
-        result={"location":loc.name if loc is not None else w.player_location_id,
+        npc=None if player_turn else w.get_npc(actor)
+        if not player_turn and npc is None:
+            raise ValueError("Resolver actor is not in the native roster")
+        location=w.player_location_id if player_turn else npc.location_id
+        loc=w.get_location(location)
+        remote=location!=w.player_location_id
+        result={"location":loc.name if loc is not None else location,
                 "present":[{"name":r.name,"role":r.role_summary}
-                           for r in sorted(w.npcs_at_location(w.player_location_id),key=lambda r:r.name)
+                           for r in sorted(w.npcs_at_location(location),key=lambda r:r.name)
                            if not deceased(w,r.name)],
-                "player_inventory":w.player_inventory,
-                "player_capability":player_physical_report(w),
                 "approved_route":approved_route if player_turn else None,
                 "acting_actor":actor,"actor_is_player":player_turn}
+        if not remote:
+            result["player_inventory"]=w.player_inventory
+            result["player_capability"]=player_physical_report(w)
+        else:
+            result["remote_scene"]=True
         if loc is not None:
             result["local_terrain"]={"description":loc.description,
                 "affordances":list(loc.affordances)}
@@ -61,10 +69,10 @@ def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,tra
             # NPC's decision prompt. Never use Ed's equipment as theirs.
             result.pop("player_inventory",None)
             result["acting_capability"]=own_physical_report(w,actor)
-            if allow_cast_request:result["allow_cast_request"]=True
+            if allow_cast_request and not remote:result["allow_cast_request"]=True
         if training is not None and player_turn:
             result["resolved_training_exchange"]=training
-        if prior_turns is not None:
+        if prior_turns is not None and not remote:
             from providers.astra.native_storycraft import encounter_sources
             # The NPC's own earlier visible performances are useful to
             # the GM resolving its current choice. Do not copy previous
@@ -228,8 +236,8 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
                     location_id=w.player_location_id,text=training["visible"])
         if astra_bridge is not None:
             if story_context_version>=2:
-                complete_travel_background(session,origin=before_location,destination=destination,
-                    before_minute=before_minute,profile=profile)
+                complete_story_background(session,origin=before_location,destination=destination,
+                    before_minute=before_minute,profile=profile,training=training)
             complete_local_response(sim)
             if story_context_version>=2 and training is not None:
                 from integrations.adventure_story_combat import counter_opportunity
@@ -255,6 +263,32 @@ def story_checkpoint(session,profile):
     world["packet"]["diagnostic_model_profile"]=profile
     world["sha256"]=_digest(world["packet"])
     return world
+
+
+def complete_story_background(session,*,origin,destination,before_minute,profile,training=None):
+    """Offer one native background step after real elapsed time.
+
+    The existing route policy is unchanged. For stationary activities use
+    a conservative 30-minute threshold, not guessed words such as "sleep".
+    Never add a background model step during a mechanical combat exchange
+    or before a directed local response. Fair native ordering still decides.
+    """
+    if training is not None:
+        return False
+    if destination is not None:
+        return complete_travel_background(session,origin=origin,destination=destination,
+            before_minute=before_minute,profile=profile)
+    from integrations.adventure_physical import deceased
+    sim=session[0];w=sim.ledger
+    if (w.player_location_id!=origin or w.clock_minutes-before_minute<30
+        or deceased(w,w.player_name) or local_addressed(sim)):
+        return False
+    binding=getattr(w,"_edward_route_binding",None)
+    physical=getattr(binding,"physical",None)
+    if physical is not None and any(a.target==w.player_name and a.id not in physical._reactions
+        and before_minute<=a.minute<=w.clock_minutes for a in physical._attempts.values()):
+        return False
+    return complete_remote_story_step(session,profile=profile)
 
 
 def complete_travel_background(session,*,origin,destination,before_minute,profile):
