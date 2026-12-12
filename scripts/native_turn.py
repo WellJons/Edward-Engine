@@ -63,10 +63,14 @@ def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,tra
             result["acting_capability"]=own_physical_report(w,actor)
         if training is not None and player_turn:
             result["resolved_training_exchange"]=training
-        if prior_turns is not None and player_turn:
+        if prior_turns is not None:
             from providers.astra.native_storycraft import encounter_sources
+            # The NPC's own earlier visible performances are useful to
+            # the GM resolving its current choice. Do not copy previous
+            # player attempts or unrelated location history into that role.
             result["prior_visible_encounters"]=encounter_sources(prior_turns,viewer=w.player_name,
-                location=w.player_location_id,participants=[r["name"] for r in result["present"]],cue=recall_cue)
+                location=w.player_location_id,participants=[r["name"] for r in result["present"]] if player_turn else [actor],
+                cue=recall_cue if player_turn else "",actor_only=not player_turn)
         return result
 
 
@@ -321,7 +325,7 @@ def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None):
     session=restore(copy.deepcopy(old["world"]),factory=lambda:factory([],model=model,embedder=default_embedder),scope="synthetic")
     try:
         sim=session[0];w=sim.ledger
-        model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor))
+        model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,prior_turns=old["turns"]))
         if deceased(w,w.player_name) or not any(
             r.tier.value=="hot" and sim.roster.get_live_entity(r.name) is not None
             and not deceased(w,r.name) for r in w.npcs_at_location(w.player_location_id)):
