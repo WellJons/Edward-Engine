@@ -125,7 +125,7 @@ def pending(world, *, scope):
         return rows
 
 
-def complete_new_cast(sim,*,model,after_id,scope):
+def complete_new_cast(sim,*,model,after_id,scope,diagnostic=False):
     """One genuinely requested fictional newcomer, not an always-on generator.
 
     Reuse the existing Talemate creator's complete profile schema and the
@@ -177,6 +177,7 @@ def complete_new_cast(sim,*,model,after_id,scope):
                 "My practical limits: "+a["limits"],
                 "Own speech examples (not actual past conversations): "+json.dumps(profile["example_dialogue"],ensure_ascii=False)]})
     except (ValueError,TypeError,KeyError,AttributeError,ProviderError):
+        if diagnostic:raise
         return None
     # Mutation starts only after the complete existing profile shape is
     # available. Unexpected native insertion failure discards the fork.
