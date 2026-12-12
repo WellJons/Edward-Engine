@@ -97,7 +97,7 @@ def complete_local_response(sim):
 
 def propose(action,*,base=None,model_name=None,embedding_model=None,destination=None,preparation=None,
             reviewed_remote_world=None,astra_bridge=None,astra_request=None,story_context_version=0):
-    if type(story_context_version) is not int or story_context_version not in (0,1) or (story_context_version and astra_bridge is None):
+    if type(story_context_version) is not int or story_context_version not in (0,1,2) or (story_context_version and astra_bridge is None):
         raise ValueError("Versioned story context requires Astra")
     if not isinstance(action,str) or not action.strip() or len(action)>16000:
         raise ValueError("Explicit nonempty human action required")
@@ -152,10 +152,12 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         approved_route=None
         if astra_bridge is not None:
             model.bind_foreground_context(lambda:foreground_context(sim,approved_route=approved_route,
-                prior_turns=(old["turns"] if old else []) if story_context_version==1 else None))
+                prior_turns=(old["turns"] if old else []) if story_context_version>=1 else None))
         before=sim.player_steps_completed
         if before!=(sum(t["packet"]["action"] is not None for t in old["turns"]) if old else 0):
             raise ValueError("Native player-step counter differs from approved human action count")
+        before_minute=sim.ledger.clock_minutes
+        before_location=sim.ledger.player_location_id
         if destination is not None:
             route=routes.authorize_player_move(action,destination)
             approved_route={"destination":route.destination,"minimum_minutes":route.minutes}
@@ -165,6 +167,9 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         if actions or sim.player_steps_completed!=before+1:
             raise ValueError("Expected exactly one completed native human turn")
         if astra_bridge is not None:
+            if story_context_version>=2:
+                complete_travel_background(session,origin=before_location,destination=destination,
+                    before_minute=before_minute,profile=profile)
             complete_local_response(sim)
         world=snapshot(session)
         if model_name is not None and installed_profile(model_name,embedding_model)!=profile:
@@ -177,7 +182,30 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         close(session)
 
 
-def complete_remote_story_step(session,*,base_world,profile):
+def story_checkpoint(session,profile):
+    world=snapshot(session)
+    world["packet"]["diagnostic_model_mode"]=profile["mode"]
+    world["packet"]["diagnostic_model_profile"]=profile
+    world["sha256"]=_digest(world["packet"])
+    return world
+
+
+def complete_travel_background(session,*,origin,destination,before_minute,profile):
+    """Use one real background actor after a completed substantial route leg.
+
+    No artificial time jump, no extra action for a failed or short journey,
+    no duplicated player input. Native urgent local cues retain priority.
+    The whole candidate (including the arrival) remains disposable.
+    """
+    from integrations.adventure_physical import deceased
+    w=session[0].ledger
+    if (destination is None or origin==destination or w.player_location_id!=destination
+        or w.clock_minutes-before_minute<15 or deceased(w,w.player_name)):
+        return False
+    return complete_remote_story_step(session,profile=profile)
+
+
+def complete_remote_story_step(session,*,base_world=None,profile):
     """At most one eligible native WARM action before a local story beat.
 
     Reuse native fairness and the existing autonomous checkpoint validator.
@@ -191,11 +219,10 @@ def complete_remote_story_step(session,*,base_world,profile):
     if not options or options[0]["kind"]!="remote_initiative":
         return False
     actor=options[0]["actor"]
+    if base_world is None:
+        base_world=story_checkpoint(session,profile)
     advance_world_step(sim,actor=actor,scope="synthetic")
-    interim=snapshot(session)
-    interim["packet"]["diagnostic_model_mode"]=profile["mode"]
-    interim["packet"]["diagnostic_model_profile"]=profile
-    interim["sha256"]=_digest(interim["packet"])
+    interim=story_checkpoint(session,profile)
     # The original validator checks exact journal extension, elapsed time,
     # player identity/location/inventory/status and no extra human action.
     # Do not silently hide a new locally observable event or a terminal
