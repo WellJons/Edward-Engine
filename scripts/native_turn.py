@@ -33,7 +33,7 @@ class NativeProposalRejected(ValueError):
         super().__init__("Native proposal rejected; retain previous approved save")
 
 
-def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None):
+def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None,training=None):
     """Read native state for the GM only; no new generation or world mutation.
 
     Shared Astra is still synthetic. Do not pass hidden actor profiles,
@@ -61,6 +61,8 @@ def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None):
             # NPC's decision prompt. Never use Ed's equipment as theirs.
             result.pop("player_inventory",None)
             result["acting_capability"]=own_physical_report(w,actor)
+        if training is not None and player_turn:
+            result["resolved_training_exchange"]=training
         if prior_turns is not None and player_turn:
             from providers.astra.native_storycraft import encounter_sources
             result["prior_visible_encounters"]=encounter_sources(prior_turns,viewer=w.player_name,
@@ -157,13 +159,17 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         session=restore(copy.deepcopy(start_world),
             factory=lambda:factory(actions,model=model,embedder=embedder),scope="synthetic")
     else:
-        session=initial(actions,model=model,embedder=embedder)
+        session=initial(actions,model=model,embedder=embedder,story_combat=bool(story_context_version>=2))
     try:
         sim,_,routes,_,_=session
         approved_route=None
+        training=None
+        if astra_bridge is not None and story_context_version>=2:
+            from integrations.adventure_story_combat import resolve_training
+            training=resolve_training(session,action)
         if astra_bridge is not None:
             model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,approved_route=approved_route,
-                prior_turns=(old["turns"] if old else []) if story_context_version>=1 else None))
+                prior_turns=(old["turns"] if old else []) if story_context_version>=1 else None,training=training))
         before=sim.player_steps_completed
         if before!=(sum(t["packet"]["action"] is not None for t in old["turns"]) if old else 0):
             raise ValueError("Native player-step counter differs from approved human action count")
@@ -177,6 +183,15 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
             raise NativeProposalRejected(routes.last_rejection["reason"])
         if actions or sim.player_steps_completed!=before+1:
             raise ValueError("Expected exactly one completed native human turn")
+        if training is not None:
+            # The physical exchange is already resolved. Some native
+            # dialogue-only turns omit the GM entry; retain the actual
+            # mechanical result in the existing scene journal in that case.
+            w=sim.ledger;log=w.get_narrative_log()
+            last=next(e["id"] for e in reversed(log) if e["kind"]=="player_action")
+            if not any(e["id"]>last and e["kind"]=="scene_resolution" for e in log):
+                w.append_narrative_entry(kind="scene_resolution",actor=w.player_name,
+                    location_id=w.player_location_id,text=training["visible"])
         if astra_bridge is not None:
             if story_context_version>=2:
                 complete_travel_background(session,origin=before_location,destination=destination,
