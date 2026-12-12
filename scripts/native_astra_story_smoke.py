@@ -138,13 +138,14 @@ def exercise(folder,talemate):
         except Conflict:pass
         else:raise AssertionError("Crossed the player decision boundary")
         store=Store(path)
-        third=turn(store,"Examine the ferry chain.")
+        third=turn(store,'Ask Mera why the gate is closed.')
         turns=store.native_base()["packet"]["turns"]
         assert [t["packet"]["action"]["text"] if t["packet"]["action"] else None for t in turns]==[
-            "Inspect the ferry gate.",None,"Examine the ferry chain."]
+            "Inspect the ferry gate.",None,"Ask Mera why the gate is closed."]
+        assert all(e["kind"]=="npc_resolution" for e in turns[-1]["packet"]["consequences"])
         assert turns[:2]==pair["packet"]["turns"]
         assert store.native_status()["revision"]==3
-        assert len([x for x in responder.calls if x.startswith("web-narr-")])==2
+        assert len([x for x in responder.calls if x.startswith("web-narr-")])==1
         for req in (first,second,third):
             counts=AstraClient(bridge).world_progress(req)
             assert counts["submitted"]>0 and counts["complete"]==counts["submitted"],counts

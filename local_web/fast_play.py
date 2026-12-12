@@ -63,7 +63,14 @@ def select(candidate,base,*,world_only=False):
         elif e["kind"]!="npc_resolution" or e["actor"] in (w["player"],"GameMaster"):
             continue
         selected[e["id"]]=item["hash"]
-    if not has_scene:raise ValueError("No direct foreground result")
+    if not has_scene:
+        # Upstream FastSceneResolver deliberately omits its scene_resolution
+        # on pure conversational actions with no physical delta. Preserve the
+        # actual local NPC answer rather than invent a GM paragraph or stop
+        # on world_review. Do not mask an existing but nonlocal GM result.
+        has_gm_result=any(x["entry"]["kind"]=="scene_resolution" for x in p["entries"])
+        if has_gm_result or not selected:
+            raise ValueError("No direct foreground result")
     return selected
 
 def approve_pending(store,row):

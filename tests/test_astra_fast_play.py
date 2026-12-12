@@ -29,6 +29,13 @@ class FastPlayTests(unittest.TestCase):
         packet={"world":{},"action":"Inspect","entries":[{"entry":e,"hash":str(e["id"])} for e in entries]}
         with patch("integrations.adventure_turn_review.validate_candidate",return_value=packet),patch("integrations.adventure_turn_review.ledger",return_value=({"player":"Player"},[action])),patch("integrations.adventure_turn_review.model_profile",return_value={"mode":"astra_shared_synthetic"}):
             self.assertEqual(select({},None),{2:"2",3:"3"})
+            packet["entries"]=[{"entry":entries[1],"hash":"3"}]
+            self.assertEqual(select({},None),{3:"3"})
+            packet["entries"]=[{"entry":entries[2],"hash":"4"}]
+            with self.assertRaises(ValueError):select({},None)
+            packet["entries"]=[{"entry":entry(2,"scene_resolution","Player","store"),"hash":"2"},
+                               {"entry":entries[1],"hash":"3"}]
+            with self.assertRaises(ValueError):select({},None)
             packet["action"]=None
             with self.assertRaises(ValueError):select({},None)
 
