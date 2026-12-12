@@ -12,6 +12,10 @@ on:
       - local_web/review_console.py
       - scripts/native_session.py
       - scripts/native_turn.py
+      - scripts/native_astra_story_smoke.py
+      - providers/astra/native_model.py
+      - providers/astra/client.py
+      - local_web/fast_play.py
       - scripts/native_continuation_rehearsal.py
       - scripts/native_mixed_restore.py
       - tests/native_talemate_mixed_session.py
@@ -88,6 +92,8 @@ jobs:
       - name: Install original pinned Talemate
         working-directory: vendor/talemate
         run: uv sync --locked --extra dev --python 3.12
+      - name: Actual Astra story pipeline with a deterministic file transport
+        run: PYTHONPATH="$GITHUB_WORKSPACE/vendor/concordia" python -m scripts.native_astra_story_smoke --talemate-python "$GITHUB_WORKSPACE/vendor/talemate/.venv/bin/python"
       - name: Native joint archive, approved prose and SQLite web publication
         working-directory: vendor/talemate
         env:
