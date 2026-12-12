@@ -57,15 +57,16 @@ class FixtureResponder:
             return '{"choice":0}'
         if "Putative Action by Diagnostic traveler:" in prompt:
             assert "AUTHORITATIVE CURRENT SYNTHETIC SCENE DATA" in prompt
-            if "Ask Mera why the gate is closed." in prompt:
+            action_line=next(l for l in prompt.splitlines() if l.startswith("Putative Action by Diagnostic traveler:"))
+            if "Ask Mera why the gate is closed." in action_line:
                 assert "EARLIER PLAYER-VISIBLE ENCOUNTERS" in prompt
                 assert "Inspect the ferry gate." in prompt
                 assert "REMOTE_PRIVATE_SESSION_478" not in prompt.split("EARLIER PLAYER-VISIBLE ENCOUNTERS",1)[1]
-            if "Тренировка: Импульс → Mera" in prompt:
+            if "Тренировка: Импульс → Mera" in action_line:
                 assert '"result": "blocked"' in prompt and '"player_mana": 4' in prompt
                 return json.dumps({"narrative_event":"Учебный импульс разбился о барьер Меры.",
                     "delta":{"advance_minutes":1,"npcs_addressed":["Mera"]}},ensure_ascii=False)
-            if "Перейти: watch_house" in prompt:
+            if "Перейти: watch_house" in action_line:
                 assert '"destination": "watch_house"' in prompt
                 return json.dumps({"narrative_event":"The traveler leaves the ferry landing for the watch house.","delta":{"move_to":"watch_house","advance_minutes":15}})
             return json.dumps({"narrative_event":"The ferry gate is closed.",
