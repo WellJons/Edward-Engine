@@ -406,6 +406,23 @@ class AstraNativeTests(unittest.TestCase):
                 "policy":cfg|{"story_context_version":1,"bridge":"different"}}
             self.assertEqual("configuration_mismatch",step(Mock(),cfg))
 
+    def test_plain_travel_only_authorizes_one_exact_current_route(self):
+        from local_web.story_routes import resolve
+        route={"id":"watch_house","name":"Watch House","minutes":15}
+        with patch("local_web.story_routes.choices",return_value=[route]):
+            for action in ("Эд идёт в Watch House.","Направляюсь к watch_house",
+                           "Я отправляюсь в Watch House","Go to Watch House"):
+                self.assertEqual(route,resolve({},action))
+            for action in ("Эд спросил, как перейти в Watch House",
+                           "Эд не идёт в Watch House","Эд идёт в Watch House?",
+                           "Если Эд идёт в Watch House","Иду в Watch House и атакую",
+                           "Иду в unknown","Эд говорит: Иду в Watch House"):
+                self.assertIsNone(resolve({},action))
+        with patch("local_web.story_routes.choices",return_value=[route,route|{"id":"other"}]):
+            self.assertIsNone(resolve({},"Эд идёт в Watch House"))
+        with patch("local_web.story_routes.choices",return_value=[]):
+            self.assertIsNone(resolve({},"Эд идёт в Watch House"))
+
     def test_explicit_route_does_not_authorize_ordinary_dialogue(self):
         from local_web.story_routes import requested_destination,resolve
         self.assertIsNone(requested_destination("Эд спросил, как перейти в город"))
