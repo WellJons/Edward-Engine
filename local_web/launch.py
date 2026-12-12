@@ -18,6 +18,7 @@ def commands(a):
     server=[sys.executable,"-m","local_web.server","--data",str(a.data.resolve()),"--port",str(a.port)]
     if a.lan:server.append("--lan")
     if getattr(a,"lan_pin",False):server.append("--lan-pin")
+    if getattr(a,"local_pin",False):server.append("--local-pin")
     if getattr(a,"astra_world",False):server.extend(["--native-astra-bridge",config["bridge"]])
     worker=[sys.executable,"-m","local_web.native_worker","--data",str(a.data.resolve()),"--concordia-python",config["python"]]
     if a.model:worker.extend(["--model",a.model,"--embedding-model",a.embedding_model])
@@ -157,6 +158,7 @@ def main():
     publication.add_argument("--talemate-python",type=Path,help="Opt in to exact-source diagnostic publication")
     publication.add_argument("--quality",action="store_true",help="Require trusted saga quality receipt on every turn")
     p.add_argument("--lan",action="store_true");p.add_argument("--port",type=int,default=8765)
+    p.add_argument("--reset-notion-token",action="store_true",help="Replace saved Windows Notion credential")
     p.add_argument("--lan-pin",action="store_true",help="Explicit trusted home LAN: six-digit PIN")
     p.add_argument("--astra-fast-play",action="store_true",help="Synthetic only: publish native foreground text without manual or semantic review")
     p.add_argument("--astra-story-play",action="store_true",help="Fast synthetic play with direct native prose; no independent semantic review")
@@ -191,6 +193,8 @@ def main():
             p.error("Restored Chronicles needs --chronicles --allow-shared-director, private sources and installed Talemate; no fixture/strict local model mode")
     elif a.allow_shared_director:p.error("Shared director requires restored Chronicles data")
     if a.lan_pin and not a.lan:p.error("--lan-pin requires --lan")
+    a.local_pin=bool(a.restored_data and not a.lan)
+    if a.reset_notion_token and not a.restored_data:p.error("Notion credential belongs to restored Chronicles")
     if a.astra_story_play and not a.astra_fast_play:p.error("--astra-story-play requires --astra-fast-play")
     if a.astra_fast_play and (not a.astra_world or a.quality or a.source_direction or a.world_model or a.planner_model or a.critic_model or a.final_review_model):p.error("Fast play is only for non-strict Astra synthetic rehearsal")
     if a.data.resolve().is_relative_to(ROOT):p.error("Keep private data outside checkout")
@@ -217,12 +221,13 @@ def main():
     if a.check:return
     notion_token=None
     if a.restored_data:
-        notion_token=os.environ.get("EDWARD_NOTION_TOKEN","").strip() or getpass.getpass("Notion integration token (local, for automatic recall): ").strip()
-        if not notion_token:p.error("Notion token required for automatic live recall")
+        from local_web.local_credentials import notion_token as load_notion_token
+        try:notion_token=load_notion_token(a.data,reset=a.reset_notion_token)
+        except ValueError as exc:p.error(str(exc))
     if a.restored_data:print("Restored Chronicles: private local rehearsal; shared Astra director, no independent isolation or canonical publication.",flush=True)
     elif a.astra_world:print("Astra world SYNTHETIC ONLY: shared context, up to 32 paid model requests per human action; "+("fast foreground publication, no semantic review" if a.astra_fast_play else "manual review required")+"; no canonical migration.",flush=True)
-    password=os.environ.get("EDWARD_WEB_PASSWORD") or getpass.getpass("PIN домашнего сайта (6 цифр): " if a.lan_pin else "Пароль локального сайта (от 12 символов): ")
-    try:validate_password(password,a.lan_pin)
+    password=os.environ.get("EDWARD_WEB_PASSWORD") or getpass.getpass("PIN локального сайта (4 цифры): " if a.local_pin else "PIN домашнего сайта (6 цифр): " if a.lan_pin else "Пароль локального сайта (от 12 символов): ")
+    try:validate_password(password,a.lan_pin,local_pin=a.local_pin)
     except ValueError as exc:p.error(str(exc))
     with process_lock(a.data/"launch.lock"):
         store=Store(a.data/"chat.sqlite3");store.enable_native()
