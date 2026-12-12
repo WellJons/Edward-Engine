@@ -362,3 +362,25 @@ class CanonMemoryTests(unittest.TestCase):
             self.assertEqual(r["status"],"temporarily_unavailable")
             self.assertEqual(r["excerpts"],[])
             recall.assert_called_once()
+
+
+    def test_scene_transition_refreshes_once_using_existing_methodology(self):
+        from copy import deepcopy
+        new="00000000-0000-4000-8000-000000000295"
+        self.http.pages[SCENE]["properties"]["Порядок"]={"type":"number","number":294}
+        canon_memory.refresh(self.data,NotionCanonReader(self.http),**PARAMS)
+        self.http.pages[new]=deepcopy(self.http.pages[SCENE])
+        self.http.pages[new]["id"]=new
+        self.http.pages[new]["properties"]["Порядок"]={"type":"number","number":295}
+        add_empty_blocks(self.http,new)
+        self.http.blocks[(POINT,None)]={"results":[page_mention(
+            "00000000-0000-4000-8000-000000000200",new)],"has_more":False}
+        response={"indexed_scene_count":311,"cached_body_count":1,"fetched_count":0,"excerpts":[]}
+        with patch.object(canon_memory,"recall_archive",return_value=response):
+            r=canon_memory.recall_for_scene(self.data,NotionCanonReader(self.http),source_id=new,source_scene=295,player_input="Да",events=[])
+            self.assertEqual(r["boundary"]["id"],new)
+            cached=canon_memory.load(self.data)
+            self.assertEqual(cached["packet"]["story"]["packet"]["current_scene"]["id"],new)
+            calls=list(self.http.calls)
+            canon_memory.recall_for_scene(self.data,NotionCanonReader(self.http),source_id=new,source_scene=295,player_input="Да",events=[])
+            self.assertEqual(calls,self.http.calls)
