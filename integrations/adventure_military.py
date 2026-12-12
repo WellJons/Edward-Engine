@@ -17,6 +17,16 @@ from integrations.adventure_talemate_scene import _entry
 _ID=re.compile(r"[a-z0-9_-]{1,60}")
 _STATES=("fit","wounded","missing","dead")
 _SUPPLIES=("food","medicine","equipment")
+_MORALE=("steady","strained","shaken","fragmented","rallying")
+
+
+def formation_report(receipt):
+    """Preserve old report shape; include only morale established at the source."""
+    claim={"kind":"historical_formation_report","formation":receipt["formation"],
+        "faction":receipt["faction"],"location":receipt["location"],"minute":receipt["minute"],
+        "personnel":receipt["after"],"spent":receipt["spent"]}
+    if "morale_after" in receipt:claim["morale"]=receipt["morale_after"]
+    return claim
 
 
 def _seal(p):
@@ -25,7 +35,7 @@ def _seal(p):
 
 
 def apply_aftermath(world,res,*,source_id,source_hash,formation,faction,losses,spent,
-                    reviewer,scope,log=None):
+                    reviewer,scope,log=None,morale=None):
     """Apply an established fictional consequence directly to the live fork.
 
     Same native accounting as the reviewed path. Caller supplies authored
@@ -39,6 +49,7 @@ def apply_aftermath(world,res,*,source_id,source_hash,formation,faction,losses,s
         or not isinstance(losses,dict) or set(losses)-{"wounded","missing","dead"}
         or not isinstance(spent,dict) or set(spent)-set(_SUPPLIES)
         or not (losses or spent)
+        or (morale is not None and morale not in _MORALE)
         or any(type(v) is not int or not 1<=v<=10**9 for v in [*losses.values(),*spent.values()])):
         raise ValueError("Explicit reviewed fictional aggregate consequence required")
     w=world
@@ -85,6 +96,13 @@ def apply_aftermath(world,res,*,source_id,source_hash,formation,faction,losses,s
             "faction":faction,"location":loc,"minute":w.clock_minutes,"before":before,
             "after":after,"spent":copy.deepcopy(spent),"reviewer":reviewer,
             "receipt":reason}
+        if morale is not None:
+            import json
+            state_key="edward.military.condition."+formation
+            previous=json.loads(facts[state_key]) if state_key in facts else None
+            receipt.update(morale_before=previous["morale"] if previous else None,morale_after=morale)
+            w.set_world_fact(state_key,json.dumps({"minute":w.clock_minutes,"morale":morale,
+                "receipt_hash":digest(receipt)},sort_keys=True))
         w.set_world_fact(key,digest(receipt))
         # Private journal kind is not a narrator-visible consequence.
         import json
@@ -166,9 +184,7 @@ def stage_aftermath_report(base,*,receipt_hash,sender,recipient,authorized_sende
             if (sorted((f.kind,f.resource,f.amount) for f in actual)!=expected
                 or any((f.source if f.kind=="recipe_in" else f.target)!=holder for f in actual)):
                 raise ValueError("Native formation flow evidence no longer retained")
-            claim={"kind":"historical_formation_report","formation":r["formation"],
-                "faction":r["faction"],"location":r["location"],"minute":r["minute"],
-                "personnel":r["after"],"spent":r["spent"]}
+            claim=formation_report(r)
             message=notice.send(sender=sender,recipient=recipient,
                 claim=json.dumps(claim,ensure_ascii=False,sort_keys=True),
                 evidence="native-formation:"+receipt_hash)
@@ -210,8 +226,7 @@ def stage_readiness(base, *, source_id, source_hash, formation, faction,
         or not quantities(replenished,_SUPPLIES)
         or (bool(recovered)!=bool(care_spent))
         or (recovered and not {"food","medicine"}<=set(care_spent))
-        or (morale is not None and morale not in
-            ("steady","strained","shaken","fragmented","rallying"))
+        or (morale is not None and morale not in _MORALE)
         or (not recovered and not replenished and morale is None)
         or (replenished and (not isinstance(supply_asset,str) or not _ID.fullmatch(supply_asset)))
         or (not replenished and supply_asset is not None)):
@@ -360,9 +375,7 @@ def commander_opportunities(session,*,selected_actor=None,log=None,facts=None):
                 dispatch="edward.military.dispatch."+digest({"receipt":h,"recipient":recipient})
                 used="edward.military.initiative."+digest({"formation":formation,"receipt":h,"actor":actor})
                 key="edward.military.aftermath."+digest({"source":r["source_id"],"formation":formation})
-                expected={"kind":"historical_formation_report","formation":formation,
-                    "faction":r["faction"],"location":r["location"],"minute":r["minute"],
-                    "personnel":r["after"],"spent":r["spent"]}
+                expected=formation_report(r)
                 try:
                     actual=json.loads(report["claim"])
                 except (ValueError,TypeError):
@@ -411,9 +424,7 @@ def prepare_commander_report(session,*,formation,recipient,message_id,run_id,sco
         key="edward.military.aftermath."+digest({"source":rec["source_id"],"formation":formation})
         if facts.get(key)!=receipt_hash:
             raise ValueError("Formation review no longer established")
-        expected={"kind":"historical_formation_report","formation":rec["formation"],
-            "faction":rec["faction"],"location":rec["location"],"minute":rec["minute"],
-            "personnel":rec["after"],"spent":rec["spent"]}
+        expected=formation_report(rec)
         if json.loads(r["claim"])!=expected:
             raise ValueError("Historical report content differs from verified dispatch")
         used="edward.military.initiative."+digest({"formation":formation,"receipt":receipt_hash,"actor":actor})
@@ -476,8 +487,12 @@ def stage_commander_initiative(base, *, formation, recipient, message_id,
 def battle_shape(value):
     """Two distinct authored fictional formation consequences; no model counts."""
     if not isinstance(value,(list,tuple)) or len(value)!=2:return False
+    required={"formation","faction","losses","spent"}
     for side in value:
-        if (not isinstance(side,dict) or set(side)!={"formation","faction","losses","spent"}
+        if (not isinstance(side,dict) or not required<=set(side) or set(side)-required-{"morale","requires_morale"}
+            or ("morale" in side and side["morale"] not in _MORALE)
+            or ("requires_morale" in side and (not isinstance(side["requires_morale"],(list,tuple))
+                or not side["requires_morale"] or any(x not in _MORALE for x in side["requires_morale"])))
             or any(not isinstance(side[k],str) or not _ID.fullmatch(side[k]) for k in ("formation","faction"))
             or not isinstance(side["losses"],dict) or set(side["losses"])-{"wounded","missing","dead"}
             or not isinstance(side["spent"],dict) or set(side["spent"])-set(_SUPPLIES)
@@ -511,6 +526,10 @@ def battle_available(world,value,*,actor,location):
             or facts.get("edward.military.formation."+formation)!=faction+":"+location
             or holder not in res.ledger.holders()):
             return False
+        if "requires_morale" in side:
+            import json
+            raw=facts.get("edward.military.condition."+formation)
+            if raw is None or json.loads(raw)["morale"] not in side["requires_morale"]:return False
         stock=res.ledger
         fit=stock.stock(holder,"personnel_fit")
         if (fit<=0 or sum(side["losses"].values())>fit
@@ -526,5 +545,6 @@ def apply_authored_battle(world,value,*,source,beat_id):
         raise ValueError("Authored fictional battle is no longer available")
     log=world.get_narrative_log()
     return [apply_aftermath(world,res,source_id=source["id"],source_hash=digest(_entry(source)),
-        **side,reviewer="authored native storylet:"+beat_id,scope="synthetic",log=log)
+        **{k:v for k,v in side.items() if k!="requires_morale"},
+        reviewer="authored native storylet:"+beat_id,scope="synthetic",log=log)
         for side in value]
