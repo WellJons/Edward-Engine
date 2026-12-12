@@ -72,3 +72,36 @@ Lookup reuses core.retrieval; its lexical score is not a relevance guarantee
 or an actor knowledge filter. No automatic import into the synthetic world,
 no raw canon in shared Astra, no endpoint rollback or Notion write. The
 private directory and exports require local filesystem access controls.
+
+
+## Automatic historical recall and committed-scene publication
+
+The director can call `local_web.canon_memory.recall_related(data, reader, cue)`
+with the current story context or player input. It chooses actual relation
+targets from mentioned or current character/world/thread/arc cards, shares
+a bounded fetch budget across them, excludes future/noncanonical scenes,
+and persists newly fetched sources in the existing private cache. The
+existing exact local retrieval returns excerpts. This does not search the
+entire workspace, infer character knowledge, or send raw canon to shared
+Astra. Link order and lexical relevance are heuristic.
+
+For local diagnosis use `canon-memory-recall --query "..." --out PRIVATE_FILE`
+with the same data directory and token as canon-refresh. No page IDs need
+to be selected per query.
+
+The separate `integrations.notion_canon_publish.publish_pending_scene`
+adapter consumes the original SQL committed/notion_pending receipt and
+reviewed metadata via postgres_archive.stage_envelope. It writes the
+existing scene schema: full prose, precise endpoint, knowledge/injury/world/
+thread deltas, all seven delta groups in the body and actual relations for
+characters, objects, threads, causal predecessors and arcs. The same durable
+archive delivery mechanics use a dedicated destination outbox; staging
+authorization is unchanged. Readback verifies the projected scene. Reciprocal
+`Сцены` links are checked and added without dropping existing values if
+possible; a one-way relation at the API's 100-item write limit is reported
+unresolved rather than truncated. Use one canonical writer; Notion has no
+atomic cross-page relation write. The existing pointer/status and character/
+world/thread card state updates and canonical SQL acknowledgement are not yet
+connected to this adapter. It must not be used as evidence that the actual
+live story is playable. No canonical pages were written during development;
+tests use fake data only.
