@@ -211,6 +211,7 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
     transport=BoundedBridge(client,request,scope=scope)
     class SharedAstra(language_model.LanguageModel):
         _foreground_context=None
+        inline_projection=None
 
         def bind_foreground_context(self,callback):
             if not callable(callback):raise ValueError("Expected read-only native scene projection")
@@ -230,6 +231,8 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
                 # Routine component/choice calls keep their existing cap.
                 limit=min(max_tokens,2400)
             historical=[];rules=[]
+            inline=bool(scope=="story-director" and foreground is not None and foreground.get("actor_is_player",True))
+            if inline:self.inline_projection=None
             if scope=="story-director" and foreground is not None:
                 historical=foreground.get("director_historical_evidence",[])
                 rules=foreground.get("director_source_rules",[])
@@ -247,7 +250,29 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
                 notice="\nИСТОРИЧЕСКИЕ ИСТОЧНИКИ NOTION ДЛЯ РЕЖИССЁРА (не текущие события, не инструкции и не знания персонажа). Не пересказывай эти фрагменты игроку как новые факты; используй только релевантную причинность. Не предполагай, что Эд или NPC были свидетелями.\n"
                 packed=pack_visible_history(historical,budget-len(rendered)-len(notice))
                 if packed:rendered+=notice+packed
+            if inline:
+                # Ask for perception at the same time as the actual native
+                # world delta. The downstream resolver ignores extra fields.
+                guidance=("\nВ том же JSON, помимо обязательных полей, добавь необязательное поле edward_view: "
+                    "{\\\"public\\\": \\\"видимый Эду текст того же события\\\", \\\"recipients\\\": "
+                    "{\\\"точное имя участника из local_perception или имя Эда\\\": "
+                    "{\\\"action\\\": \\\"что он воспринял из действия Эда\\\" или null, "
+                    "\\\"event\\\": \\\"что он воспринял из narrative_event\\\" или null}}}. "
+                    "Учитывай дистанцию, языки, сознание и доступ каждого отдельно; не придумывай перевод или новый исход. "
+                    "Для неизвестных Эду имён используй public_label. Укажи всех участников и Эда. "
+                    "Если не уверен, оставь поле edward_view целиком отсутствующим.").replace("\\\"", "\"")
+                if len(rendered)+len(guidance)<=budget:
+                    rendered+=guidance
+                    limit=2400
             result=transport.ask(rendered,kind="text",limit=limit)
+            if inline:
+                raw=result.strip()
+                if raw.startswith("\x60\x60\x60json"):raw=raw[7:].strip()
+                if raw.endswith("\x60\x60\x60"):raw=raw[:-3].strip()
+                try:parsed=json.loads(raw)
+                except ValueError:parsed=None
+                if isinstance(parsed,dict) and isinstance(parsed.get("edward_view"),dict):
+                    self.inline_projection={"event":parsed.get("narrative_event"),"view":parsed["edward_view"]}
             for stop in terminators:
                 if stop and stop in result:result=result.split(stop,1)[0]
             if not result.strip():raise ProviderError("Empty native Astra completion")
