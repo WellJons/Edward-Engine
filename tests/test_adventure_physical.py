@@ -91,7 +91,9 @@ class PhysicalTests(unittest.TestCase):
                 options=list(responses)
                 preferred=("Attempt technique: "+COUNTER if self.counter else "Decline all listed techniques.")
                 for wanted in (preferred,"Attempt technique: "+DEFENSE):
-                    if wanted in options:return options.index(wanted),wanted,{}
+                    for i,key in enumerate(options):
+                        if f"({key}) {wanted}\n" in prompt:
+                            return i,key,{}
                 return super().sample_choice(prompt,responses,**kwargs)
         model=ChoiceModel();session=initial([],story_combat=True,model=model);fresh=None
         try:
@@ -131,9 +133,10 @@ class PhysicalTests(unittest.TestCase):
             decline=True
             def sample_choice(self,prompt,responses,**kwargs):
                 options=list(responses)
-                for i,text in enumerate(options):
-                    if text==("Decline all listed techniques." if self.decline else "Attempt technique: "+DEFENSE):
-                        return i,text,{}
+                wanted="Decline all listed techniques." if self.decline else "Attempt technique: "+DEFENSE
+                for i,key in enumerate(options):
+                    if f"({key}) {wanted}\n" in prompt:
+                        return i,key,{}
                 return super().sample_choice(prompt,responses,**kwargs)
         model=ChoiceModel()
         session=initial([],story_combat=True,model=model)
