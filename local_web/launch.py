@@ -215,6 +215,10 @@ def main():
     except (ValueError,OSError,RuntimeError,subprocess.SubprocessError) as exc:
         p.error("Launch preflight failed: "+str(exc))
     if a.check:return
+    notion_token=None
+    if a.restored_data:
+        notion_token=os.environ.get("EDWARD_NOTION_TOKEN","").strip() or getpass.getpass("Notion integration token (local, for automatic recall): ").strip()
+        if not notion_token:p.error("Notion token required for automatic live recall")
     if a.restored_data:print("Restored Chronicles: private local rehearsal; shared Astra director, no independent isolation or canonical publication.",flush=True)
     elif a.astra_world:print("Astra world SYNTHETIC ONLY: shared context, up to 32 paid model requests per human action; "+("fast foreground publication, no semantic review" if a.astra_fast_play else "manual review required")+"; no canonical migration.",flush=True)
     password=os.environ.get("EDWARD_WEB_PASSWORD") or getpass.getpass("PIN домашнего сайта (6 цифр): " if a.lan_pin else "Пароль локального сайта (от 12 символов): ")
@@ -245,14 +249,16 @@ def main():
         try:
             # Browser password is passed only to the server, not the native
             # process or optional Astra provider.
-            children.append(subprocess.Popen(server,cwd=ROOT,env=worker_env(ROOT,{"EDWARD_WEB_PASSWORD":password})))
             if a.restored_data:
                 from scripts.native_session import ALLOWED_ENV
                 native_env={k:v for k,v in os.environ.items() if k.upper() in ALLOWED_ENV}
                 native_env.update(PYTHONUTF8="1",PYTHONHASHSEED="0",PYTHONPATH=str(ROOT))
-                token=os.environ.get("EDWARD_NOTION_TOKEN","").strip()
-                if token:native_env["EDWARD_NOTION_TOKEN"]=token
-            else:native_env=worker_env(ROOT)
+                server_env=native_env|{"EDWARD_WEB_PASSWORD":password}
+                native_env["EDWARD_NOTION_TOKEN"]=notion_token
+            else:
+                native_env=worker_env(ROOT)
+                server_env=worker_env(ROOT,{"EDWARD_WEB_PASSWORD":password})
+            children.append(subprocess.Popen(server,cwd=ROOT,env=server_env))
             children.append(subprocess.Popen(worker,cwd=ROOT,env=native_env))
             if reviewer is not None:
                 print("Synthetic story play: direct native prose, no additional model rewrite; structural publication only." if a.astra_story_play else "Synthetic fast play: native foreground text, no additional model call." if a.astra_fast_play else "Exact-source publication enabled; world review and rewritten prose still require trusted review.",flush=True)
