@@ -6,7 +6,8 @@ does not advance SQL or claim a canonical source reimport.
 """
 from pathlib import Path
 from core.archive import ArchiveError, ArchiveOutbox, make_envelope
-from core.turns import digest
+from core.turns import digest, canonical_json
+import json
 from integrations.notion_stage import uuid_id, rich
 from integrations.notion_canon_reader import (
     NotionCanonReader, active_point_block, ACTIVE_POINT_PREFIX, _rich_text,
@@ -193,8 +194,8 @@ def attach_publication_plan(review,committed,metadata,updates):
         raise ArchiveError("Metadata cannot override committed scene")
     envelope=make_envelope(committed|metadata)
     changes=card_plan(envelope,updates)
-    return review|{"notion_projection":{"envelope_hash":envelope["hash"],
-        "metadata":metadata,"updates":changes}}
+    return json.loads(canonical_json(review|{"notion_projection":{"envelope_hash":envelope["hash"],
+        "metadata":metadata,"updates":changes}}))
 
 
 def committed_publication_plan(conn,world):
