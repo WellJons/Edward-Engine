@@ -94,7 +94,7 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
         bible=bible,scope=scope,physical_context=True,player_name=p["player"],
         max_hot_npcs=max(1,len(seeds)),max_warm_npcs=1,
         reviewed_resume_observation=q["observation"],reviewed_resume_status=q["player_status"],
-        batched_emotions=astra_director is not None)
+        batched_emotions=astra_director is not None,combined_npc_action=astra_director is not None)
     resources=guard=None
     try:
         w=sim.ledger
