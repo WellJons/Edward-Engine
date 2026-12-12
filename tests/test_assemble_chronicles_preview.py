@@ -31,3 +31,21 @@ class ChroniclesPreviewTests(unittest.TestCase):
             self.assertEqual(p["player_physical"]["profile"]["packet"]["profile"]["abilities"],{})
             self.assertFalse(binding["packet"]["canonical_activation_allowed"])
             self.assertFalse(p["canonical_activation_allowed"])
+
+
+    def test_director_projection_binds_exact_native_sources(self):
+        from core.turns import digest
+        from integrations.adventure_migration_perception import director_projection_decisions
+        pending={"id":1,"recipient":"Player","text":"Observed movement"}
+        event={"id":2,"kind":"scene_resolution","actor":"Player","text":"A movement"}
+        inputs={"pending":[pending],"events":[event]}
+        response={"observations":[{"id":1,"decision":"deliver","text":"Observed movement","evidence":"Seen"}],
+            "visible":[{"id":2,"channel":"environment","text":"A movement","evidence":"Visible","translated_from":None}]}
+        od,vd=director_projection_decisions(inputs,response)
+        self.assertEqual(od[0]["source_hash"],digest(pending))
+        self.assertEqual(od[0]["recipient"],"Player")
+        self.assertEqual(vd[0]["hash"],digest(event))
+        with self.assertRaises(ValueError):
+            director_projection_decisions(inputs,response|{"visible":[]})
+        with self.assertRaises(ValueError):
+            director_projection_decisions(inputs,response|{"observations":[response["observations"][0]|{"id":99}]})
