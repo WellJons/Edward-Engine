@@ -107,7 +107,7 @@ TRAINING={
 FREE_TRAINING=replace(TRAINING["Mera"],declined=Contact("contact",
     "Мера не стала поднимать барьер. Безвредный учебный импульс коснулся её одежды и рассеялся."))
 
-def resolve_authored_exchange(session,*,actor,target,action,exchange):
+def resolve_authored_exchange(session,*,actor,target,action,exchange,witnesses=()):
     """Apply one authored, perceived, immediate exchange on a stopped fork.
 
     The caller supplies the actual chosen action (human or world controlled),
@@ -187,18 +187,33 @@ def resolve_authored_exchange(session,*,actor,target,action,exchange):
             min_recovery_minutes=i.min_recovery_minutes,evidence=exchange.source)
     # Both participants actually perceive this explicitly authored exchange.
     # No automatic witness broadcast, including to a distant player.
-    for viewer in (actor,target):
+    observed=[]
+    for viewer in dict.fromkeys((actor,target,*witnesses)):
+        # Extra witnesses must be explicitly supplied by the authored scene,
+        # not inferred from every person in the same location.
+        if viewer not in (actor,target):
+            rec=w.get_npc(viewer)
+            if (rec is None or rec.tier.value!="hot" or deceased(w,viewer)
+                or rec.location_id!=outcome.place or sim.roster.get_live_entity(viewer) is None):
+                continue
+            observed.append(viewer)
         bound.publish_recognized_outcome(sim,incoming=ident,viewer=viewer,
             evidence=exchange.source,scope="synthetic")
-    return {"result":outcome.result,"visible":contact.visible,"target":target}
+    return {"result":outcome.result,"visible":contact.visible,"target":target,
+        **({"witnesses":observed} if observed else {})}
 
 def resolve_training(session,action):
     target=training_target(action)
     if target is None:
         return None
     sim,resources,routes,_,_=session
+    free=_normalized(action)==FREE_ACTION.casefold()
+    # Authored noncanonical practice: Tarin is the on-site observer of the
+    # free drill, if actually present and active. Other fights do not gain
+    # a witness merely from sharing a map node.
     result=resolve_authored_exchange(session,actor=sim.ledger.player_name,target=target,
-        action=action,exchange=FREE_TRAINING if " ".join(action.strip().casefold().split()).removesuffix(".")==FREE_ACTION.casefold() else TRAINING[target])
+        action=action,exchange=FREE_TRAINING if free else TRAINING[target],
+        witnesses=("Tarin",) if free else ())
     if result["result"]!="unavailable":
         result["player_mana"]=resources.ledger.stock("body:player","mana")
     return result
