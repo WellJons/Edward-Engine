@@ -183,3 +183,33 @@ def guidance(store,context,*,expected_head):
         selected.append(candidate)
     return {"record_hash":r["hash"],"status":"conditional_only","reviewed_revision":r["revision"],
             "pending":selected,"total_pending":len(pending),"omitted":len(pending)-len(selected)}
+
+
+def historical_anchor_refs(c):
+    """Project only historical source references from the last reviewed plan.
+
+    The conditional plan, task descriptions, conditions, alternatives and
+    resolution judgments NEVER cross into shared Astra. A lagging plan may
+    still point to a real past event but does not establish an unresolved
+    obligation. The receiving history selector matches exact ID/hash
+    against approved viewer-visible sources and current participants.
+    No plan replay, model call, or world change.
+    """
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_arc_reviews'").fetchone():
+        return []
+    row=c.execute("SELECT receipt_json FROM native_arc_reviews ORDER BY revision DESC LIMIT 1").fetchone()
+    if row is None:return []
+    receipt=_checked(json.loads(row["receipt_json"]))
+    if (receipt["scope"]!="synthetic" or receipt["world_changed"] is not False
+        or receipt["publication_allowed"] is not False):
+        raise ValueError("Invalid private arc source")
+    plan=receipt["plan"]
+    refs=[];seen=set()
+    for task in plan["tasks"]:
+        if task["status"]!="pending":continue
+        for anchor in plan["meta"]["conditions"][task["id"]]["anchors"]:
+            if anchor["id"] not in seen:
+                refs.append({"id":anchor["id"],"hash":anchor["hash"]})
+                seen.add(anchor["id"])
+    # Bounded selector; keep the most recent historical source IDs.
+    return sorted(refs,key=lambda x:x["id"],reverse=True)[:12]
