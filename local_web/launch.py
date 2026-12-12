@@ -193,7 +193,7 @@ def main():
             children.append(subprocess.Popen(server,cwd=ROOT,env=worker_env(ROOT,{"EDWARD_WEB_PASSWORD":password})))
             children.append(subprocess.Popen(worker,cwd=ROOT,env=worker_env(ROOT)))
             if reviewer is not None:
-                print("Synthetic story play: one optional paid prose pass, structural publication only; exact source fallback on provider failure." if a.astra_story_play else "Synthetic fast play: native foreground text, no additional model call." if a.astra_fast_play else "Exact-source publication enabled; world review and rewritten prose still require trusted review.",flush=True)
+                print("Synthetic story play: direct native prose, no additional model rewrite; structural publication only." if a.astra_story_play else "Synthetic fast play: native foreground text, no additional model call." if a.astra_fast_play else "Exact-source publication enabled; world review and rewritten prose still require trusted review.",flush=True)
                 children.append(subprocess.Popen(reviewer,cwd=ROOT,env=worker_env(ROOT)))
             if critic is not None:
                 print("Local critic worker enabled; trusted quality approval still required.",flush=True)
