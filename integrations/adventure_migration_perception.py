@@ -168,6 +168,57 @@ def director_projection_decisions(inputs,response):
     return od,vd
 
 
+
+def normalize_director_names(text,policy):
+    """Repair literal hidden-name slips locally, without another model call.
+
+    Prefer the exact reviewed public designation. Do not alter native
+    actor IDs or the source journal. Unknown offscreen identities are not
+    replaced with a guessed character. Return None if a safe substitution
+    cannot be established, so only that passage is withheld.
+    """
+    import re
+    from integrations.canon_migration_perception import _normalized
+    if not isinstance(text,str):return text
+    labels={a["actor"]:a["public_label"] for a in policy["review"]["packet"]["actors"]}
+    for actor in policy["hidden"]:
+        if not _contains_identity(text,actor):continue
+        label=labels.get(actor["actor"])
+        if not label:return None
+        # Match complete names first, then inflected individual tokens,
+        # using the same normalized boundary convention as the final guard.
+        names=sorted({actor["native_name"],actor["source_name"]},key=len,reverse=True)
+        for name in names:
+            text=re.sub(r"(?<!\w)"+re.escape(name)+r"\w*",lambda _:label,text,flags=re.I)
+        tokens=sorted({t for n in names for t in re.findall(r"[^\W_]+",_normalized(n)) if len(t)>=2},key=len,reverse=True)
+        for token in tokens:
+            pattern=re.escape(token).replace("е","[её]")
+            text=re.sub(r"(?<!\w)"+pattern+r"\w*",lambda _:label,text,flags=re.I)
+    if any(_contains_identity(text,a) for a in policy["hidden"]):return None
+    return text
+
+
+def normalize_director_projection(od,vd,policy,player):
+    """Correct recoverable public presentation errors, not world outcomes."""
+    for d in od:
+        if d["recipient"]!=player or d["decision"]!="deliver":continue
+        text=normalize_director_names(d["text"],policy)
+        if text is None:
+            d.update(decision="omit",text=None,evidence="Withheld unresolved hidden identity in observation")
+        else:d["text"]=text
+    for d in vd:
+        if d["channel"]=="omit":continue
+        text=normalize_director_names(d["text"],policy)
+        if text is None:
+            d.update(channel="omit",text=None,translated_from=None,evidence="Withheld unresolved hidden identity in public passage")
+        else:d["text"]=text
+    # A translation cannot reference a passage that was withheld.
+    channels={d["id"]:d["channel"] for d in vd}
+    for d in vd:
+        if d["channel"]=="translation" and channels.get(d["translated_from"])!="untranslated":
+            d.update(channel="omit",text=None,translated_from=None,evidence="Translation source withheld")
+    return od,vd
+
 def project_with_astra(session,base,capture,identities,plan,source,binding,*,client,request,scope,timeout=200):
     """One batched shared-director projection, not independent review.
 
@@ -207,6 +258,7 @@ def project_with_astra(session,base,capture,identities,plan,source,binding,*,cli
         client.submit(ident,prompt,scope="story-director")
         response=client.json_result(ident,timeout=timeout)
     od,vd=director_projection_decisions(inputs,response)
+    od,vd=normalize_director_projection(od,vd,binding["packet"],inputs["player"])
     receipt=inbox.review(decisions=od,reviewer="Astra shared director; not independent")
     # The branch is disposable: validate the final projection once, after
     # the native delivery, before it can ever be saved or returned.
