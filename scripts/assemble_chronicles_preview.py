@@ -199,6 +199,7 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action,t
         # not a user-authored context document or another model.
         recalled=recall_local_history(data,memory,plan,action)
         session[0]._edward_director_history=recalled["excerpts"]
+        session[0]._edward_director_rules=director_source_rules(memory,action)
         if action is None:
             step=advance_world_step(session[0],local_initiative=True,story_initiative=True,scope="synthetic")
         else:
@@ -236,6 +237,27 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action,t
             "model":"astra_shared_director","canonical_activation_allowed":False},ensure_ascii=False))
     finally:close_rehearsal(session)
 
+
+
+def director_source_rules(memory,action):
+    """Select actual Notion methodology/world source passages without a model.
+
+    Keep rules distinct from past events and private personal memories.
+    Existing cached source pages were read directly from Notion; no hand
+    written character/scenario files are required.
+    """
+    from core.retrieval import split_sources,retrieve
+    p=memory["packet"]
+    groups=(("methodology",p["methodology"]),("world",p["related_world"]))
+    result=[]
+    cue=(action or "Самостоятельные действия персонажей")[:1000]
+    for kind,pages in groups:
+        sources=[{"id":page["id"],"rank":i+1,"hash":page["source_hash"],
+            "body":json.dumps(page,ensure_ascii=False,sort_keys=True,indent=2)} for i,page in enumerate(pages)]
+        query=cue+(" правила рассказчик персонаж действие реакция диалог бой" if kind=="methodology" else "")
+        rows=retrieve(split_sources(sources,max_chars=1800),query,limit=3)
+        result.extend(dict(row,source_kind=kind) for row in rows)
+    return result
 
 def recall_local_history(data,memory,plan,action):
     """Reuse the existing Notion recall, without sending secrets to NPCs."""
