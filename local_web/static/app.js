@@ -44,6 +44,13 @@ function state(){
     (channel==="sandbox"&&!status?.provider?.configured&&!status?.sandbox_model)||!$("text").value.trim();
   $("older").hidden=!hasMore;$("older").disabled=olderLoading;
   $("empty").hidden=rows.size>0;
+  // The initial restored scene is already player-facing in the public atlas.
+  // Show its exact endpoint before the first action, not a generated prologue.
+  const intro=$("empty").querySelector("p:not([class])");
+  if(intro){
+    const opening=channel==="chronicles"&&status?.director?.restored_local&&typeof worldRef!=="undefined"&&worldRef?.revision===0?worldRef.scene.description:null;
+    intro.textContent=opening||"Здесь начинается новая страница летописи. Архив хранит каждый подтверждённый ход.";
+  }
   if(channel==="chronicles"){
     $("heading").textContent="Летопись";
     $("notice").textContent=status?.director?.mode==="native_rehearsal"?
