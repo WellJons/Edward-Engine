@@ -151,8 +151,6 @@ class NotionProfileMigrationTests(unittest.TestCase):
             self.assertTrue(output.exists())
             self.assertFalse((root/"chat.sqlite3").exists())
 
-if __name__=="__main__":unittest.main()
-
 
     def test_writable_or_unversioned_character_source_is_rejected(self):
         changed=copy.deepcopy(self.memory)
@@ -163,3 +161,6 @@ if __name__=="__main__":unittest.main()
         changed["hash"]=digest(changed["packet"])
         with self.assertRaises(ArchiveError):
             character_index(changed)
+
+
+if __name__=="__main__":unittest.main()

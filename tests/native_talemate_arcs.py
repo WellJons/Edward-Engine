@@ -61,3 +61,41 @@ def test_native_arc_changes_when_actual_world_invalidates_a_planned_beat(scene):
     assert not scene.history and not scene.character_data
     with pytest.raises(ValueError):
         revise(old,now,revised,**kw)
+
+
+def test_long_arc_plan_retires_only_settled_beats_and_keeps_identity(scene):
+    from integrations.adventure_talemate_arcs import _make_room,_append
+    from talemate.agents.director.plan.schema import Plan
+    data=json.loads(Path(os.environ["EDWARD_ARC_INPUT"]).read_text(encoding="utf-8"))
+    first,second=data["turns"]
+    old=seal({"scope":"synthetic","turn":first,"prior":[]})
+    now=seal({"scope":"synthetic","turn":second,"prior":[first]})
+    anchor=first["packet"]["consequences"][0]["id"]
+    def spec(i):
+        return {"mode":"investigation","type":"narration","tension":.3,"pacing":"moderate",
+            "anchors":[anchor],"opportunity":f"Opportunity {i}",
+            "condition":"Only if established","alternative":"Remain unresolved"}
+    receipt=prepare(old,specs=[spec(i) for i in range(24)],reviewer="fixture",scope="synthetic")
+    plan=Plan.model_validate(copy.deepcopy(receipt["packet"]["plan"]))
+    _append(plan,old["packet"],[spec(i) for i in range(24,48)])
+    _append(plan,old["packet"],[spec(i) for i in range(48,64)])
+    # Full live plan must not drop an unresolved opportunity.
+    with pytest.raises(ValueError):_make_room(plan,2)
+    assert len(plan.tasks)==64
+    first_id,second_id=[t.id for t in plan.tasks[:2]]
+    plan.complete_task(first_id)
+    plan.get_task(second_id).status="skipped"
+    for ident in (first_id,second_id):
+        plan.meta["resolutions"][ident]={"fixture":"retained in prior receipt"}
+    pending=[t.id for t in plan.tasks if t.status=="pending"]
+    _make_room(plan,2)
+    assert plan.meta["retired_ids"]==[first_id,second_id]
+    assert [t.id for t in plan.tasks]==pending
+    assert first_id not in plan.meta["conditions"]
+    assert second_id not in plan.meta["resolutions"]
+    with pytest.raises(ValueError):_append(plan,now["packet"],[spec(0)])
+    _append(plan,now["packet"],[spec(64),spec(65)])
+    assert len(plan.tasks)==64
+    assert all(t.status=="pending" for t in plan.tasks)
+    assert receipt["packet"]["plan"]["tasks"][0]["id"]==first_id
+    assert Plan.model_validate(plan.model_dump(mode="json")).meta["retired_ids"]==[first_id,second_id]

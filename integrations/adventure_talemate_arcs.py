@@ -58,12 +58,36 @@ def _append(plan,c,specs):
     for s in _specs(c,specs):
         anchors=[{"id":i,"hash":digest(sources[i])} for i in s["anchors"]]
         identity=digest({"run":c["turn"]["packet"]["run_id"],"spec":s,"anchors":anchors})[:24]
-        if plan.get_task(identity):
+        if plan.get_task(identity) or identity in plan.meta.get("retired_ids",[]):
             raise ValueError("Duplicate arc opportunity; do not restart an old beat")
         plan.insert_task(Beat(id=identity,description=s["opportunity"],
             type=s["type"],pacing=s["pacing"],tension=s["tension"]))
         plan.meta["conditions"][identity]={"mode":s["mode"],"condition":s["condition"],
             "alternative":s["alternative"],"anchors":anchors}
+
+def _make_room(plan,incoming):
+    """Retain the active plan and most recent terminal tasks.
+
+    Previous immutable arc receipts preserve complete old tasks and evidence.
+    Only terminal tasks may leave the working plan; their identities remain
+    reserved so a previously settled opportunity cannot be restarted.
+    No extra inference, clock or scheduler is introduced.
+    """
+    overflow=len(plan.tasks)+incoming-64
+    if overflow<=0:
+        return
+    terminal=[t for t in plan.tasks if t.status in ("completed","skipped")]
+    if len(terminal)<overflow:
+        raise ValueError("Private plan budget exceeded by unresolved opportunities")
+    retired=plan.meta.setdefault("retired_ids",[])
+    remove={t.id for t in terminal[:overflow]}
+    retired.extend(t.id for t in terminal[:overflow])
+    # Use the original native Plan task collection, not a second plan.
+    plan.tasks=[t for t in plan.tasks if t.id not in remove]
+    for ident in remove:
+        plan.meta["conditions"].pop(ident)
+        plan.meta["resolutions"].pop(ident)
+
 
 def prepare(context,*,specs,reviewer,max_chunk_size=5,scope):
     from talemate.agents.director.plan.schema import Plan,PlanStatus
@@ -126,8 +150,8 @@ def revise(previous_context,context,previous,*,outcomes,new_specs,reviewer,scope
             task.status="skipped"
         plan.meta["resolutions"][task.id]=copy.deepcopy(r)
     if new_specs:
-        if len(plan.tasks)+len(new_specs)>64:
-            raise ValueError("Private plan budget exceeded")
+        _specs(now,new_specs)
+        _make_room(plan,len(new_specs))
         _append(plan,now,new_specs)
     elif new_specs!=[]:
         raise ValueError("Expected new opportunity list")

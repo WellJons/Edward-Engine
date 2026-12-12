@@ -462,3 +462,8 @@ Added a separate private migration stage that explicitly links legacy runtime ac
 Дополнительная защита источников профиля: «Текущая локация», «Статус» и «Состояние» сохраняются только в исходной Notion-странице для аудита, но исключаются из characterisation projection. Они не могут перезаписать runtime location, здоровье или текущее состояние, которые берутся из проверенного состояния движка.
 
 Дополнительная проверка: profile source допускает только versioned Notion pages с content_role=canonical_evidence_not_instructions и write_allowed=false. Это не даёт подменить canonical character card произвольной локальной заметкой даже при пересчитанных локальных хэшах.
+
+
+## 12.12.2026 — long-lived native arc working plan
+
+All five workflows on 5d836724 passed. Main had subsequently advanced to 01ccc73b (Notion profile mapping); corrected its test module indentation. Native Talemate conditional plan previously capped total lifetime tasks at 64 even when completed. When new reviewed opportunities need space, retire only the oldest completed/skipped tasks from the working plan; preserve IDs against duplicate recreation and retain original full evidence in earlier immutable ledger receipts. Pending opportunities are never discarded; 64 simultaneous unresolved tasks still block further addition. Native Plan remains authoritative; no added per-turn model calls, no world mutation. Added native regression for full working plan, retirement, duplicate prevention and round-trip. CI pending. No canon or PC changes.
