@@ -43,6 +43,9 @@ def review_visible_local(base,candidate,capture,identities,plan,source,binding,*
         or previous["player_location_id"]!=current["player_location_id"]
         or current["player_location_id"]!=plan["packet"]["player_location"]):
         raise ValueError("Changed boundary; re-review location and knowledge")
+    from integrations.adventure_local_cast import validate_cast_extension,cast_policy
+    cast=validate_cast_extension(old.get("generated_cast",[]),new.get("generated_cast",[]),current,policy)
+    policy=cast_policy(policy,cast)
     actors={a["native_name"]:a for a in policy["review"]["packet"]["actors"]}
     placed={a["native_name"]:a for a in plan["packet"]["seeds"]}
     for name in placed:
@@ -144,7 +147,8 @@ def director_projection_inputs(base,candidate,plan,binding,pending,*,scope):
     eligible=[_entry(e) for e in added if e["kind"] in ("npc_resolution","scene_resolution")]
     if len(eligible)>32:
         raise ValueError("Too many consequences in one local step")
-    policy=local_known_name_policy(binding["packet"],new.get("revealed_names",[]))
+    from integrations.adventure_local_cast import cast_policy
+    policy=cast_policy(binding["packet"],new.get("generated_cast",[]),new.get("revealed_names",[]))
     cast=[{k:a[k] for k in ("actor","native_name","public_label","name_known","access",
         "comprehension","speech_mode","translation_sources")} for a in policy["review"]["packet"]["actors"]]
     return {"player":new["player"],"cast":cast,"events":eligible,
@@ -390,7 +394,8 @@ def project_with_astra(session,base,capture,identities,plan,source,binding,*,cli
     _,old_world=_local(base,plan,scope)
     prior_log=old_world["narrative_log"]
     added=match_journal_extension(prior_log,world["narrative_log"]) if prior_log else world["narrative_log"]
-    original=binding["packet"]
+    from integrations.adventure_local_cast import cast_policy
+    original=cast_policy(binding["packet"],before["packet"].get("generated_cast",[]))
     discovered=discover_local_names(original,added,vd,base["packet"].get("revealed_names",[]))
     effective=local_known_name_policy(original,discovered)
     od,vd=normalize_director_projection(od,vd,effective,inputs["player"])
