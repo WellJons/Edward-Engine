@@ -185,6 +185,11 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action):
         encounter={"source":review["source"],"binding":binding},notion_profiles=profiles,
         astra_director=director,notion_memory=memory)
     try:
+        # The same Notion source cache is authoritative for the resumed
+        # scene. Optional live archive retrieval uses the configured token,
+        # not a user-authored context document or another model.
+        recalled=recall_local_history(data,memory,plan,action)
+        session[0]._edward_director_history=recalled["excerpts"]
         if action is None:
             step=advance_world_step(session[0],local_initiative=True,story_initiative=True,scope="synthetic")
         else:
@@ -196,12 +201,44 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action):
         saved={"status":"native_restored_local_candidate","plan":plan,"routes":args[3],
             "encounter_binding":binding,"resume":old["resume"],"checkpoint":checkpoint,
             "previous_checkpoint":base["hash"],"step":step,"projection":projection,
+            "notion_recall":{"status":recalled["status"],"excerpt_count":len(recalled["excerpts"])},
             "canonical_activation_allowed":False}
         write_new(target,saved)
         print(json.dumps({"status":saved["status"],"minute":checkpoint["packet"]["minute"],
             "human_steps":step["human_steps"],"visible":projection["packet"]["visible"],
+            "notion_recall":saved["notion_recall"],
             "model":"astra_shared_director","canonical_activation_allowed":False},ensure_ascii=False))
     finally:close_rehearsal(session)
+
+
+def recall_local_history(data,memory,plan,action):
+    """Reuse the existing Notion recall, without sending secrets to NPCs."""
+    import os
+    from core.archive import ArchiveError
+    from local_web import canon_memory
+    from integrations.notion_canon_reader import NotionCanonReader
+    boundary=plan["packet"]["boundary"]
+    cue=action or "Самостоятельные действия участников текущей сцены"
+    token=os.environ.get("EDWARD_NOTION_TOKEN","").strip()
+    status="cached_sources"
+    if token:
+        reader=NotionCanonReader.from_token(token,max_pages=256,max_blocks=10000,
+            max_depth=16,max_bytes=20_000_000,max_relation_pages=32)
+        try:
+            result=canon_memory.recall_for_scene(data/"notion-memory",reader,
+                source_id=boundary["source_id"],source_scene=boundary["source_scene"],
+                player_input=cue,events=[])
+            return {"status":result["status"],"excerpts":result["excerpts"][:4]}
+        except (ArchiveError,TimeoutError,OSError):
+            # Historical lookup is optional evidence, not permission to
+            # replace an already verified current scene. Report fallback.
+            status="cached_after_live_lookup_error"
+    pages=canon_memory.validate(memory)
+    earlier={p["id"] for p in pages if p["properties"].get("Статус")=="Канон"
+        and canon_memory._scene_order(p) is not None
+        and canon_memory._scene_order(p)<boundary["source_scene"]}
+    rows=canon_memory.excerpts(memory,cue[:2000],limit=16)["excerpts"]
+    return {"status":status,"excerpts":[r for r in rows if r["id"] in earlier][:4]}
 
 if __name__=="__main__":
     main()
