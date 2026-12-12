@@ -45,9 +45,10 @@ def prepare_publication(bundle,*,base,action,previous=None):
     public=world_packet(ref)
     if ref["source"]=="Текущий тестовый мир Concordia":
         from local_web.native_review import fixture_reference
-        from local_web.story_routes import scene_reference
+        from local_web.story_routes import scene_reference,PHYSICAL_PROJECTION
         turn=data["turns"][-1]
-        if ref!=scene_reference(pair,turn,fixture_reference(turn)):
+        version=2 if ref["reviewer"]==PHYSICAL_PROJECTION else 1
+        if ref!=scene_reference(pair,turn,fixture_reference(turn),version=version):
             raise ValueError("Story scene projection differs from committed native state")
     if (ref["scope"]!="fixture" or ref["hero"]["name"]!=data["turns"][-1]["packet"]["viewer"]):
         raise ValueError("Native rehearsal requires matching explicitly synthetic public reference")

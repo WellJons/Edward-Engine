@@ -183,6 +183,10 @@ def exercise(folder,talemate):
         ref=store.world_reference()["reference"]
         assert ref["scene"]["place"]=="River Station"
         assert "travel cloak" in ref["hero"]["inventory"]
+        from integrations.adventure_story_combat import ATTACK,PLAYER_WARD,COUNTER
+        assert ATTACK in ref["hero"]["abilities"] and PLAYER_WARD in ref["hero"]["abilities"]
+        assert COUNTER not in ref["hero"]["abilities"]
+        assert ref["hero"]["condition"]
         assert not ref["people"] and not ref["scene"]["present"]
         assert "REMOTE_PRIVATE_SESSION_478" not in json.dumps(ref)
         assert any(r["id"]=="watch_house" for r in store.story_routes())
@@ -208,6 +212,9 @@ def exercise(folder,talemate):
         incoming=pending_counter(stopped["packet"]["world"]["packet"])
         assert incoming is not None
         assert not Store(path).story_routes()
+        from integrations.adventure_story_combat import RESPONSE_HINT
+        stopped_ref=Store(path).world_reference()["reference"]
+        assert stopped_ref["scene"]["mood"]=="danger" and stopped_ref["scene"]["description"]==RESPONSE_HINT
         try:store.send("chronicles",str(uuid.uuid4()),"Перейти: watch_house")
         except Conflict:pass
         else:raise AssertionError("Skipped pending combat decision")
@@ -217,6 +224,7 @@ def exercise(folder,talemate):
         defense=turn(store,DEFEND_ACTION)
         resolved=Store(path).native_base()
         assert pending_counter(resolved["packet"]["world"]["packet"]) is None
+        assert Store(path).world_reference()["reference"]["scene"]["mood"]!="danger"
         assert any(o["incoming"]==incoming["id"] and o["result"]=="blocked"
             for o in resolved["packet"]["world"]["packet"]["physical"]["outcomes"])
         assert resolved["packet"]["turns"][:-1]==stopped["packet"]["turns"]

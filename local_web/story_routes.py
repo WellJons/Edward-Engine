@@ -73,7 +73,42 @@ def resolve(base,action):
     return match[0] if len(match)==1 else None
 
 
-def scene_reference(pair,turn,reference):
+PHYSICAL_PROJECTION="synthetic structural projection v2"
+
+def own_condition(packet):
+    """Project only the current protagonist's established abilities and active
+    mechanical restrictions. No raw resources, hidden causes or NPC profiles.
+    """
+    physical=packet.get("physical") or {}
+    player=packet["player"]
+    profile=physical.get("profiles",{}).get(player)
+    if profile is None:return {"condition":None,"abilities":None}
+    abilities=profile["abilities"]
+    known=[name+(" (условное применение)" if a["status"]=="conditional" else "")
+        for name,a in sorted(abilities.items())
+        if a["status"] in ("established","conditional")]
+    # The existing atlas is bounded; disclose omission instead of failing
+    # a turn or silently labelling unknown techniques as unavailable.
+    if len(known)>100:known=known[:99]+["Другие установленные способности не показаны."]
+    if any(d["actor"]==player for d in physical.get("deaths",[])):
+        condition="Гибель подтверждена."
+    else:
+        active=[i for i in physical.get("injuries",[]) if i["actor"]==player and i.get("recovered") is None]
+        blocked=sorted({name for i in active for name in i["blocks"]
+            if abilities.get(name,{}).get("status") in ("established","conditional")})
+        parts=[]
+        if any(i["prevents_movement"] for i in active):
+            parts.append("Самостоятельное передвижение ограничено.")
+        if blocked:
+            names=", ".join(blocked)
+            parts.append("Ограничены техники: "+(names if len(names)<=1800 else "несколько установленных техник")+".")
+        if any(i.get("lost_parts") for i in active):
+            parts.append("Сохраняются анатомические ограничения.")
+        if active and not parts:parts.append("Есть активные физические последствия.")
+        condition=" ".join(parts) if parts else "В движке нет активных зафиксированных физических ограничений."
+    return {"condition":condition,"abilities":known}
+
+def scene_reference(pair,turn,reference,*,version=1):
     """Minimal current-player projection, NOT a global atlas or NPC dossier.
 
     Only the settled location identity, native time, own carried objects,
@@ -88,7 +123,8 @@ def scene_reference(pair,turn,reference):
     node=native["locations"][origin]
     result=deepcopy(reference)
     result["source"]="Текущий тестовый мир Concordia"
-    result["reviewer"]="synthetic structural projection"
+    if version not in (1,2):raise ValueError("Unknown story projection version")
+    result["reviewer"]=PHYSICAL_PROJECTION if version==2 else "synthetic structural projection"
     result["scene"].update(title="Текущая сцена",place=node["name"],
         date=native["clock_formatted"])
     from integrations.adventure_story_combat import pending_counter,RESPONSE_HINT
@@ -97,6 +133,7 @@ def scene_reference(pair,turn,reference):
     # Do not publish the world node description: it may be omniscient.
     # Keep the actual native viewer identity in the saved reference.
     result["hero"]["inventory"]=list(native["player_inventory"])
+    if version==2:result["hero"].update(own_condition(w))
     result["places"]=[{"id":origin,"name":node["name"],"description":None,"kind":"other"}]
     for route in choices(pair):
         result["places"].append({"id":route["id"],"name":route["name"],"description":None,"kind":"other"})

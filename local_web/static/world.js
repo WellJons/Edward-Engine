@@ -35,7 +35,7 @@ function scenePanel(){
   const p=channel==="chronicles"?worldRef:null;
   $("world-scene-title").textContent=p?fmt(p.scene.title):"Ожидание режиссёра";
   $("world-scene-meta").textContent=p?[p.scene.date,p.scene.place].filter(Boolean).join(" · ")||"Дата и место не установлены":"Нет проверенного среза мира.";
-  $("world-scene-description").textContent=p?(p.source==="Текущий тестовый мир Concordia"?(p.routes.length?"Известных открытых путей: "+p.routes.length+".":"Нет открытых путей из этой локации."):fmt(p.scene.description)):"Дата мира, место и видимые участники появятся после импорта.";
+  $("world-scene-description").textContent=p?(p.source==="Текущий тестовый мир Concordia"?(p.scene.mood==="danger"&&p.scene.description?p.scene.description:p.routes.length?"Известных открытых путей: "+p.routes.length+".":"Нет открытых путей из этой локации."):fmt(p.scene.description)):"Дата мира, место и видимые участники появятся после импорта.";
   $("world-scene-status").textContent=p?(p.scope==="fixture"?"Тестовые сведения":"Сверенный срез · не live"):"Канон не подключён";
   applyPreferences();
 }
@@ -109,7 +109,7 @@ function renderWorld(){
   if(!p){container.append(el("p","atlas-empty","Раздел заполнится после локального импорта проверенной перспективы. Неизвестные сведения не генерируются."));return;}
   if(worldTab==="map"){graph(p,container,query);return;}
   if(worldTab==="hero"){
-    container.append(textCard(p.source==="Текущий тестовый мир Concordia"?"Эд (репетиция)":p.hero.name,p.hero.condition,"Известное состояние героя"));
+    container.append(textCard(p.source==="Текущий тестовый мир Concordia"&&p.hero.name==="Diagnostic traveler"?"Эд (репетиция)":p.hero.name,p.hero.condition,"Известное состояние героя"));
     for(const [key,title] of [["inventory","Вещи"],["abilities","Способности"]]){
       const card=el("article","atlas-card");card.append(el("h3","",title));
       if(p.hero[key]===null)card.append(el("p","muted","Не установлено"));

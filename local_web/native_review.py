@@ -113,7 +113,7 @@ async def publish_exact(store,request,*,scene_factory,story_play=False):
     reference=fixture_reference(turn)
     if story_play:
         from local_web.story_routes import scene_reference
-        reference=scene_reference(pair,turn,reference)
+        reference=scene_reference(pair,turn,reference,version=2)
     bundle={"candidate":row["candidate"],"approval":row["approval"],"pair":pair,
         "narrative":receipt,"reference":reference}
     return store.native_publish(request,bundle)
