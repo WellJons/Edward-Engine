@@ -29,6 +29,17 @@ class FakeBridge:
         return {"text":"Synthetic answer."}
 
 class AstraNativeTests(unittest.TestCase):
+    def test_training_recognizes_explicit_prose_not_questions_or_history(self):
+        from integrations.adventure_story_combat import training_target,ACTION,DODGE_ACTION
+        for action,target in ((ACTION,"Mera"),(DODGE_ACTION,"Tarin"),
+            ("Эд направляет учебный импульс в Тарина.","Tarin"),
+            ("  Направляю учебный импульс в Меру  ","Mera")):
+            self.assertEqual(target,training_target(action))
+        for action in ("Могу ли я направить учебный импульс в Меру?",
+            "Эд не направляет учебный импульс в Меру",
+            "Он вспоминает: "+ACTION, "Если "+ACTION, ACTION+"?", "Осмотреть ворота"):
+            self.assertIsNone(training_target(action))
+
     def test_native_resolver_contract_leaves_other_prompts_unchanged(self):
         p='You are the Game Master of a living, consequence-driven interactive world.\nPutative Action by Traveler: inspect gate\nJSON delta schema'
         result=guarded_resolver_prompt(p)
