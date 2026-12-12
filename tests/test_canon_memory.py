@@ -289,3 +289,36 @@ class CanonMemoryTests(unittest.TestCase):
             prepare_projection(cached,committed|{"previous_scene":293},authored)
         with self.assertRaises(ArchiveError):
             prepare_projection(cached,committed,authored|{"card_changes":[{"group":"actors","page":P2,"fields":{"Эмоциональная память":"Не относится к сцене."}}]})
+
+
+    def test_archive_recall_reaches_unrelated_old_scene_and_reuses_body(self):
+        older="00000000-0000-4000-8000-000000000290"
+        src="00000000-0000-4000-8000-000000000293"
+        self.http.pages[SCENE]["properties"]["Порядок"]={"type":"number","number":294}
+        self.http.pages[older]=page(older,"Забытая клятва",{
+            "Порядок":{"type":"number","number":17},
+            "Статус":{"type":"select","select":{"name":"Канон"}}})
+        self.http.blocks[(older,None)]={"results":[block(
+            "00000000-0000-4000-8000-000000000299","paragraph","Забытая клятва прозвучала у ворот.")],
+            "has_more":False}
+        canon_memory.refresh(self.data,NotionCanonReader(self.http),**PARAMS)
+        idx={"source":src,"before":294,"records":[{"id":older,"order":17,
+            "version":self.http.pages[older]["last_edited_time"],"fields":{"Сцена":"Забытая клятва"}}]}
+        with patch.object(NotionCanonReader,"history_index",return_value=idx) as index:
+            first=canon_memory.recall_archive(self.data,NotionCanonReader(self.http),"Забытая клятва")
+            self.assertEqual(first["fetched_count"],1)
+            self.assertEqual(first["indexed_scene_count"],1)
+            self.assertTrue(any(x["id"]==older and "клятва" in x["text"] for x in first["excerpts"]))
+            self.assertFalse(first["model_export_allowed"])
+            calls=list(self.http.calls)
+            second=canon_memory.recall_archive(self.data,NotionCanonReader(self.http),"Забытая клятва")
+            self.assertEqual(second["fetched_count"],0)
+            self.assertEqual(calls,self.http.calls)
+            index.assert_called_once()
+            # A refreshed index excluding a cancelled/deleted scene removes
+            # even its previously cached body from recall.
+            index.return_value={"source":src,"before":294,"records":[]}
+            third=canon_memory.recall_archive(self.data,NotionCanonReader(self.http),
+                "Забытая клятва",refresh_index=True)
+            self.assertEqual(third["cached_body_count"],0)
+            self.assertEqual(third["excerpts"],[])
