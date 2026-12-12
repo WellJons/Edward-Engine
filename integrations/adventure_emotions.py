@@ -212,17 +212,24 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
             relevant=entity.get_component(self._relevant_memories_component_key).get_pre_act_value()
             observations=entity.get_component(self._observation_component_key).get_pre_act_value()
             keys=("facial_expression","prosody","posture","gestures","other_cues")
+            # WorkingMemory depends on this pre-act value, so read its prior
+            # immutable string directly; never acquire its lock here.
+            previous=entity.get_component("WorkingMemory")._working_memory_narrative
+            recent=entity.get_component(self._memory_component_key).retrieve_recent(limit=20)
             prompt=("Определи эмоциональную реакцию только этого персонажа на его собственные "
                 "наблюдения и память. Не придумывай события или чужие мысли. Учитывай его характер, "
                 "вид и физическое состояние. Выражение — возможная манера, а не уже совершённое действие. "
                 "Верни только JSON: {\"experience\":\"I am feeling ...\", \"expression\":\"краткая "
                 "внешняя манера\", \"modalities\":{\"facial_expression\":\"...\",\"prosody\":\"...\","
-                "\"posture\":\"...\",\"gestures\":\"...\",\"other_cues\":\"...\"}}. "
+                "\"posture\":\"...\",\"gestures\":\"...\",\"other_cues\":\"...\"}, "
+                "\"working_memory\":\"краткая текущая личная ситуация, цели, гипотезы и неопределённости\", "
+                "\"self_perception\":\"как персонаж воспринимает себя сейчас\"}. "
                 "Если признак не установлен, укажи Not specified. "
                 "Персонаж: "+self._agent_name+"\nЛичная память:\n"+relevant+
                 "\nНаблюдения:\n"+observations+"\nПредыдущие эмоции:\n"+
-                "\n".join(self._emotion_history or []))
-            raw=self._model.sample_text(prompt,max_tokens=650,terminators=()).strip()
+                "\n".join(self._emotion_history or [])+"\nПредыдущая рабочая память:\n"+previous+
+                "\nНедавние личные воспоминания:\n"+"\n".join(recent))
+            raw=self._model.sample_text(prompt,max_tokens=1400,terminators=()).strip()
             if raw.startswith("\x60\x60\x60json"):raw=raw[7:].strip()
             if raw.endswith("\x60\x60\x60"):raw=raw[:-3].strip()
             try:result=json.loads(raw)
@@ -237,7 +244,28 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
             modes=result.get("modalities")
             if not isinstance(modes,dict):modes={}
             self._batched_expression=(expression,{k:modes[k] if isinstance(modes.get(k),str) else "Not specified" for k in keys})
+            self._batched_working=result.get("working_memory")
+            self._batched_self=result.get("self_perception")
             return experience
+
+    class BatchedWorkingMemory(PeriodicWorkingMemory):
+        def _make_pre_act_value(self):
+            experience=self.get_entity().get_component("EmotionalExperience")
+            experience.get_pre_act_value()
+            self._tick_counter+=1
+            value=experience._batched_working
+            if isinstance(value,str) and value.strip():
+                self._working_memory_narrative=value.strip()
+            return self._working_memory_narrative
+
+    class BatchedSelfPerception(question_of_recent_memories.SelfPerception):
+        def _make_pre_act_value(self):
+            experience=self.get_entity().get_component("EmotionalExperience")
+            experience.get_pre_act_value()
+            value=experience._batched_self
+            if isinstance(value,str) and value.strip():return value.strip()
+            # No invented self-image on malformed optional metadata.
+            return self.get_entity().get_component("WorkingMemory").get_pre_act_value()
 
     class BatchedExpression(emotions.EmotionalExpression):
         def _make_pre_act_value(self):
@@ -320,7 +348,7 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
                 extra={
                     "RelevantMemories":PerceivedCueMemories(
                         model=model,components=[observation_key],num_memories_to_retrieve=12),
-                    "WorkingMemory":PeriodicWorkingMemory(
+                    "WorkingMemory":(BatchedWorkingMemory if batched_emotions else PeriodicWorkingMemory)(
                         model=model,components=[observation_key,"RelevantMemories"],
                         num_memories_to_retrieve=20,update_interval_ticks=4),
                     "EmotionalExperience":(BatchedExperience if batched_emotions else emotions.EmotionalExperience)(
@@ -330,7 +358,7 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
                     # DailySelfPerception parses a fixed modern calendar.
                     # Use the original generic SelfPerception instead; the
                     # periodic working-memory narrative is the durable part.
-                    "SelfPerception":question_of_recent_memories.SelfPerception(
+                    "SelfPerception":(BatchedSelfPerception if batched_emotions else question_of_recent_memories.SelfPerception)(
                         model=model,components=["WorkingMemory"],num_memories_to_retrieve=10),
                 }
                 if physical_context:
