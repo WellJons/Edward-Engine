@@ -5,14 +5,14 @@ Only a committed SQL scene is eligible at the public entrypoint. This adapter
 does not advance SQL or claim a canonical source reimport.
 """
 from pathlib import Path
-from core.archive import ArchiveError, ArchiveOutbox
+from core.archive import ArchiveError, ArchiveOutbox, make_envelope
 from core.turns import digest
 from integrations.notion_stage import uuid_id, rich
 from integrations.notion_canon_reader import (
     NotionCanonReader, active_point_block, ACTIVE_POINT_PREFIX, _rich_text,
 )
 from integrations.notion_canon_publish import CanonSceneTransport, RELATIONS
-from integrations.postgres_archive import stage_envelope
+from integrations.postgres_archive import stage_envelope, pending_scene
 
 # Existing Notion schema; descriptive identity, powers, and lore are not
 # silently rewritten as side effects of a scene.
@@ -180,15 +180,51 @@ def finish_projection(transport,ident,envelope,*,point,updates):
             "updated_cards":len(changes),"canonical_ack_allowed":False}
 
 
-def publish_and_reconcile(conn,world,metadata,*,http,source,point,updates,outbox_dir):
+def attach_publication_plan(review,committed,metadata,updates):
+    """Attach the existing scene compiler's explicit changes before SQL commit.
+
+    The legacy SQL archive preserves additional review keys. This helper
+    adds no inference or new acceptance decision. The caller still owns
+    the existing review/commit transaction.
+    """
+    if not isinstance(review,dict) or "notion_projection" in review:
+        raise ArchiveError("Expected unmodified scene review")
+    if not isinstance(metadata,dict) or set(metadata)&set(committed):
+        raise ArchiveError("Metadata cannot override committed scene")
+    envelope=make_envelope(committed|metadata)
+    changes=card_plan(envelope,updates)
+    return review|{"notion_projection":{"envelope_hash":envelope["hash"],
+        "metadata":metadata,"updates":changes}}
+
+
+def committed_publication_plan(conn,world):
+    """Recover the exact saved scene plan, never infer missing changes."""
+    committed,review=pending_scene(conn,world,with_review=True)
+    plan=review.get("notion_projection") if isinstance(review,dict) else None
+    if not isinstance(plan,dict) or set(plan)!={"envelope_hash","metadata","updates"}:
+        raise ArchiveError("Committed scene has no saved Notion projection")
+    metadata=plan["metadata"]
+    if not isinstance(metadata,dict) or set(metadata)&set(committed):
+        raise ArchiveError("Invalid saved projection metadata")
+    envelope=make_envelope(committed|metadata)
+    if envelope["hash"]!=plan["envelope_hash"]:
+        raise ArchiveError("Saved projection belongs to a different scene")
+    return envelope,card_plan(envelope,plan["updates"])
+
+
+def publish_and_reconcile(conn,world,metadata=None,*,http,source,point,updates=None,outbox_dir):
     """Use only the original pending SQL receipt and stable reviewed metadata.
 
     A retry must reuse the same metadata and card plan. Store its fingerprint
     in the existing archive outbox directory before any Notion request.
     """
-    import sqlite3
-    envelope=stage_envelope(conn,world,metadata)
-    changes=card_plan(envelope,updates)
+    if metadata is None and updates is None:
+        envelope,changes=committed_publication_plan(conn,world)
+    elif metadata is not None and updates is not None:
+        envelope=stage_envelope(conn,world,metadata)
+        changes=card_plan(envelope,updates)
+    else:
+        raise ArchiveError("Supply both explicit review fields or use saved plan")
     folder=Path(outbox_dir).resolve()
     if folder.is_relative_to(Path(__file__).resolve().parents[1]):
         raise ArchiveError("Keep canonical outbox outside checkout")
