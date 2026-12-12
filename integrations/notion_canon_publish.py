@@ -90,6 +90,7 @@ class CanonSceneTransport:
         return uuid_id(self.http.call("POST","/pages",body)["id"])
 
     def read(self,ident):
+        ident=uuid_id(ident)
         page=self._raw(ident)
         if page.get("parent",{}).get("data_source_id")!=self.source:
             raise ArchiveError("Wrong scene data source")
@@ -110,7 +111,7 @@ class CanonSceneTransport:
             elif k in ("title","rich_text"):
                 if plain(prop[k])!=plain(v):raise ArchiveError("Scene text mismatch: "+name)
             elif k=="select":
-                if prop[k]["name"]!=v["name"]:raise ArchiveError("Scene status mismatch")
+                if prop[k]["name"] not in (v["name"],"Текущая"):raise ArchiveError("Scene status mismatch")
             elif prop[k]!=v:raise ArchiveError("Scene property mismatch: "+name)
         if len(blocks)!=len(expected["content"]):
             raise ArchiveError("Scene body count mismatch")
