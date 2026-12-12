@@ -52,11 +52,9 @@ def route_changed(world,origin,destination,is_open):
             trip.update(status="traveling",due=world.clock_minutes+trip["remaining"],remaining=None)
             _write(world,trip)
 
-def stage_departure(base,*,formation,faction,commander,source_id,source_hash,destination,
-                    provisions,reviewer,scope,factory=None):
-    """Move aggregate holdings into a private transit holder, not destination."""
-    from integrations.adventure_turn_review import model_profile
-    from scripts.native_session_rehearsal import snapshot,close,factory as fixture_factory
+def apply_departure(w,res,routes,*,formation,faction,commander,source_id,source_hash,destination,
+                    provisions,reviewer,scope,log=None):
+    """Reuse the original aggregate departure on an already live native fork."""
     from concordia.contrib.components.game_master.stock_flow_ledger import Recipe
     if (scope!="synthetic" or not all(_validate_id(x) for x in (formation,faction,destination))
         or not isinstance(commander,str) or not commander.strip()
@@ -66,9 +64,7 @@ def stage_departure(base,*,formation,faction,commander,source_id,source_hash,des
         or set(provisions)-set(_SUPPLIES)
         or any(type(v) is not int or not 1<=v<=10**9 for v in provisions.values())):
         raise ValueError("Explicit reviewed fictional formation departure required")
-    p,log=native_journal(base)
-    if model_profile(p)!={"mode":"fixture"}:
-        raise ValueError("Only fixture world forks are qualified")
+    if log is None:log=w.get_narrative_log()
     matches=[_entry(e) for e in log if e["id"]==source_id]
     if (len(matches)!=1 or digest(matches[0])!=source_hash
         or matches[0]["actor"]!=commander
@@ -76,53 +72,66 @@ def stage_departure(base,*,formation,faction,commander,source_id,source_hash,des
         raise ValueError("Exact reviewed commander consequence required")
     e=matches[0]
     origin=e["location_id"]
+    with w.lock:
+        facts=w.to_dict()["world_facts"]
+        asset="formation_"+formation
+        fac=w.story.factions.get(faction)
+        npc=w.get_npc(commander)
+        route=routes.routes.get((origin,destination))
+        from integrations.adventure_physical import deceased
+        suffix=digest({"source":source_id,"formation":formation})
+        used="edward.military.departure."+suffix
+        old=_read(w,formation)
+        if (e["tick"]!=w.tick or e["clock"]!=w.format_clock()
+            or route is None or not route.open or origin.startswith("edward_transit_")
+            or routes._target(origin,destination)!=destination
+            or fac is None or asset not in fac.assets or npc is None
+            or npc.location_id!=origin or npc.faction!=faction or deceased(w,commander)
+            or facts.get("edward.military.commander."+formation)!=commander
+            or facts.get("edward.military.formation."+formation)!=faction+":"+origin
+            or used in facts or (old and old["status"]!="arrived")):
+            raise ValueError("Established local command, unused order and open route required")
+        source="site:"+origin+":"+asset
+        target="site:"+destination+":"+asset
+        transit="formation-transit:"+formation
+        holdings=res.ledger.holdings(source)
+        if (not holdings or not holdings.get("personnel_fit")
+            or set(holdings)-set(_RESOURCES) or any(v<0 or int(v)!=v for v in holdings.values())
+            or res.ledger.holdings(target) or res.ledger.holdings(transit)
+            or any(holdings.get(k,0)<v for k,v in provisions.items())):
+            raise ValueError("Established aggregate roster and sufficient reviewed travel provisions required")
+        res.apply_resolved({"kind":"produce","holder":source,
+            "recipe":Recipe("reviewed_formation_travel",inputs=provisions,outputs={}),
+            "batches":1,"evidence":"formation-travel:"+suffix})
+        remaining={k:v-provisions.get(k,0) for k,v in holdings.items() if v-provisions.get(k,0)}
+        _move_all(res,source,transit,remaining,"formation-departure:"+suffix)
+        trip={"formation":formation,"faction":faction,"commander":commander,"source_id":source_id,
+            "source_hash":source_hash,"origin":origin,"destination":destination,
+            "started":w.clock_minutes,"due":w.clock_minutes+route.minutes,"remaining":None,
+            "status":"traveling","holdings":remaining,"provisions":copy.deepcopy(provisions),
+            "reviewer":reviewer}
+        w.set_world_fact("edward.military.formation."+formation,faction+":in_transit")
+        w.set_world_fact(used,digest(trip))
+        _write(w,trip)
+        w.append_narrative_entry(kind="military_travel_review",actor=formation,
+            text=json.dumps(trip,sort_keys=True,ensure_ascii=False),location_id=origin)
+    return trip
+
+
+def stage_departure(base,*,formation,faction,commander,source_id,source_hash,destination,
+                    provisions,reviewer,scope,factory=None):
+    """Move aggregate holdings into a private transit holder, not destination."""
+    from integrations.adventure_turn_review import model_profile
+    from scripts.native_session_rehearsal import snapshot,close,factory as fixture_factory
+    p,log=native_journal(base)
+    if scope!="synthetic" or model_profile(p)!={"mode":"fixture"}:
+        raise ValueError("Only fixture world forks are qualified")
     session=restore(copy.deepcopy(base),factory=factory or (lambda:fixture_factory([])),scope=scope)
     try:
         sim,res,routes,_,_=session
-        w=sim.ledger
-        with w.lock:
-            facts=w.to_dict()["world_facts"]
-            asset="formation_"+formation
-            fac=w.story.factions.get(faction)
-            npc=w.get_npc(commander)
-            route=routes.routes.get((origin,destination))
-            from integrations.adventure_physical import deceased
-            suffix=digest({"source":source_id,"formation":formation})
-            used="edward.military.departure."+suffix
-            old=_read(w,formation)
-            if (e["tick"]!=w.tick or e["clock"]!=w.format_clock()
-                or route is None or not route.open or origin.startswith("edward_transit_")
-                or routes._target(origin,destination)!=destination
-                or fac is None or asset not in fac.assets or npc is None
-                or npc.location_id!=origin or npc.faction!=faction or deceased(w,commander)
-                or facts.get("edward.military.commander."+formation)!=commander
-                or facts.get("edward.military.formation."+formation)!=faction+":"+origin
-                or used in facts or (old and old["status"]!="arrived")):
-                raise ValueError("Established local command, unused order and open route required")
-            source="site:"+origin+":"+asset
-            target="site:"+destination+":"+asset
-            transit="formation-transit:"+formation
-            holdings=res.ledger.holdings(source)
-            if (not holdings or not holdings.get("personnel_fit")
-                or set(holdings)-set(_RESOURCES) or any(v<0 or int(v)!=v for v in holdings.values())
-                or res.ledger.holdings(target) or res.ledger.holdings(transit)
-                or any(holdings.get(k,0)<v for k,v in provisions.items())):
-                raise ValueError("Established aggregate roster and sufficient reviewed travel provisions required")
-            res.apply_resolved({"kind":"produce","holder":source,
-                "recipe":Recipe("reviewed_formation_travel",inputs=provisions,outputs={}),
-                "batches":1,"evidence":"formation-travel:"+suffix})
-            remaining={k:v-provisions.get(k,0) for k,v in holdings.items() if v-provisions.get(k,0)}
-            _move_all(res,source,transit,remaining,"formation-departure:"+suffix)
-            trip={"formation":formation,"faction":faction,"commander":commander,"source_id":source_id,
-                "source_hash":source_hash,"origin":origin,"destination":destination,
-                "started":w.clock_minutes,"due":w.clock_minutes+route.minutes,"remaining":None,
-                "status":"traveling","holdings":remaining,"provisions":copy.deepcopy(provisions),
-                "reviewer":reviewer}
-            w.set_world_fact("edward.military.formation."+formation,faction+":in_transit")
-            w.set_world_fact(used,digest(trip))
-            _write(w,trip)
-            w.append_narrative_entry(kind="military_travel_review",actor=formation,
-                text=json.dumps(trip,sort_keys=True,ensure_ascii=False),location_id=origin)
+        trip=apply_departure(sim.ledger,res,routes,formation=formation,faction=faction,
+            commander=commander,source_id=source_id,source_hash=source_hash,destination=destination,
+            provisions=provisions,reviewer=reviewer,scope=scope,log=log)
         return _seal({"scope":scope,"base":base["sha256"],"world":snapshot(session),
             "trip":trip,"status":"candidate_needs_director_review","publication_allowed":False})
     finally:
