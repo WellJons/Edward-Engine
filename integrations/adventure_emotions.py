@@ -64,6 +64,31 @@ def relevant_developments(memory, cues, *, limit=4):
     return selected[:limit]
 
 
+def select_turning_points(memory,observation_tag,associative,*,limit=3):
+    """Retain a cue-relevant older personal turning point within the same budget.
+
+    The caller has already retrieved associative candidates from the native
+    bank. Reuse those results rather than perform another retrieval or
+    model call. Reserve one early anchor and one recent anchor when possible.
+    """
+    prefix=observation_tag+SALIENT_TAG+" "
+    retained=list(dict.fromkeys(memory.scan(lambda m:m.startswith(prefix))))
+    if not retained:return []
+    selected=[]
+    available=set(retained)
+    def add(item):
+        if item not in selected and len(selected)<limit:selected.append(item)
+    # A recent change should not vanish simply because an old scene matched.
+    add(retained[-1])
+    for item in associative:
+        if item in available and item not in selected:
+            add(item)
+            break
+    add(retained[0])
+    for item in reversed(retained):add(item)
+    return selected
+
+
 SALIENT_KINDS=("extraordinary","danger","loss","revelation","relationship")
 
 def queue_reviewed_turning_point(sim,*,event_id,source_hash,viewer,kind,evidence,scope):
@@ -188,8 +213,7 @@ def make_emotional_adventure(*, model, player_act_component, bible, scope,
             # even if the latest cue has weak lexical/vector similarity.
             # Reserve at most three personal observations; do not read the
             # global journal or other actors' memories during inference.
-            marked=list(dict.fromkeys(memory.scan(
-                lambda m:m.startswith(tag+SALIENT_TAG+" "))))[-3:]
+            marked=select_turning_points(memory,tag,result,limit=3)
             stable=memory.scan(lambda m:m.startswith("Own temperament and voice: "))
             development=relevant_developments(memory,cues,limit=4)
             ordinary=[m for m in result if m not in marked and m not in stable
