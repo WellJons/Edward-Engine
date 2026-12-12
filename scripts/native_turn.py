@@ -373,7 +373,6 @@ def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None,arc
         # Local salient/addressed work retains priority. Background activity
         # can win only through the existing native HOT/WARM ordering.
         # With no local encounter, this publication path remains blocked.
-        cast_boundary=max((e["id"] for e in w.get_narrative_log()),default=0)
         complete_remote_story_step(session,base_world=old["world"],profile=p)
         from integrations.adventure_turn_review import next_local_initiative
         from integrations.adventure_military import prepare_selected_commander
@@ -385,8 +384,6 @@ def propose_astra_world(*,base,astra_bridge,astra_request,style_profile=None,arc
         else:
             advance_world_step(sim,actor=actor,story_initiative=True,scope="synthetic")
         complete_npc_exchange(sim,actor=actor,previous_addresses=before_addresses,after_id=last_id)
-        from integrations.adventure_native_cast_requests import complete_new_cast
-        complete_new_cast(sim,model=model,after_id=cast_boundary,scope="synthetic")
         from integrations.adventure_formation_travel import complete_due_offscreen_arrival
         complete_due_offscreen_arrival(session)
         world=snapshot(session)
