@@ -18,7 +18,8 @@ def requested_destination(text):
 def choices(base):
     if base is None:return []
     w=base["packet"]["world"]["packet"]
-    if model_profile(w)["mode"]!="astra_shared_synthetic":return []
+    from integrations.adventure_story_combat import pending_counter
+    if model_profile(w)["mode"]!="astra_shared_synthetic" or pending_counter(w):return []
     native=_native_ledger(w)
     origin=native["player_location_id"]
     node=native["locations"].get(origin)
