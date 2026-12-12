@@ -201,7 +201,29 @@ class NativeReviewedWorldPreludeTests(unittest.TestCase):
                 "care_spent":{"food":2,"medicine":2},"supply_asset":depot,
                 "replenished":{"food":2,"medicine":2,"equipment":1},"morale":"rallying"}
             self.assertFalse(readiness_available(fw,recovery,actor="Oren",location=loc))
+            from integrations.adventure_military import authored_report_receipt
+            report_key="edward.offscreen.diagnostic_clash_report"
+            fw.set_world_fact(report_key,"pending")
+            report={"formation":"river_guard","battle":"diagnostic_clash",
+                "sender":"integration-test-session-s","recipient":"integration-test-session-r"}
+            self.assertIsNotNone(authored_report_receipt(fw,report,actor="Oren",location=loc))
+            self.assertIsNone(authored_report_receipt(fw,report|{"formation":"watch_patrol"},actor="Oren",location=loc))
+            send=Storylet(id="diagnostic_clash_report",trigger="warm",once=True,
+                tags=["edward-offscreen","edward-report"],beat="Send your own historical battle account.",
+                preconditions=[{"npc_present":"Oren"},{"location_is":loc},{"fact_is":[key,"resolved"]},{"fact_is":[report_key,"pending"]}],
+                effects=[{"set_fact":[report_key,"sent"]},{"edward_report":report}])
+            fw.story.storylets[send.id]=send
+            model.choice="EXECUTE diagnostic_clash_report"
+            advance_world_step(fresh[0],actor="Oren",scope="synthetic")
+            self.assertEqual("sent",fw.to_dict()["world_facts"][report_key])
+            self.assertIsNone(authored_report_receipt(fw,report,actor="Oren",location=loc))
+            self.assertNotIn("historical_formation_report",fresh[3].received(report["recipient"]))
             advance_world_step(fresh[0],minutes=60,scope="synthetic")
+            delivered=fresh[3].received(report["recipient"])
+            self.assertIn("historical_formation_report",delivered)
+            self.assertIn("river_guard",delivered)
+            self.assertIn("strained",delivered)
+            self.assertNotIn("watch_patrol",delivered)
             self.assertTrue(readiness_available(fw,recovery,actor="Oren",location=loc))
             recover=Storylet(id="diagnostic_clash_recover",trigger="warm",once=True,
                 tags=["edward-offscreen","edward-readiness"],beat="Use the local supplies and completed treatment to recover the formation.",
