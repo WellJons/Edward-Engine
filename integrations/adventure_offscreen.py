@@ -52,15 +52,16 @@ def _fact_transitions(beat,location):
     changed=set()
     transfers=0
     political=0
-    battles=0
+    military=0
     for effect in beat.effects:
         if not isinstance(effect,Mapping) or len(effect)!=1:
             return False
-        if "edward_battle" in effect:
-            from integrations.adventure_military import battle_shape
-            battles+=1
-            if (battles>1 or beat.trigger!="warm" or "edward-battle" not in beat.tags
-                or not battle_shape(effect["edward_battle"])):
+        if "edward_battle" in effect or "edward_readiness" in effect:
+            from integrations.adventure_military import battle_shape,readiness_shape
+            military+=1
+            key=next(iter(effect))
+            tag,shape=("edward-battle",battle_shape) if key=="edward_battle" else ("edward-readiness",readiness_shape)
+            if military>1 or beat.trigger!="warm" or tag not in beat.tags or not shape(effect[key]):
                 return False
             continue
         if "edward_transfer" in effect or "edward_ship" in effect:
@@ -92,7 +93,7 @@ def _fact_transitions(beat,location):
         if pair[0].startswith("edward.offscreen.willing.") and not _claim_shape(beat,pair,location):
             return False
         changed.add(pair[0])
-    return bool(changed) and not (political and transfers) and not (battles and (political or transfers))
+    return bool(changed) and not (political and transfers) and not (military and (political or transfers))
 
 
 def _mandate_key(faction,asset):
@@ -447,6 +448,17 @@ def stock_condition(world,key,value,location):
         return quantity>=value[2] if key=='stock_at_least' else quantity<value[2]
 
 
+def _military_available(world,beat,*,actor,location):
+    for effect in beat.effects:
+        if "edward_battle" in effect:
+            from integrations.adventure_military import battle_available
+            return battle_available(world,effect["edward_battle"],actor=actor,location=location)
+        if "edward_readiness" in effect:
+            from integrations.adventure_military import readiness_available
+            return readiness_available(world,effect["edward_readiness"],actor=actor,location=location)
+    return True
+
+
 def choose(director,npc):
     from examples.adventure.story_director import WarmMove
     world=director._ledger
@@ -460,11 +472,8 @@ def choose(director,npc):
             if not _allowed(beat,current):
                 continue
             plan=_political_plan(world,beat,current.name,current.location_id)
-            battle=next((e["edward_battle"] for e in beat.effects if "edward_battle" in e),None)
-            if battle is not None:
-                from integrations.adventure_military import battle_available
-                if not battle_available(world,battle,actor=current.name,location=current.location_id):
-                    continue
+            if not _military_available(world,beat,actor=current.name,location=current.location_id):
+                continue
             if plan is not False:
                 pool.append(beat)
                 plans[beat.id]=plan
@@ -554,9 +563,8 @@ def _commit(director,beat,*,source,location,kind):
     if political is False:
         return ""
     battle=next((e["edward_battle"] for e in beat.effects if "edward_battle" in e),None)
-    if battle is not None:
-        from integrations.adventure_military import battle_available
-        if not battle_available(world,battle,actor=source,location=location):return ""
+    readiness=next((e["edward_readiness"] for e in beat.effects if "edward_readiness" in e),None)
+    if not _military_available(world,beat,actor=source,location=location):return ""
     receipt=None
     shipment=None
     ships=[e["edward_ship"] for e in beat.effects if "edward_ship" in e]
@@ -607,11 +615,15 @@ def _commit(director,beat,*,source,location,kind):
     if political is not None:
         data["political"]=political
     if battle is not None:data["military"]=battle
+    if readiness is not None:data["military_readiness"]=readiness
     result=json.dumps(data,ensure_ascii=False,sort_keys=True)
     entry=world.append_narrative_entry(kind=kind,actor=source,location_id=location,text=result)
     if battle is not None:
         from integrations.adventure_military import apply_authored_battle
         apply_authored_battle(world,battle,source=entry,beat_id=beat.id)
+    elif readiness is not None:
+        from integrations.adventure_military import apply_authored_readiness
+        apply_authored_readiness(world,readiness,source=entry,beat_id=beat.id)
     return result
 
 
