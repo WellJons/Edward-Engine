@@ -52,9 +52,17 @@ def _fact_transitions(beat,location):
     changed=set()
     transfers=0
     political=0
+    battles=0
     for effect in beat.effects:
         if not isinstance(effect,Mapping) or len(effect)!=1:
             return False
+        if "edward_battle" in effect:
+            from integrations.adventure_military import battle_shape
+            battles+=1
+            if (battles>1 or beat.trigger!="warm" or "edward-battle" not in beat.tags
+                or not battle_shape(effect["edward_battle"])):
+                return False
+            continue
         if "edward_transfer" in effect or "edward_ship" in effect:
             transfers+=1
             if transfers>1:
@@ -84,7 +92,7 @@ def _fact_transitions(beat,location):
         if pair[0].startswith("edward.offscreen.willing.") and not _claim_shape(beat,pair,location):
             return False
         changed.add(pair[0])
-    return bool(changed) and not (political and transfers)
+    return bool(changed) and not (political and transfers) and not (battles and (political or transfers))
 
 
 def _mandate_key(faction,asset):
@@ -452,6 +460,11 @@ def choose(director,npc):
             if not _allowed(beat,current):
                 continue
             plan=_political_plan(world,beat,current.name,current.location_id)
+            battle=next((e["edward_battle"] for e in beat.effects if "edward_battle" in e),None)
+            if battle is not None:
+                from integrations.adventure_military import battle_available
+                if not battle_available(world,battle,actor=current.name,location=current.location_id):
+                    continue
             if plan is not False:
                 pool.append(beat)
                 plans[beat.id]=plan
@@ -540,6 +553,10 @@ def _commit(director,beat,*,source,location,kind):
     political=_political_plan(world,beat,source,location)
     if political is False:
         return ""
+    battle=next((e["edward_battle"] for e in beat.effects if "edward_battle" in e),None)
+    if battle is not None:
+        from integrations.adventure_military import battle_available
+        if not battle_available(world,battle,actor=source,location=location):return ""
     receipt=None
     shipment=None
     ships=[e["edward_ship"] for e in beat.effects if "edward_ship" in e]
@@ -589,8 +606,12 @@ def _commit(director,beat,*,source,location,kind):
         data["shipment"]=shipment
     if political is not None:
         data["political"]=political
+    if battle is not None:data["military"]=battle
     result=json.dumps(data,ensure_ascii=False,sort_keys=True)
-    world.append_narrative_entry(kind=kind,actor=source,location_id=location,text=result)
+    entry=world.append_narrative_entry(kind=kind,actor=source,location_id=location,text=result)
+    if battle is not None:
+        from integrations.adventure_military import apply_authored_battle
+        apply_authored_battle(world,battle,source=entry,beat_id=beat.id)
     return result
 
 
