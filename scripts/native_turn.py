@@ -132,8 +132,9 @@ def complete_local_response(sim):
         return False
     addressed=[r for r in candidates if getattr(r,"directly_addressed",False)]
     inbox=getattr(sim,"_edward_reviewed_observations",None)
-    if inbox is not None:
-        explicit=restored_addressed_actor(action["text"],inbox.policy["review"]["packet"]["actors"],
+    policy=getattr(inbox,"policy",None)
+    if isinstance(policy,dict) and isinstance(action.get("text"),str):
+        explicit=restored_addressed_actor(action["text"],policy["review"]["packet"]["actors"],
             {r.name for r in candidates})
         if explicit:addressed=[r for r in candidates if r.name==explicit]
     if answered and not addressed:
