@@ -230,6 +230,9 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
                 from integrations.adventure_story_combat import counter_opportunity
                 complete_combat_witness_response(sim,training)
                 counter_opportunity(session,action,training)
+            if story_context_version>=2:
+                from integrations.adventure_formation_travel import complete_due_offscreen_arrival
+                complete_due_offscreen_arrival(session)
         world=snapshot(session)
         if model_name is not None and installed_profile(model_name,embedding_model)!=profile:
             raise ValueError("Local model artifacts changed during speculative turn")
@@ -334,6 +337,8 @@ def propose_astra_world(*,base,astra_bridge,astra_request):
             advance_world_step(sim,actor=actor,military_initiative=True,scope="synthetic")
         else:
             advance_world_step(sim,local_initiative=True,story_initiative=True,scope="synthetic")
+        from integrations.adventure_formation_travel import complete_due_offscreen_arrival
+        complete_due_offscreen_arrival(session)
         world=snapshot(session)
         world["packet"]["diagnostic_model_mode"]=p["mode"]
         world["packet"]["diagnostic_model_profile"]=p
