@@ -547,3 +547,13 @@ class AstraNativeTests(unittest.TestCase):
         self.assertNotIn("2-4 complete vivid sentences",result)
         self.assertIn("Keep actual physical outcome.",result)
         self.assertIn("250–500",RESTORED_SCENE_DIRECTION)
+
+
+    def test_director_can_yield_or_select_available_actor(self):
+        from scripts.native_turn import choose_scene_actor
+        candidates={"Tarin","Mera"}
+        self.assertEqual(choose_scene_actor({"next_actor":"Mera"},candidates),(True,"Mera"))
+        self.assertEqual(choose_scene_actor({"next_actor":None},candidates),(True,None))
+        self.assertEqual(choose_scene_actor({"next_actor":"absent"},candidates),(False,None))
+        self.assertEqual(choose_scene_actor({},candidates),(False,None))
+        self.assertEqual(choose_scene_actor({"next_actor":[]},candidates),(False,None))
