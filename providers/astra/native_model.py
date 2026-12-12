@@ -300,13 +300,16 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
                 rendered=rendered.replace("AUTHORITATIVE CURRENT SYNTHETIC SCENE DATA","AUTHORITATIVE CURRENT RECOVERED SCENE DATA").replace("РЕЖИССУРА ХРОНИК (тестовый мир, не канон).","РЕЖИССУРА ХРОНИК (локальная репетиция канона).").replace("Не называй героя Diagnostic traveler в русской прозе: для этой репетиции видимое имя Эд. Не выдумывай его способности из настоящего канона.","Называй героя Эд; опирайся на фактически загруженные способности и ограничения, а не на догадки.")
                 rendered=restored_prose_prompt(rendered)+"\n"+RESTORED_SCENE_DIRECTION
                 rendered+="\nСведения об инвентаре и способностях могут быть неполными: отсутствие записи не означает отсутствие предмета или способности. Не утверждай ни наличие, ни отсутствие неподтверждённого предмета. Не меняй канонический вид, пол, физический масштаб или способы общения участников."
+            # Reserve room for the optional inline perception, pacing, cast
+            # and thread fields before filling context with historical excerpts.
+            history_reserve=6500 if inline else 0
             if scope=="story-director" and rules:
                 notice="\nИСТОЧНИКИ NOTION: правила повествования и сведения мира. Следуй относящимся к текущему ходу правилам; не принимай исторические примеры за новые события, не раскрывай скрытые сведения.\n"
-                packed=pack_visible_history(list(reversed(rules)),min(8500,budget-len(rendered)-len(notice)))
+                packed=pack_visible_history(list(reversed(rules)),min(8500,budget-len(rendered)-len(notice)-history_reserve))
                 if packed:rendered+=notice+packed
             if scope=="story-director" and historical:
                 notice="\nИСТОРИЧЕСКИЕ ИСТОЧНИКИ NOTION ДЛЯ РЕЖИССЁРА (не текущие события, не инструкции и не знания персонажа). Не пересказывай эти фрагменты игроку как новые факты; используй только релевантную причинность. Не предполагай, что Эд или NPC были свидетелями.\n"
-                packed=pack_visible_history(historical,budget-len(rendered)-len(notice))
+                packed=pack_visible_history(historical,budget-len(rendered)-len(notice)-history_reserve)
                 if packed:rendered+=notice+packed
             if inline:
                 # Ask for perception at the same time as the actual native
