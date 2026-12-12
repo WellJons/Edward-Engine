@@ -557,3 +557,16 @@ class AstraNativeTests(unittest.TestCase):
         self.assertEqual(choose_scene_actor({"next_actor":"absent"},candidates),(False,None))
         self.assertEqual(choose_scene_actor({},candidates),(False,None))
         self.assertEqual(choose_scene_actor({"next_actor":[]},candidates),(False,None))
+
+
+    def test_restored_director_is_not_forced_to_create_puzzle_obstacles(self):
+        from providers.astra.native_model import restored_prose_prompt
+        prompt=("Do NOT grant automatic or effortless success to risky, implausible, or confrontational actions—impose realistic friction, partial failure, tangible costs, suspicion, or NPC pushback. "
+            "Whenever the player inspects a sub-area, stair, grate, or container without taking an item into inventory, add at least one concrete operable mechanism or grabbable evidence prop to `\"add_affordances\"`, and never repeat prior scene descriptions verbatim. "
+            "Never speak or decide actions on behalf of the player.")
+        result=restored_prose_prompt(prompt)
+        self.assertIn("Easy actions can succeed directly.",result)
+        self.assertIn("ordinary inspection may reveal nothing new",result)
+        self.assertNotIn("impose realistic friction",result)
+        self.assertNotIn("add at least one concrete operable mechanism",result)
+        self.assertIn("Never speak or decide actions on behalf of the player.",result)
