@@ -108,6 +108,66 @@ class NativeReviewedWorldPreludeTests(unittest.TestCase):
             if reopened is not None:close(reopened)
             close(session)
 
+    def test_offscreen_battle_accounts_for_both_sides_after_native_choice(self):
+        import json
+        from examples.adventure.story_state import Storylet
+        from examples.adventure.world_ledger import NpcTier
+        from examples.adventure.runner import RichLocalMockModel
+        from scripts.native_session_rehearsal import initial,factory,snapshot,close
+        from integrations.adventure_checkpoint import restore
+        from integrations.adventure_turn_review import advance_world_step,stage_autonomous
+        class ChoiceModel(RichLocalMockModel):
+            choice="DEFER NOW"
+            def sample_text(self,prompt,**kwargs):
+                if "Available local opportunities:" in prompt and "diagnostic_clash" in prompt:
+                    return self.choice
+                return super().sample_text(prompt,**kwargs)
+        model=ChoiceModel();session=initial([],model=model);fresh=None
+        try:
+            sim,res,routes,_,_=session;w=sim.ledger
+            routes.set_open("watch_house","storehouse",False)
+            sim.roster.rehydrate_from_cold("Oren",target_tier=NpcTier.WARM)
+            loc=w.get_npc("Oren").location_id
+            key="edward.offscreen.diagnostic_clash"
+            w.set_world_fact(key,"unresolved")
+            sides=[{"formation":"river_guard","faction":"ferrymen","losses":{"wounded":3},"spent":{"equipment":2}},
+                   {"formation":"watch_patrol","faction":"watch","losses":{"wounded":5},"spent":{"equipment":4}}]
+            for side in sides:
+                name,fac=side["formation"],side["faction"]
+                asset="formation_"+name
+                w.story.factions[fac].assets.append(asset)
+                w.set_world_fact("edward.military.formation."+name,fac+":"+loc)
+                holder="site:"+loc+":"+asset
+                res.ledger.deposit(holder,"personnel_fit",20)
+                res.ledger.deposit(holder,"equipment",10)
+            w.set_world_fact("edward.military.commander.river_guard","Oren")
+            beat=Storylet(id="diagnostic_clash",trigger="warm",once=True,
+                tags=["edward-offscreen","edward-battle"],beat="Choose whether to commit the established local clash.",
+                preconditions=[{"npc_present":"Oren"},{"location_is":loc},{"fact_is":[key,"unresolved"]}],
+                effects=[{"set_fact":[key,"resolved"]},{"edward_battle":sides}])
+            w.story.storylets[beat.id]=beat
+            advance_world_step(sim,actor="Oren",scope="synthetic")
+            self.assertEqual("unresolved",w.to_dict()["world_facts"][key])
+            base=snapshot(session);model.choice="EXECUTE diagnostic_clash"
+            advance_world_step(sim,actor="Oren",scope="synthetic")
+            saved=snapshot(session)
+            self.assertEqual([],stage_autonomous(saved,base=base,scope="synthetic")["packet"]["entries"])
+            self.assertEqual("resolved",w.to_dict()["world_facts"][key])
+            self.assertEqual(0,sim.player_steps_completed)
+            self.assertEqual(2,len([e for e in w.get_narrative_log() if e["kind"]=="military_review"]))
+            fresh=restore(copy.deepcopy(saved),factory=lambda:factory([],model=model),scope="synthetic")
+            for side in sides:
+                holder="site:"+loc+":formation_"+side["formation"]
+                stock=fresh[1].ledger
+                self.assertEqual(20-side["losses"]["wounded"],stock.stock(holder,"personnel_fit"))
+                self.assertEqual(side["losses"]["wounded"],stock.stock(holder,"personnel_wounded"))
+                self.assertEqual(10-side["spent"]["equipment"],stock.stock(holder,"equipment"))
+            self.assertTrue(fresh[1].ledger.is_conserved())
+            self.assertNotIn("diagnostic_clash",str(fresh[0].ledger.get_rumors()))
+        finally:
+            if fresh:close(fresh)
+            close(session)
+
     def test_real_warm_npc_world_step_precedes_next_explicit_human_turn(self):
         from examples.adventure.world_ledger import NpcTier
         from scripts.native_session_rehearsal import initial,factory,snapshot,close
