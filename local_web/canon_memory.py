@@ -418,3 +418,108 @@ def recall_related(data,reader,query,*,limit=6,max_new=8):
     return {**result,"fetched_count":len(selected),"added_count":len(added),
             "skipped_nonhistorical_count":skipped,
             "search_scope":"cached_and_bounded_related_scenes"}
+
+
+def _archive_path(data):
+    return _path(data).with_name("notion-history-index.json")
+
+
+def _archive_read(data):
+    path=_archive_path(data)
+    if not path.exists():return None
+    with path.open("rb") as stream:raw=stream.read(MAX_BYTES+1)
+    if len(raw)>MAX_BYTES:raise ArchiveError("History index cache exceeds budget")
+    saved=json.loads(raw)
+    if not isinstance(saved,dict) or set(saved)!={"packet","hash"} or saved["hash"]!=digest(saved["packet"]):
+        raise ArchiveError("Changed historical index")
+    return saved["packet"]
+
+
+def _archive_save(data,packet):
+    path=_archive_path(data)
+    raw=canonical_json({"packet":packet,"hash":digest(packet)}).encode("utf-8")
+    if len(raw)>MAX_BYTES:raise ArchiveError("History index cache exceeds budget")
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix=".notion-history-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"wb") as stream:
+            stream.write(raw);stream.flush();os.fsync(stream.fileno())
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+
+
+def recall_archive(data,reader,query,*,limit=6,max_new=8,refresh_index=False):
+    """Search the entire earlier scene metadata index, then read relevant bodies.
+
+    Current cast is not a restriction: absent characters and old arcs can
+    be recalled. The index is cached per scene; unchanged historical bodies
+    survive refreshes of the current canon. This is private source retrieval,
+    not knowledge attribution or exhaustive search of unread prose.
+    """
+    import re
+    if not isinstance(query,str) or not query.strip() or len(query)>2000:
+        raise ValueError("Invalid archive query")
+    if type(limit) is not int or not 1<=limit<=16 or type(max_new) is not int or not 0<=max_new<=16:
+        raise ValueError("Invalid archive lookup budget")
+    memory=load(data)
+    current=memory["packet"]["story"]["packet"]["current_scene"]
+    stop=_scene_order(current)
+    if stop is None:raise ArchiveError("Current scene has no numeric order")
+    anchor={"id":current["id"],"hash":current["source_hash"],"before":stop}
+    prior=_archive_read(data)
+    if prior and prior.get("anchor")==anchor and not refresh_index:
+        index=prior["index"]
+    else:
+        index=reader.history_index(current["id"],stop)
+    if index["before"]!=stop:raise ArchiveError("Archive index boundary mismatch")
+    rows={r["id"]:r for r in index["records"]}
+    if len(rows)!=len(index["records"]) or any(not 0<=r["order"]<stop for r in rows.values()):
+        raise ArchiveError("Invalid historical index entries")
+    cached={}
+    candidates=list((prior or {}).get("pages",[])) if prior and prior["index"]["source"]==index["source"] else []
+    candidates.extend(p for p in validate(memory) if p["id"] in rows)
+    def usable(page):
+        row=rows.get(page["id"])
+        return (row is not None and row["version"]==page.get("last_edited_time")
+            and row["order"]==_scene_order(page) and page["properties"].get("Статус")=="Канон"
+            and page["source_hash"]==digest({k:v for k,v in page.items() if k!="source_hash"}))
+    for page in candidates:
+        if usable(page):cached[page["id"]]=page
+    def tokens(text):
+        return {w[:5] for w in re.findall(r"[^\W\d_]+",text.casefold().replace("ё","е")) if len(w)>=4}
+    terms=tokens(query)
+    def score(row):
+        fields=row["fields"]
+        return (3*len(terms & tokens(fields.get("Сцена",""))) +
+            len(terms & tokens(" ".join(fields.values()))))
+    ranked=sorted((r for r in rows.values() if score(r)),key=lambda r:(-score(r),-r["order"],r["id"]))
+    fetched=0
+    for row in ranked:
+        if fetched>=max_new:break
+        if row["id"] in cached:continue
+        page=reader.read_page(row["id"])
+        if not usable(page):
+            raise ArchiveError("Historical scene changed during retrieval; refresh index")
+        cached[page["id"]]=page;fetched+=1
+    # Match body text, not just titles or metadata. Include a relevant scene
+    # even when its exact prose uses an inflected or synonymous expression.
+    sources=[{"id":p["id"],"rank":i+1,"hash":p["source_hash"],
+        "body":json.dumps(p,ensure_ascii=False,sort_keys=True,indent=2,allow_nan=False)}
+        for i,p in enumerate(sorted(cached.values(),key=lambda p:(-score(rows[p["id"]]),-rows[p["id"]]["order"])))]
+    chunks=split_sources(sources,max_chars=2400)
+    verify_coverage(sources,chunks)
+    matches=retrieve(chunks,query,limit=limit)
+    if not matches and terms:
+        matches=sorted((c for c in chunks if terms & tokens(c["text"])),
+            key=lambda c:(-len(terms & tokens(c["text"])),c["rank"],c["start"]))[:limit]
+    # Keep only verified historical pages; cap the disk footprint without
+    # mutating Notion or the separate current-scene cache.
+    saved={"anchor":anchor,"index":index,"pages":list(cached.values())}
+    while saved["pages"] and len(canonical_json(saved).encode("utf-8"))>MAX_BYTES-1024:
+        saved["pages"].pop(0)
+    _archive_save(data,saved)
+    return {"scope":"private_director","model_export_allowed":False,
+        "search_scope":"all_earlier_scene_metadata_and_cached_bodies",
+        "indexed_scene_count":len(rows),"cached_body_count":len(saved["pages"]),
+        "fetched_count":fetched,"excerpts":matches}
