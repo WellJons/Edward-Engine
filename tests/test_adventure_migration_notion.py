@@ -31,6 +31,7 @@ class NotionNativeAssemblyTests(unittest.TestCase):
             self.assertNotIn("Fixture traits n1",npc.traits)
             self.assertNotIn("Stale Notion location",npc.traits)
             self.assertNotIn("Stale Notion status",npc.traits)
+            self.assertNotIn("Stale Notion condition",npc.traits)
             self.assertEqual(npc.location_id,seed["location"])
             self.assertTrue(any("Notion emotional memory" in m for m in npc.formative_memories))
             self.assertEqual(world.clock_minutes,0)
