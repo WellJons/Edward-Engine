@@ -540,11 +540,30 @@ def recall_for_scene(data,reader,*,source_id,source_scene,player_input,events):
         raise ArchiveError("Private Notion cache is not at the prepared scene boundary")
     # Keep the player's words first. Only the exact visible reports supplied
     # by the prepared scene are eligible as additional search cues.
+    story=memory["packet"]["story"]["packet"]
     reports=[e.get("report","") for e in events if isinstance(e,dict)]
-    cues=[player_input[:1200],*[r[:240] for r in reports if isinstance(r,str) and r.strip()]]
+    cues=[player_input[:1000],*[r[:160] for r in reports if isinstance(r,str) and r.strip()][:4]]
+    # A short reply ("Да", silence, a gesture) still needs context. The
+    # current cast and threads are director-side search cues, never player
+    # knowledge or additional facts in the scene.
+    cues.append(" ".join(p["title"] for p in [*story["participants"],*story["threads"]])[:300])
     query="\n".join(cues)[:2000]
-    archive=recall_archive(data,reader,query,limit=8,max_new=4)
-    return {"scope":"private_director","model_export_allowed":False,
+    from core.archive import ArchivePending
+    status="ready"
+    try:
+        archive=recall_archive(data,reader,query,limit=8,max_new=4)
+    except (ArchivePending,TimeoutError):
+        # Optional historical recall should not block an already prepared
+        # scene on temporary network failure. Only use the exact same anchor.
+        saved=_archive_read(data)
+        anchor={"id":current["id"],"hash":current["source_hash"],"before":source_scene}
+        if saved and saved.get("anchor")==anchor:
+            archive=recall_archive(data,reader,query,limit=8,max_new=0)
+            status="cached_offline"
+        else:
+            archive={"indexed_scene_count":0,"cached_body_count":0,"fetched_count":0,"excerpts":[]}
+            status="temporarily_unavailable"
+    return {"scope":"private_director","model_export_allowed":False,"status":status,
         "boundary":{"id":current["id"],"order":source_scene,"source_hash":current["source_hash"]},
         "query_hash":digest(query),"indexed_scene_count":archive["indexed_scene_count"],
         "cached_body_count":archive["cached_body_count"],"fetched_count":archive["fetched_count"],
