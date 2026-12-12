@@ -117,6 +117,12 @@ class ArchiveOutbox:
     def deliver(self,envelope,transport):
         if getattr(transport,'staging_only',False) is not True:
             raise ArchiveError('Canonical archive transport not enabled')
+        return self._deliver(envelope,transport)
+
+    def _deliver(self,envelope,transport):
+        # Shared idempotent delivery mechanics; the public staging API still
+        # refuses canonical transports. Canonical scene publication uses a
+        # distinct outbox and a committed SQL receipt, never this staging API.
         key=self.enqueue(envelope)
         status=self.state(key)
         # Re-read even on verified replay: external edits must be detected.
