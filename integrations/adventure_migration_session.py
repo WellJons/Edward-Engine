@@ -409,6 +409,7 @@ def _bind_astra_context(sim,model,plan,policy,profiles,memory):
         # Retrieved scene history belongs to the director, not the NPC's
         # private acting prompt. Keep source identity and original excerpt.
         result["director_historical_evidence"]=getattr(sim,"_edward_director_history",[])
+        result["director_source_rules"]=getattr(sim,"_edward_director_rules",[])
         if not sim._edward_inventory_complete and "player_inventory" in result:
             result["confirmed_inventory_items"]=result.pop("player_inventory")
         result["recovered_scene"]={"source_scene":p["boundary"]["source_scene"],
