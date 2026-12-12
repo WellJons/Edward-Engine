@@ -518,3 +518,8 @@ Follow-up review of the fair agenda rotation found that long-distance native jou
 ## 12.12.2026 — urgent journey regression test aligned
 
 The full engine suite exposed one stale assertion from the initial agenda rotation commit: its urgent-order fixture omitted the remaining-minute field and therefore represented a distant journey under the corrected policy. Updated the fixture to mark the journey as 30 minutes away; the separate regression verifies a 180-minute journey rotates in the travel lane. No production code change. CI rerun pending.
+
+
+## 12.12.2026 — remote NPC agency under a crowded local scene
+
+The existing native initiative already ranked ordinary local/remote actors fairly, but multiple simultaneously salient HOT locals could fill all three initiative slots and indefinitely delay every WARM remote citizen. Preserve the first slot for the most recently/strongly salient local actor, reserve the second for the least-recently-active eligible remote actor when available, then fill remaining slots by native last_active_tick. No virtual cooldown, extra scheduler, or NPC action selection is introduced; original StoryDirector still chooses the actual action. Added regression with three salient local NPCs and two remote actors. CI pending.

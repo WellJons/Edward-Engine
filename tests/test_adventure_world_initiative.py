@@ -27,6 +27,15 @@ class NativeInitiativeRankTests(unittest.TestCase):
         rows[0]["local_salient"]=False
         self.assertEqual("Oren",rank_candidates(rows)[0]["actor"])
 
+    def test_remote_actor_gets_reserved_slot_under_multiple_salient_local_people(self):
+        rows=[actor("Tarin","hot",20,True),actor("Mera","hot",18,True),
+              actor("Veld","hot",16,True),actor("Oren","warm",2),
+              actor("Ilya","warm",4)]
+        choices=rank_candidates(rows,limit=3)
+        self.assertEqual(["Tarin","Oren","Veld"],[x["actor"] for x in choices])
+        self.assertEqual("local_initiative",choices[0]["kind"])
+        self.assertEqual("remote_initiative",choices[1]["kind"])
+
     def test_stable_ties_and_bounds(self):
         rows=[actor("Oren","warm",4), actor("Tarin","hot",4),
               actor("Mera","hot",4)]

@@ -39,8 +39,21 @@ def rank_candidates(rows, *, limit=3):
     accepted.sort(key=lambda x: (
         not x["local_salient"], x["last_active_tick"],
         x["tier"]!="hot", x["actor"]))
+    ordered=[]
+    # One personally salient local actor gets the first chance to react.
+    # If other WARM citizens are active, reserve the next slot for the
+    # least-recently-active remote actor. A crowded local scene must not
+    # monopolize every autonomous continuation indefinitely.
+    salient=next((r for r in accepted if r["local_salient"]),None)
+    if salient is not None:
+        ordered.append(salient)
+    remote=next((r for r in accepted if r["tier"]=="warm"),None)
+    if remote is not None and len(ordered)<limit and remote is not salient:
+        ordered.append(remote)
+    selected={r["actor"] for r in ordered}
+    ordered.extend(r for r in accepted if r["actor"] not in selected)
     return [{"kind":"local_initiative" if r["tier"]=="hot" else "remote_initiative",
-             "actor":r["actor"]} for r in accepted[:limit]]
+             "actor":r["actor"]} for r in ordered[:limit]]
 
 
 def opportunities(sim, *, scope, limit=3):
