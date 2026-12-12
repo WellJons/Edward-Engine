@@ -138,6 +138,47 @@ def stage_aftermath(base,*,source_id,source_hash,formation,faction,losses,spent,
         close(session)
 
 
+def dispatch_formation_report(world,res,notice,*,receipt_hash,sender,recipient,log=None):
+    """Send an explicitly authorized historical account on the original channel.
+
+    The caller establishes sender authority; the actual retained receipt
+    and ledger flows establish what can be reported. No extra clock step.
+    """
+    import json
+    w=world
+    if log is None:log=w.get_narrative_log()
+    records=[json.loads(e["text"]) for e in log if e["kind"]=="military_review"]
+    matches=[r for r in records if digest(r)==receipt_hash]
+    if len(matches)!=1:
+        raise ValueError("Exact retained formation record required")
+    r=matches[0]
+    key="edward.military.aftermath."+digest({"source":r["source_id"],"formation":r["formation"]})
+    dispatch="edward.military.dispatch."+digest({"receipt":receipt_hash,"recipient":recipient})
+    with w.lock:
+        facts=w.to_dict()["world_facts"]
+        if facts.get(key)!=receipt_hash or dispatch in facts or not notice.recipient_entity(recipient):
+            raise ValueError("Unverified or already dispatched formation report")
+        # Verify actual native recipe flows, not a standalone text claim.
+        holder="site:"+r["location"]+":formation_"+r["formation"]
+        losses={k:r["after"][k]-r["before"][k] for k in _STATES if k!="fit"}
+        inputs={k:v for k,v in r["spent"].items()}
+        if sum(losses.values()):
+            inputs["personnel_fit"]=sum(losses.values())
+        outputs={"personnel_"+k:v for k,v in losses.items() if v}
+        expected=sorted([("recipe_in",k,v) for k,v in inputs.items()]
+                        +[("recipe_out",k,v) for k,v in outputs.items()])
+        actual=[f for f in res.ledger.flows() if f.reason==r["receipt"]]
+        if (sorted((f.kind,f.resource,f.amount) for f in actual)!=expected
+            or any((f.source if f.kind=="recipe_in" else f.target)!=holder for f in actual)):
+            raise ValueError("Native formation flow evidence no longer retained")
+        claim=formation_report(r)
+        message=notice.send(sender=sender,recipient=recipient,
+            claim=json.dumps(claim,ensure_ascii=False,sort_keys=True),
+            evidence="native-formation:"+receipt_hash)
+        w.set_world_fact(dispatch,str(message))
+    return message
+
+
 def stage_aftermath_report(base,*,receipt_hash,sender,recipient,authorized_sender,
                            minutes,boundary,scope,factory=None):
     """Dispatch a historical reviewed formation record on an existing channel.
@@ -156,39 +197,12 @@ def stage_aftermath_report(base,*,receipt_hash,sender,recipient,authorized_sende
     p,log=native_journal(base)
     if model_profile(p)!={"mode":"fixture"}:
         raise ValueError("Only fixture world forks are qualified")
-    records=[json.loads(e["text"]) for e in log if e["kind"]=="military_review"]
-    matches=[r for r in records if digest(r)==receipt_hash]
-    if len(matches)!=1:
-        raise ValueError("Exact retained formation record required")
-    r=matches[0]
-    key="edward.military.aftermath."+digest({"source":r["source_id"],"formation":r["formation"]})
-    dispatch="edward.military.dispatch."+digest({"receipt":receipt_hash,"recipient":recipient})
     session=restore(copy.deepcopy(base),factory=factory or (lambda:fixture_factory([])),scope=scope)
     try:
         sim,res,_,notice,_=session
         w=sim.ledger
-        with w.lock:
-            facts=w.to_dict()["world_facts"]
-            if facts.get(key)!=receipt_hash or dispatch in facts or not notice.recipient_entity(recipient):
-                raise ValueError("Unverified or already dispatched formation report")
-            # Verify actual native recipe flows, not a standalone text claim.
-            holder="site:"+r["location"]+":formation_"+r["formation"]
-            losses={k:r["after"][k]-r["before"][k] for k in _STATES if k!="fit"}
-            inputs={k:v for k,v in r["spent"].items()}
-            if sum(losses.values()):
-                inputs["personnel_fit"]=sum(losses.values())
-            outputs={"personnel_"+k:v for k,v in losses.items() if v}
-            expected=sorted([("recipe_in",k,v) for k,v in inputs.items()]
-                            +[("recipe_out",k,v) for k,v in outputs.items()])
-            actual=[f for f in res.ledger.flows() if f.reason==r["receipt"]]
-            if (sorted((f.kind,f.resource,f.amount) for f in actual)!=expected
-                or any((f.source if f.kind=="recipe_in" else f.target)!=holder for f in actual)):
-                raise ValueError("Native formation flow evidence no longer retained")
-            claim=formation_report(r)
-            message=notice.send(sender=sender,recipient=recipient,
-                claim=json.dumps(claim,ensure_ascii=False,sort_keys=True),
-                evidence="native-formation:"+receipt_hash)
-            w.set_world_fact(dispatch,str(message))
+        message=dispatch_formation_report(w,res,notice,receipt_hash=receipt_hash,
+            sender=sender,recipient=recipient,log=log)
         step=advance_world_step(sim,minutes=minutes,scope=scope)
         candidate=stage_autonomous(snapshot(session),base=base,scope=scope)
         return _seal({"scope":scope,"base":base["sha256"],"candidate":candidate,
@@ -648,3 +662,49 @@ def remember_own_formation_resolution(sim,*,actor,after_id):
                 +json.dumps(account,ensure_ascii=False,sort_keys=True),())
             count+=1
         return count
+
+
+def report_shape(value):
+    from integrations.adventure_transport import _identity
+    return (isinstance(value,dict) and set(value)=={"formation","battle","sender","recipient"}
+        and all(isinstance(value[k],str) and _ID.fullmatch(value[k]) for k in ("formation","battle"))
+        and _identity(value["sender"]) and _identity(value["recipient"]) and value["sender"]!=value["recipient"])
+
+
+def authored_report_receipt(world,value,*,actor,location):
+    """Find an actual own operation and an explicitly authored report channel."""
+    import json
+    from integrations.adventure_physical import deceased
+    if not report_shape(value):return None
+    notice=getattr(world,"_edward_notice_binding",None)
+    npc=world.get_npc(actor)
+    if (notice is None or notice._closed or npc is None or deceased(world,actor)
+        or npc.location_id!=location or location==world.player_location_id):
+        return None
+    channel=notice._channels.get((value["sender"],value["recipient"]))
+    if channel is None or channel.mode!="abstract" or not notice.recipient_entity(value["recipient"]):
+        return None
+    facts=world.to_dict()["world_facts"]
+    if facts.get("edward.military.commander."+value["formation"])!=actor:return None
+    log=world.get_narrative_log()
+    sources={e["id"]:e for e in log if e["kind"]=="offscreen_resolution" and e["actor"]==actor}
+    for e in reversed(log):
+        if e["kind"]!="military_review" or e["actor"]!=value["formation"]:continue
+        r=json.loads(e["text"])
+        source=sources.get(r["source_id"])
+        if (source is None or digest(_entry(source))!=r["source_hash"]
+            or r["faction"]!=npc.faction or r["reviewer"]!="authored native storylet:"+value["battle"]
+            or json.loads(source["text"]).get("beat")!=value["battle"]):
+            continue
+        h=digest(r)
+        key="edward.military.aftermath."+digest({"source":r["source_id"],"formation":r["formation"]})
+        dispatch="edward.military.dispatch."+digest({"receipt":h,"recipient":value["recipient"]})
+        if facts.get(key)==h and dispatch not in facts:return h
+    return None
+
+
+def apply_authored_report(world,value,*,source,beat_id):
+    h=authored_report_receipt(world,value,actor=source["actor"],location=source["location_id"])
+    if h is None:raise ValueError("Own historical formation report no longer available")
+    return dispatch_formation_report(world,world._edward_resource_binding,world._edward_notice_binding,
+        receipt_hash=h,sender=value["sender"],recipient=value["recipient"])
