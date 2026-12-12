@@ -214,3 +214,25 @@ class CanonMemoryTests(unittest.TestCase):
             canon_memory.migration_documents(cached,boundary,[choices[0],choices[0]])
         with self.assertRaises(ArchiveError):
             canon_memory.migration_documents(cached,boundary,[choices[0]|{"quote":"Выдуманный текст."}])
+
+
+    def test_resume_boundary_checks_exact_endpoint_and_runtime(self):
+        from copy import deepcopy
+        endpoint="Последняя реплика. Ответ ещё не прозвучал."
+        props=self.http.pages[SCENE]["properties"]
+        props["Порядок"]={"type":"number","number":294}
+        props["Конечная секунда"]={"type":"rich_text","rich_text":[{"type":"text","plain_text":endpoint,"text":{"content":endpoint}}]}
+        canon_memory.refresh(self.data,NotionCanonReader(self.http),**PARAMS)
+        cached=canon_memory.load(self.data)
+        status={"world":{"id":"fixture_world","revision":112,"minute":0,"mode":"sandbox"},
+            "runtime":{"source_scene":294,"source_id":SCENE,"source_hash":"legacy-hash",
+                "endpoint":endpoint,"status":"await_player","active_request":None}}
+        self.assertEqual(canon_memory.reviewed_resume_boundary(cached,status),
+            {"world":"fixture_world","revision":112,"minute":0,"source_scene":294,
+             "source_id":SCENE,"source_hash":"legacy-hash","endpoint":endpoint})
+        for key,value in (("source_id",P1),("source_scene",293),("endpoint","Старая версия."),
+                          ("status","turn_open"),("active_request","another")):
+            changed=deepcopy(status)
+            changed["runtime"][key]=value
+            with self.assertRaises((ArchiveError,ValueError)):
+                canon_memory.reviewed_resume_boundary(cached,changed)
