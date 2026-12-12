@@ -91,7 +91,7 @@ def preflight(a):
         # checkout has no separate vendor trees or virtual environments.
         from scripts.native_session import ALLOWED_ENV
         env={k:v for k,v in os.environ.items() if k.upper() in ALLOWED_ENV}
-        env.update(PYTHONUTF8="1",PYTHONHASHSEED="0",PYTHONPATH=os.pathsep.join(map(str,(ROOT,native.parents[2]/"vendor"/"concordia")))))
+        env.update(PYTHONUTF8="1",PYTHONHASHSEED="0",PYTHONPATH=os.pathsep.join(map(str,(ROOT,native.parents[2]/"vendor"/"concordia"))))
         subprocess.run([str(native),"-c","import sys; assert sys.version_info[:2]==(3,12); from examples.adventure.adventure_prefab import AdventureSimulation"],cwd=ROOT,env=env,check=True,timeout=120)
         env["PYTHONPATH"]=str(ROOT)
         subprocess.run([str(tale),"-c","from talemate.tale_mate import Scene"],cwd=tale.parents[2],env=env,check=True,timeout=120)
@@ -137,7 +137,7 @@ def initialize_restored(a):
     if not seed.is_file():
         python=a.concordia_python.resolve()
         env={k:v for k,v in os.environ.items() if k.upper() in ALLOWED_ENV}
-        env.update(PYTHONUTF8="1",PYTHONHASHSEED="0",PYTHONPATH=os.pathsep.join(map(str,(ROOT,python.parents[2]/"vendor"/"concordia")))))
+        env.update(PYTHONUTF8="1",PYTHONHASHSEED="0",PYTHONPATH=os.pathsep.join(map(str,(ROOT,python.parents[2]/"vendor"/"concordia"))))
         subprocess.run([str(python),"-m","scripts.assemble_chronicles_preview",
             "--data",str(a.restored_data.resolve()),"--out",str(seed),
             "--astra-bridge",str(a.astra_bridge.resolve()),"--allow-shared-director"],
@@ -260,13 +260,13 @@ def main():
             if critic is not None:
                 print("Local critic worker enabled; trusted quality approval still required.",flush=True)
                 if a.auto_repair:print("Synthetic Astra repair enabled; may consume provider credits.",flush=True)
-                children.append(subprocess.Popen(critic,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))))
+                children.append(subprocess.Popen(critic,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia")))))
             if planner is not None:
                 print("Local planner enabled; validated plans auto-queue for critic." if a.auto_plan else "Local planner enabled; proposals require trusted acceptance.",flush=True)
-                children.append(subprocess.Popen(planner,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))))
+                children.append(subprocess.Popen(planner,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia")))))
             if world_critic is not None:
                 print("World critic enabled; trusted world approval still required.",flush=True)
-                children.append(subprocess.Popen(world_critic,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia"))))))
+                children.append(subprocess.Popen(world_critic,cwd=ROOT,env=worker_env(os.pathsep.join(map(str,(ROOT,ROOT/"vendor"/"concordia")))))
             if delegated is not None:
                 print("Independent delegated final review enabled for synthetic publication only; trusted world approval still required.",flush=True)
                 children.append(subprocess.Popen(delegated,cwd=ROOT,env=worker_env(ROOT)))
