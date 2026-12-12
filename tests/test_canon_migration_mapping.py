@@ -103,3 +103,23 @@ class MappingTests(unittest.TestCase):
         changed["hash"]=digest(changed["packet"])
         with self.assertRaises(ValueError):
             review_actor_material(self.capture,m,changed,reviewed_hashes=[],reviewer="fixture review")
+
+
+    def test_batch_personal_material_preserves_other_actors_when_one_needs_review(self):
+        from unittest.mock import patch
+        from integrations.canon_migration_mapping import personal_material_catalog
+        self.data["canon_agent_grounding"][1]["memory"]={"bad":["not a supported field"]}
+        c=pack(self.data)
+        m=self.mapping(c)
+        with patch("integrations.canon_migration_mapping.prepare_mapping",wraps=prepare_mapping) as verify:
+            catalog=personal_material_catalog(c,m)
+        self.assertEqual(verify.call_count,1)
+        self.assertEqual([x["packet"]["actor"] for x in catalog["actors"]],["n1"])
+        self.assertEqual([x["actor"] for x in catalog["pending_actors"]],["n2"])
+        self.assertEqual(catalog["actors"][0],material_candidates(c,m,actor="n1"))
+        self.assertNotIn("n2_OWN_GOAL",str(catalog["actors"]))
+        self.assertFalse(catalog["canonical_activation_allowed"])
+        changed=copy.deepcopy(m)
+        changed["packet"]["actors"][0]["native_name"]="Wrong"
+        with self.assertRaises(ValueError):
+            personal_material_catalog(c,changed)

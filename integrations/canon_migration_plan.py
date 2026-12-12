@@ -150,3 +150,26 @@ def plan_summary(plan):
         "unmapped_physical_fields":sum(len(a["unmapped_physical_fields"]) for a in p["pending_actor_fields"]),
         "unselected_claim_candidates":sum(a["unselected_claim_candidates"] for a in p["pending_actor_fields"]),
         "canonical_activation_allowed":False}
+
+
+def native_traits(seed):
+    """Project reviewed characterization into the existing native traits field.
+
+    Keep the card's original voice/traits and exact extra personal fields.
+    This is characterization, never a new recollection, witnessed event,
+    physical capability, or permission to translate someone else's speech.
+    """
+    labels={"fear":"Страх потери","boundary":"Личная граница",
+        "voice":"Манера речи","current_concern":"Текущая забота",
+        "goal":"Дополнительная личная цель","speech_mode":"Режим собственной речи"}
+    traits=seed["traits"]
+    lines=[]
+    for record in seed["characterization"]:
+        key=record["key"]
+        if key not in labels:
+            raise ValueError("Unknown reviewed characterization field")
+        value=record["text"]
+        if value in (traits,seed["goal"]) or not value.strip():
+            continue
+        lines.append(labels[key]+": "+value)
+    return traits+("\n\n"+"\n".join(lines) if lines else "")

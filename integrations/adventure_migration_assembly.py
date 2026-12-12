@@ -6,7 +6,7 @@ narration or canonical activation. Unresolved actors remain in the
 private source and plan. Native default inner voices are diagnostic only.
 """
 from core.turns import digest
-from integrations.canon_migration_plan import prepare_plan
+from integrations.canon_migration_plan import prepare_plan,native_traits
 from integrations.adventure_migration_topology import build_topology
 
 def assemble(capture,identities,geography,routes,physical,plan,*,scope):
@@ -27,7 +27,7 @@ def assemble(capture,identities,geography,routes,physical,plan,*,scope):
         profiles={}
         for seed in p["seeds"]:
             world.register_npc(NpcRecord(name=seed["native_name"],
-                role_summary=seed["role_summary"],goal=seed["goal"],traits=seed["traits"],
+                role_summary=seed["role_summary"],goal=seed["goal"],traits=native_traits(seed),
                 location_id=seed["location"],tier=NpcTier.COLD,
                 relationships=seed["relationships"],formative_memories=seed["memories"]))
             if seed["profile"] is not None:
@@ -53,7 +53,7 @@ def assemble(capture,identities,geography,routes,physical,plan,*,scope):
             npc=world.get_npc(seed["native_name"])
             if (npc.location_id!=seed["location"] or npc.tier!=NpcTier.COLD
                 or npc.formative_memories!=seed["memories"] or npc.relationships!=seed["relationships"]
-                or npc.goal!=seed["goal"] or npc.traits!=seed["traits"] or npc.role_summary!=seed["role_summary"]):
+                or npc.goal!=seed["goal"] or npc.traits!=native_traits(seed) or npc.role_summary!=seed["role_summary"]):
                 raise ValueError("Native personal card projection differs")
         return world,guard,resources
     except Exception:

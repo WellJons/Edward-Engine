@@ -7,7 +7,7 @@ The old source and unresolved actors remain private and immutable.
 from __future__ import annotations
 from core.turns import digest
 from integrations.canon_migration_mapping import _seal
-from integrations.canon_migration_plan import prepare_plan
+from integrations.canon_migration_plan import prepare_plan,native_traits
 from integrations.adventure_migration_assembly import assemble
 
 def review_resume(plan,*,observation,inventory,status,evidence,reviewer,scope):
@@ -63,7 +63,7 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
         old_resources.close()
         detached.bus.close()
     seeds=[story_state.SeedNpc(name=a["native_name"],role_summary=a["role_summary"],
-        goal=a["goal"],traits=a["traits"],location_name=a["location"],
+        goal=a["goal"],traits=native_traits(a),location_name=a["location"],
         tier="hot" if a["location"]==p["player_location"] else "cold",
         formative_memories=a["memories"],relationships=a["relationships"]) for a in p["seeds"]]
     bible=story_state.WorldBible(title="NONCANONICAL: reviewed local migration rehearsal",
@@ -103,7 +103,8 @@ def open_rehearsal(capture,identities,geography,routes,physical,plan,resume,*,in
                 raise ValueError("Native topology differs at reviewed resume")
         for a in p["seeds"]:
             rec=w.get_npc(a["native_name"])
-            if rec.location_id!=a["location"] or rec.formative_memories!=a["memories"]:
+            if (rec.location_id!=a["location"] or rec.formative_memories!=a["memories"]
+                or rec.traits!=native_traits(a)):
                 raise ValueError("Native actor projection differs")
             if a["location"]==p["player_location"]:
                 live=sim.roster.get_live_entity(a["native_name"])

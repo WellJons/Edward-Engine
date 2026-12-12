@@ -152,6 +152,12 @@ def material_candidates(capture,mapping,*,actor):
     m=mapping["packet"]
     if mapping!=prepare_mapping(capture,identities=m["identities"],reviewer=m["reviewer"]):
         raise ValueError("Stale or changed migration mapping")
+    return _material_candidates(capture,mapping,actor=actor)
+
+
+def _material_candidates(capture,mapping,*,actor):
+    # Internal helper: caller already validated the exact full mapping.
+    m=mapping["packet"]
     a=next((x for x in m["actors"] if x["actor"]==actor),None)
     if a is None or a["issues"] or a["alive"] is not True:
         raise ValueError("Actor not eligible for private material projection")
@@ -216,3 +222,32 @@ def review_actor_material(capture,mapping,material,*,reviewed_hashes,reviewer):
         "characterization":[r for r in selected if r["kind"]=="characterization"],
         "relationships":[r for r in selected if r["kind"]=="relationship"],
         "status":"private_reviewed_material","publication_allowed":False})
+
+
+def personal_material_catalog(capture,mapping):
+    """Prepare every living NPC independently from one exact mapping.
+
+    One missing card or malformed personal field does not discard other
+    characters' valid evidence. Nothing is selected for native import.
+    """
+    m=mapping["packet"]
+    if mapping!=prepare_mapping(capture,identities=m["identities"],reviewer=m["reviewer"]):
+        raise ValueError("Stale or changed migration mapping")
+    ready=[]
+    pending=[]
+    for a in m["actors"]:
+        if a["controller"]!="world" or a["alive"] is not True:
+            continue
+        if a["issues"]:
+            pending.append({"actor":a["actor"],"issues":a["issues"]})
+            continue
+        try:
+            material=_material_candidates(capture,mapping,actor=a["actor"])
+        except (ValueError,TypeError,KeyError) as exc:
+            pending.append({"actor":a["actor"],"issues":["personal_material_needs_review"],
+                "detail":type(exc).__name__+": "+str(exc)})
+            continue
+        ready.append(material)
+    return {"capture":capture["hash"],"mapping":mapping["hash"],"actors":ready,
+        "pending_actors":pending,"status":"private_material_needs_review",
+        "canonical_activation_allowed":False}

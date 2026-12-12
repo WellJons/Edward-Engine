@@ -104,3 +104,25 @@ class MigrationBundleTests(unittest.TestCase):
             self.assertEqual(report["stages"]["history_inventory"]["coverage"],coverage)
             self.assertEqual(len(files["history_inventory.json"]["packet"]["versions"]),expected)
             self.assertFalse(report["canonical_activation_allowed"])
+
+
+    def test_bundle_retains_valid_personal_candidates_when_other_actor_is_incomplete(self):
+        from integrations.postgres_migration_source import _section
+        from core.turns import digest
+        args,_=fixture_inputs(include_economy=True,include_perception=True)
+        c=history_ready_capture(args[0])
+        p=c["packet"]
+        for ix,section in enumerate(p["sections"]):
+            if section["table"]=="canon_agent_grounding":
+                rows=[r|{"memory":{"bad":["unsupported"]}} if r["actor"]=="n2" else r for r in section["rows"]]
+                p["sections"][ix]=_section(section["table"],section["columns"],rows,scope=section["scope"])
+        c["hash"]=digest(p)
+        files={}
+        report=projections(c,[],{"boundary":p["boundary"],"actors":[]},reviewer="fixture",
+            emit=lambda name,value:files.update({name:value}))
+        stage=report["stages"]["personal_material_candidates"]
+        self.assertEqual(stage["status"],"prepared")
+        self.assertEqual(stage["coverage"],"partial")
+        self.assertEqual(stage["ready_actor_count"],1)
+        self.assertEqual(stage["pending_actor_count"],1)
+        self.assertEqual(files["personal_material_candidates.json"]["actors"][0]["packet"]["actor"],"n1")

@@ -104,3 +104,22 @@ class IntegratedPlanTests(unittest.TestCase):
         changed["packet"]["player"]="Someone else"
         with self.assertRaises(ValueError):
             review_resume(changed,**kw)
+
+
+    def test_native_traits_preserve_reviewed_personality_without_creating_memories(self):
+        from integrations.canon_migration_plan import native_traits
+        args,placements=fixture_inputs()
+        plan=prepare_plan(*args,placements=placements,reviewer="fixture")
+        seed=plan["packet"]["seeds"][0]
+        self.assertIn("Fixture traits n1",native_traits(seed))
+        self.assertIn("n1_OWN_GOAL",native_traits(seed))
+        self.assertNotIn("n1_PERSONAL_PROMISE",native_traits(seed))
+        self.assertNotIn("n1_OWN_GOAL",str(seed["memories"]))
+        extra=seed|{"characterization":seed["characterization"]+[
+            {"key":"fear","text":"Fear losing a sibling"},
+            {"key":"boundary","text":"Will not betray a friend"},
+            {"key":"voice","text":"Speaks in clipped phrases"},
+            {"key":"current_concern","text":"Worried about food"}]}
+        traits=native_traits(extra)
+        for value in ("Fear losing a sibling","Will not betray a friend","Speaks in clipped phrases","Worried about food"):
+            self.assertIn(value,traits)

@@ -47,7 +47,7 @@ def merge_history_documents(documents,additional):
 
 def projections(capture,documents,encounter,*,reviewer,emit):
     """Emit independent exact private mappings and report unresolved stages."""
-    from integrations.canon_migration_mapping import prepare_mapping,mapping_summary,material_candidates
+    from integrations.canon_migration_mapping import prepare_mapping,mapping_summary,personal_material_catalog
     from integrations.canon_migration_geography import prepare_geography,geography_summary
     from integrations.canon_migration_physical import prepare_physical,physical_summary
     from integrations.canon_migration_economy import prepare_economy
@@ -104,9 +104,14 @@ def projections(capture,documents,encounter,*,reviewer,emit):
         source,review=bind_source_draft(capture,results["identities"],encounter,reviewer=reviewer)
         return {"source":source,"review":review}
     stage("encounter_review",encounter_review,deps=("identities",))
-    stage("personal_material_candidates",lambda:{"capture":capture["hash"],"actors":[
-        material_candidates(capture,results["identities"],actor=a["id"]) for a in actors
-        if a["controller"]=="world" and a["alive"]]},deps=("identities",))
+    stage("personal_material_candidates",lambda:personal_material_catalog(capture,
+        results["identities"]),deps=("identities",))
+    if "personal_material_candidates" in results:
+        catalog=results["personal_material_candidates"]
+        report["stages"]["personal_material_candidates"].update(
+            ready_actor_count=len(catalog["actors"]),
+            pending_actor_count=len(catalog["pending_actors"]),
+            coverage="partial" if catalog["pending_actors"] else "all_living_npcs")
     for k,fn in (("identities",mapping_summary),("geography",geography_summary),("physical",physical_summary)):
         if k in results:
             report["stages"][k]["summary"]=fn(results[k])
