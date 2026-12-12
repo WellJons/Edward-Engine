@@ -42,7 +42,7 @@ def bind_scene_context(scene,sources,player_input,viewer,continuity,threads,budg
     return {'packet':package,'hash':digest(package)}
 
 
-def load_prepared_context(conn,world,session,scene,player_input,budget=65000):
+def load_prepared_context(conn,world,session,scene,player_input,budget=65000,*,notion_data=None,notion_reader=None):
     """Read the actual pending plan inside the caller-owned transaction."""
     from integrations.postgres_continuity import load_continuity
     row=conn.execute('''
@@ -63,9 +63,21 @@ def load_prepared_context(conn,world,session,scene,player_input,budget=65000):
         raise ContextError('Prepared scene changed')
     sources=[scalar(conn,'SELECT engine.director_read_source(%s,%s,%s)',
                     (world,scene['id'],s['id'])) for s in ordered_manifest(scene['source_manifest'])]
-    return bind_scene_context(scene,sources,player_input,viewer,
+    package=bind_scene_context(scene,sources,player_input,viewer,
         load_continuity(conn,world,scene['id']),
         load_threads(conn,world,scene['source_manifest']),budget)
+    if notion_data is None and notion_reader is None:return package
+    if notion_data is None or notion_reader is None:
+        raise ContextError('Configure both private Notion memory and reader')
+    # The source_id and scene number come from the same existing runtime,
+    # not from a guessed scene number or a historical page mention.
+    boundary=conn.execute('SELECT source_id,source_scene FROM engine.live_story_runtime WHERE world=%s AND status=%s',(world,'turn_open')).fetchone()
+    if not boundary:raise ContextError('No active canonical source boundary')
+    from local_web.canon_memory import recall_for_scene
+    recall=recall_for_scene(notion_data,notion_reader,source_id=boundary[0],source_scene=boundary[1],
+        player_input=player_input,events=package['packet']['context']['packet']['visible_events'])
+    packet=package['packet']|{'historical_recall':recall}
+    return {'packet':packet,'hash':digest(packet)}
 
 
 def prepare_rehearsal(conn, world, session, minutes=1, budget=65000):
