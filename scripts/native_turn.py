@@ -169,12 +169,42 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         close(session)
 
 
+def complete_remote_story_step(session,*,base_world,profile):
+    """At most one eligible native WARM action before a local story beat.
+
+    Reuse native fairness and the existing autonomous checkpoint validator.
+    This is a speculative SYNTHETIC step within the same request/budget,
+    not a separately published turn or a second scheduling system.
+    """
+    from integrations.adventure_world_initiative import opportunities
+    from integrations.adventure_turn_review import advance_world_step,stage_autonomous
+    sim=session[0]
+    options=opportunities(sim,scope="synthetic",limit=1)
+    if not options or options[0]["kind"]!="remote_initiative":
+        return False
+    actor=options[0]["actor"]
+    advance_world_step(sim,actor=actor,scope="synthetic")
+    interim=snapshot(session)
+    interim["packet"]["diagnostic_model_mode"]=profile["mode"]
+    interim["packet"]["diagnostic_model_profile"]=profile
+    interim["sha256"]=_digest(interim["packet"])
+    # The original validator checks exact journal extension, elapsed time,
+    # player identity/location/inventory/status and no extra human action.
+    # Do not silently hide a new locally observable event or a terminal
+    # protagonist transition merely because a remote turn triggered it.
+    raw=stage_autonomous(interim,base=base_world,scope="synthetic")["packet"]
+    from integrations.adventure_turn_review import _player_death
+    if raw["entries"] or _player_death(interim["packet"]):
+        raise WorldContinuationRequiresReview("specialist_review_required")
+    return True
+
+
 def propose_astra_world(*,base,astra_bridge,astra_request):
     """Explicit local world step, no dummy player action and no new engine.
 
-    One native active NPC acts on their own agenda; a later director
-    may support longer autonomous arcs. Never assume a player decision
-    may be skipped or advance offscreen-only time to manufacture a reply.
+    A fairly scheduled remote initiative may precede the local beat.
+    Publish only the local outcome, atomically with the resulting world.
+    Never skip a player decision or invent a reply to offscreen-only time.
     """
     from providers.astra.native_model import profile,make_model
     from examples.adventure.adventure_prefab import default_embedder
@@ -195,6 +225,10 @@ def propose_astra_world(*,base,astra_bridge,astra_request):
             r.tier.value=="hot" and sim.roster.get_live_entity(r.name) is not None
             and not deceased(w,r.name) for r in w.npcs_at_location(w.player_location_id)):
             raise WorldContinuationRequiresReview("specialist_review_required")
+        # Local salient/addressed work retains priority. Background activity
+        # can win only through the existing native HOT/WARM ordering.
+        # With no local encounter, this publication path remains blocked.
+        complete_remote_story_step(session,base_world=old["world"],profile=p)
         advance_world_step(sim,local_initiative=True,story_initiative=True,scope="synthetic")
         world=snapshot(session)
         world["packet"]["diagnostic_model_mode"]=p["mode"]
