@@ -44,22 +44,26 @@ def process_lock(path):
                 f.seek(0); msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)
             else: fcntl.flock(f.fileno(),fcntl.LOCK_UN)
 
-def validate_password(password,lan_pin=False):
+def validate_password(password,lan_pin=False,*,local_pin=False):
+    if local_pin:
+        if lan_pin or not isinstance(password,str) or not re.fullmatch(r"[0-9]{4}",password):
+            raise ValueError("Use exactly four ASCII digits for loopback PIN")
+        return
     if not isinstance(password,str) or (not re.fullmatch(r"[0-9]{6}",password) if lan_pin else len(password)<12):
         raise ValueError("Use exactly six ASCII digits for LAN PIN" if lan_pin else "Password must contain at least 12 characters")
 
 
 class App:
-    def __init__(self,store,password,model=None,astra=None,*,lan_pin=False,native_astra_bridge=None):
+    def __init__(self,store,password,model=None,astra=None,*,lan_pin=False,local_pin=False,native_astra_bridge=None):
         self.store=store; self.password=password; self.model=model; self.astra=astra
-        self.lan_pin=lan_pin; self.native_astra_bridge=native_astra_bridge
+        self.lan_pin=lan_pin; self.local_pin=local_pin; self.native_astra_bridge=native_astra_bridge
         self.token=secrets.token_urlsafe(32)
         self.stop=threading.Event(); self.wake=threading.Event()
         self.login_lock=threading.Lock(); self.login_times=[]
     def login(self,password):
         with self.login_lock:
             t=time.monotonic()
-            window,limit=(300,5) if self.lan_pin else (60,10)
+            window,limit=(300,5) if self.lan_pin or self.local_pin else (60,10)
             self.login_times=[v for v in self.login_times if t-v<window]
             if len(self.login_times)>=limit: return False
             if isinstance(password,str) and hmac.compare_digest(password.encode(),self.password.encode()): return True
@@ -223,6 +227,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lan",action="store_true",help="Trusted private IPv4 LAN, HTTP only")
     parser.add_argument("--port",type=int,default=8765)
+    parser.add_argument("--local-pin",action="store_true",help="Loopback only: four-digit PIN, five failed attempts per five minutes")
     parser.add_argument("--lan-pin",action="store_true",help="Trusted LAN only: six-digit PIN, five failed attempts per five minutes")
     parser.add_argument("--native-astra-bridge",type=Path,help="Report native worker bridge health only; does not enable sandbox")
     parser.add_argument("--data",type=Path,default=Path.home()/".edward-local")
@@ -232,10 +237,11 @@ def main():
     a=parser.parse_args()
     if not 1024<=a.port<=65535: parser.error("Choose port 1024–65535")
     if a.data.resolve().is_relative_to(Path(__file__).resolve().parents[1]): parser.error("Keep private data outside repository")
+    if a.local_pin and (a.lan or a.lan_pin):parser.error("--local-pin is loopback only")
     if a.lan_pin and not a.lan:parser.error("--lan-pin requires --lan")
     if a.native_astra_bridge and a.native_astra_bridge.resolve().is_relative_to(Path(__file__).resolve().parents[1]):parser.error("Keep bridge outside checkout")
-    password=os.environ.get("EDWARD_WEB_PASSWORD") or getpass.getpass("PIN (6 цифр): " if a.lan_pin else "Пароль локального сайта (от 12 символов): ")
-    try:validate_password(password,a.lan_pin)
+    password=os.environ.get("EDWARD_WEB_PASSWORD") or getpass.getpass("PIN (4 цифры): " if a.local_pin else "PIN (6 цифр): " if a.lan_pin else "Пароль локального сайта (от 12 символов): ")
+    try:validate_password(password,a.lan_pin,local_pin=a.local_pin)
     except ValueError as exc:parser.error(str(exc))
     if a.model and (not a.model.strip() or len(a.model)>200): parser.error("Invalid model name")
     with process_lock(a.data/"server.lock"):
@@ -246,7 +252,7 @@ def main():
             print("Astra: общий контекст; возможен расход кредитов. Используйте отдельный чат без разрешений на инструменты.")
         elif a.model: store.bind_provider("ollama:"+a.model)
         store.recover(preserve_running=bool(astra) or not a.model)
-        app=App(store,password,a.model,astra,lan_pin=a.lan_pin,native_astra_bridge=a.native_astra_bridge)
+        app=App(store,password,a.model,astra,lan_pin=a.lan_pin,local_pin=a.local_pin,native_astra_bridge=a.native_astra_bridge)
         server=ThreadingHTTPServer(("0.0.0.0" if a.lan else "127.0.0.1",a.port),Handler)
         server.app=app; server.lan=a.lan
         worker=threading.Thread(target=app.work,daemon=True); worker.start()
