@@ -30,13 +30,13 @@ def _session(base,factory):
 # Stable agenda lanes. Urgent native consequences stay first; other domains
 # rotate using the last accepted native journal ID (not wall-clock guessing).
 _URGENT_KINDS=frozenset({
-    "formation_arrival","native_journey_arrival","native_timed_boundary",
-    "native_road_impact_review",
+    "formation_arrival","native_timed_boundary","native_road_impact_review",
 })
 _AGENDA_LANES=(
     frozenset({"psychology_proposal","offscreen_development","native_cast_proposal"}),
     frozenset({"native_political_initiative","native_macro_treaty_review","regional_report_response"}),
     frozenset({"native_economic_initiative"}),
+    frozenset({"native_journey_arrival"}),
     frozenset({"local_initiative","remote_initiative","commander_initiative"}),
     frozenset({"regional_crisis_review"}),
     frozenset({"frontier_expansion"}),
@@ -70,7 +70,8 @@ def prioritize_options(options, *, cursor, limit=31):
             raise ValueError("Unique sealed native agenda options required")
         seen.add(item["id"])
         kind=item["kind"]
-        if kind in _URGENT_KINDS:
+        if (kind in _URGENT_KINDS or
+            (kind=="native_journey_arrival" and item["args"].get("minutes",61)<=60)):
             urgent.append(item)
             continue
         lane=next((i for i,kinds in enumerate(_AGENDA_LANES) if kind in kinds),None)
@@ -231,7 +232,7 @@ def discover(base,*,boundary,scope,factory=None,local_profile=None):
                 trips=journey_arrivals(session,scope=scope)
                 for trip in trips:
                     option=_option("native_journey_arrival",{
-                        "actor":trip["actor"],"due":trip["due"]})
+                        "actor":trip["actor"],"due":trip["due"],"minutes":trip["minutes"]})
                     if trip["minutes"]<=60:
                         # A formation already due *now* is more urgent
                         # than a journey arriving later this hour.

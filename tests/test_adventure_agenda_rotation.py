@@ -16,10 +16,21 @@ class AgendaRotationTests(unittest.TestCase):
         self.assertEqual([x["kind"] for x in ranked[:3]],
             ["formation_arrival","native_timed_boundary","native_journey_arrival"])
 
+    def test_near_journey_arrival_is_urgent_but_distant_trip_uses_travel_lane(self):
+        rows=[option(1,"native_journey_arrival"),option(2,"native_economic_initiative"),
+              option(3,"native_political_initiative")]
+        rows[0]["args"]["minutes"]=180
+        distant=prioritize_options(rows,cursor=0)
+        self.assertNotEqual(distant[0]["kind"],"native_journey_arrival")
+        rows[0]["args"]["minutes"]=30
+        near=prioritize_options(rows,cursor=0)
+        self.assertEqual(near[0]["kind"],"native_journey_arrival")
+
     def test_world_domains_rotate_with_accepted_native_history(self):
         rows=[option(1,"psychology_proposal"),option(2,"native_political_initiative"),
-              option(3,"native_economic_initiative"),option(4,"local_initiative"),
-              option(5,"regional_crisis_review"),option(6,"frontier_expansion")]
+              option(3,"native_economic_initiative"),option(4,"native_journey_arrival"),
+              option(5,"local_initiative"),option(6,"regional_crisis_review"),
+              option(7,"frontier_expansion")]
         a=prioritize_options(rows,cursor=0)
         b=prioritize_options(rows,cursor=1)
         self.assertNotEqual([x["kind"] for x in a],[x["kind"] for x in b])
