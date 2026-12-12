@@ -164,9 +164,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=Path.home()/".edward-story"/"chronicle.sqlite3")
     parser.add_argument("--bridge",type=Path,required=True)
+    parser.add_argument("--port",type=int,help="Open direct browser chat on 127.0.0.1 instead of the terminal")
     parser.add_argument("--seed",type=Path,help="UTF-8 player-visible canon and current checkpoint")
     parser.add_argument("--allow-shared-narrator",action="store_true",help="Explicitly allow the visible story context in the existing shared Astra chat")
     args = parser.parse_args()
+    if args.port is not None and not 1024<=args.port<=65535:
+        parser.error("Invalid port")
     if not args.allow_shared_narrator:
         parser.error("Shared Astra conversation: opt in explicitly; never include private NPC data or credentials")
     root=Path(__file__).resolve().parents[1]
@@ -177,6 +180,11 @@ def main():
         parser.error("A new chronicle requires a visible canon/checkpoint seed")
     client=AstraClient(args.bridge,allow_shared_narrator=True)
     chronicle=Chronicle(args.data,seed)
+    if args.port is not None:
+        chronicle.close()
+        from local_web.storyteller_browser import serve
+        serve(args.data,client,args.port)
+        return
     try:
         for row in chronicle.history(limit=2):
             print("\nЭд: "+row["action"]+"\n\n"+row["scene"]+"\n")
