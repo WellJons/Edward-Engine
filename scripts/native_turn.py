@@ -33,24 +33,35 @@ class NativeProposalRejected(ValueError):
         super().__init__("Native proposal rejected; retain previous approved save")
 
 
-def foreground_context(sim,*,approved_route=None,prior_turns=None):
+def foreground_context(sim,*,actor=None,approved_route=None,prior_turns=None):
     """Read native state for the GM only; no new generation or world mutation.
 
     Shared Astra is still synthetic. Do not pass hidden actor profiles,
     ambitions or secrets through this additional context.
     """
-    from integrations.adventure_physical import deceased,player_physical_report
+    from integrations.adventure_physical import deceased,player_physical_report,own_physical_report
     w=sim.ledger
     with w.lock:
         loc=w.get_location(w.player_location_id)
+        actor=actor or w.player_name
+        player_turn=actor==w.player_name
         result={"location":loc.name if loc is not None else w.player_location_id,
                 "present":[{"name":r.name,"role":r.role_summary}
                            for r in sorted(w.npcs_at_location(w.player_location_id),key=lambda r:r.name)
                            if not deceased(w,r.name)],
                 "player_inventory":w.player_inventory,
                 "player_capability":player_physical_report(w),
-                "approved_route":approved_route}
-        if prior_turns is not None:
+                "approved_route":approved_route if player_turn else None,
+                "acting_actor":actor,"actor_is_player":player_turn}
+        if loc is not None:
+            result["local_terrain"]={"description":loc.description,
+                "affordances":list(loc.affordances)}
+        if not player_turn:
+            # This is the GM's resolution of an actual NPC turn, not that
+            # NPC's decision prompt. Never use Ed's equipment as theirs.
+            result.pop("player_inventory",None)
+            result["acting_capability"]=own_physical_report(w,actor)
+        if prior_turns is not None and player_turn:
             from providers.astra.native_storycraft import encounter_sources
             result["prior_visible_encounters"]=encounter_sources(prior_turns,viewer=w.player_name,
                 location=w.player_location_id,participants=[r["name"] for r in result["present"]])
@@ -151,7 +162,7 @@ def propose(action,*,base=None,model_name=None,embedding_model=None,destination=
         sim,_,routes,_,_=session
         approved_route=None
         if astra_bridge is not None:
-            model.bind_foreground_context(lambda:foreground_context(sim,approved_route=approved_route,
+            model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor,approved_route=approved_route,
                 prior_turns=(old["turns"] if old else []) if story_context_version>=1 else None))
         before=sim.player_steps_completed
         if before!=(sum(t["packet"]["action"] is not None for t in old["turns"]) if old else 0):
@@ -255,7 +266,7 @@ def propose_astra_world(*,base,astra_bridge,astra_request):
     session=restore(copy.deepcopy(old["world"]),factory=lambda:factory([],model=model,embedder=default_embedder),scope="synthetic")
     try:
         sim=session[0];w=sim.ledger
-        model.bind_foreground_context(lambda:foreground_context(sim))
+        model.bind_foreground_context(lambda actor:foreground_context(sim,actor=actor))
         if deceased(w,w.player_name) or not any(
             r.tier.value=="hot" and sim.roster.get_live_entity(r.name) is not None
             and not deceased(w,r.name) for r in w.npcs_at_location(w.player_location_id)):
