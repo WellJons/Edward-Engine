@@ -260,6 +260,8 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
         inline_projection=None
         scene_flow=None
         generated_cast=None
+        thread_proposal=None
+        thread_context_minute=None
 
         def bind_foreground_context(self,callback):
             if not callable(callback):raise ValueError("Expected read-only native scene projection")
@@ -284,6 +286,10 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
                 self.inline_projection=None
                 self.scene_flow=None
                 self.generated_cast=None
+                self.thread_proposal=None
+                self.thread_context_minute=None
+                context=foreground.get("director_threads",{})
+                if isinstance(context,dict):self.thread_context_minute=context.get("minute")
             if scope=="story-director" and foreground is not None:
                 historical=foreground.get("director_historical_evidence",[])
                 rules=foreground.get("director_source_rules",[])
@@ -323,7 +329,14 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
                     "\\\"secret\\\":\\\"личный секрет или пусто\\\",\\\"wound\\\":\\\"личная уязвимость или пусто\\\",\\\"comprehension\\\":\\\"direct/translation_required/unknown\\\"}. "
                     "Это необязательное создание нового обычного местного жителя, не существующей личности канона. "
                     "Не приписывай ему свершившиеся действия, реплики, власть или способности до регистрации. "
-                    "Если нужен его следующий ход, укажи его точное новое имя в edward_flow. Не добавляй людей ради заполнения сцены.").replace("\\\"", "\"")
+                    "Если нужен его следующий ход, укажи его точное новое имя в edward_flow. Не добавляй людей ради заполнения сцены. "
+                    "У тебя есть director_threads с удалёнными участниками и личными сюжетными линиями. Они не известны Эду. "
+                    "Если уместно, в этом же JSON добавь одну необязательную edward_thread: "
+                    "{\\\"op\\\":\\\"open\\\",\\\"actor\\\":\\\"точное имя удалённого NPC\\\",\\\"note\\\":\\\"личный замысел или незавершённая ситуация\\\",\\\"next_in_minutes\\\":целое число минут} либо "
+                    "{\\\"op\\\":\\\"advance\\\",\\\"id\\\":\\\"id линии с due=true\\\",\\\"note\\\":\\\"новое реально произошедшее обычное личное или социальное событие\\\",\\\"next_in_minutes\\\":целое число минут или null для завершения}. "
+                    "Не предрешай будущий исход. Не выдумывай перемещение, смерть, смену власти или материальные потери, требующие механик. "
+                    "Развивай линии независимо от желания Эда, не выдавай их в видимом тексте и не присваивай знания свидетелям. "
+                    "Уместная линия может развиваться через часы, недели или месяцы; если сейчас нечего добавить, поле опусти.").replace("\\\"", "\"")
                 if len(rendered)+len(guidance)<=budget:
                     rendered+=guidance
                     limit=3400
@@ -338,6 +351,7 @@ def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None
                     if isinstance(parsed.get("edward_view"),dict):
                         self.inline_projection={"event":parsed.get("narrative_event"),"view":parsed["edward_view"]}
                     if isinstance(parsed.get("edward_cast"),dict):self.generated_cast=parsed["edward_cast"]
+                    if isinstance(parsed.get("edward_thread"),dict):self.thread_proposal=parsed["edward_thread"]
                     flow=parsed.get("edward_flow")
                     if isinstance(flow,dict) and "next_actor" in flow and (flow["next_actor"] is None or isinstance(flow["next_actor"],str)):
                         self.scene_flow={"next_actor":flow["next_actor"]}
