@@ -523,3 +523,29 @@ def recall_archive(data,reader,query,*,limit=6,max_new=8,refresh_index=False):
         "search_scope":"all_earlier_scene_metadata_and_cached_bodies",
         "indexed_scene_count":len(rows),"cached_body_count":len(saved["pages"]),
         "fetched_count":fetched,"excerpts":matches}
+
+
+def recall_for_scene(data,reader,*,source_id,source_scene,player_input,events):
+    """Use actual player input and observed events to recall historical sources.
+
+    Invoked by the existing prepared-context path when private Notion memory
+    is configured. No extra model call, no automatic actor knowledge, and no
+    change to the authoritative SQL source manifest.
+    """
+    if not isinstance(player_input,str) or not player_input.strip() or not isinstance(events,list):
+        raise ArchiveError("Missing scene recall cues")
+    memory=load(data)
+    current=memory["packet"]["story"]["packet"]["current_scene"]
+    if current["id"]!=uuid_id(source_id) or _scene_order(current)!=source_scene:
+        raise ArchiveError("Private Notion cache is not at the prepared scene boundary")
+    # Keep the player's words first. Only the exact visible reports supplied
+    # by the prepared scene are eligible as additional search cues.
+    reports=[e.get("report","") for e in events if isinstance(e,dict)]
+    cues=[player_input[:1200],*[r[:240] for r in reports if isinstance(r,str) and r.strip()]]
+    query="\n".join(cues)[:2000]
+    archive=recall_archive(data,reader,query,limit=8,max_new=4)
+    return {"scope":"private_director","model_export_allowed":False,
+        "boundary":{"id":current["id"],"order":source_scene,"source_hash":current["source_hash"]},
+        "query_hash":digest(query),"indexed_scene_count":archive["indexed_scene_count"],
+        "cached_body_count":archive["cached_body_count"],"fetched_count":archive["fetched_count"],
+        "excerpts":archive["excerpts"]}
