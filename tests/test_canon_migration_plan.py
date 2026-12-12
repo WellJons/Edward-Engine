@@ -15,7 +15,7 @@ from integrations.canon_migration_physical import prepare_physical,review_profil
 from integrations.canon_migration_plan import prepare_plan,plan_summary,native_traits
 from integrations.canon_migration_notion_profiles import CHARACTER_FIELDS,DYNAMIC_STATE_FIELDS,REQUIRED_PERSONALITY_FIELDS
 
-def fixture_inputs(*,include_economy=False,include_perception=False,notion_boundary=False,player_injury=None):
+def fixture_inputs(*,include_economy=False,include_perception=False,notion_boundary=False,player_injury=None,duplicate_memory=False):
     data=physical_fixture()
     if player_injury is not None:
         data["actors"][0]["condition"]={"injuries":player_injury}
@@ -35,6 +35,10 @@ def fixture_inputs(*,include_economy=False,include_perception=False,notion_bound
     if include_perception:
         data["actors"][1].setdefault("condition",{}).update(name_disclosed_to_ed=False,location_detail="fixture room")
         data["canon_agent_grounding"][0]["speech_mode"]="ancient_language"
+    if duplicate_memory:
+        grounding=next(g for g in data["canon_agent_grounding"] if g["actor"]=="n1")
+        grounding["memory"]["duplicate_a"]="Exact repeated recollection."
+        grounding["memory"]["duplicate_b"]="Exact repeated recollection."
     for card in data["canon_character_state"]:
         card.update(identity={"Роль":"Fixture role "+card["actor"]},
                     drives={"Личная цель / желание":"Fixture goal "+card["actor"]},
@@ -117,6 +121,14 @@ def notion_profile_receipt(capture,identities,*,actor="n1",knowledge=True,person
     return {"packet":packet,"hash":digest(packet)}
 
 class IntegratedPlanTests(unittest.TestCase):
+    def test_exact_duplicate_memory_imported_once_without_losing_review_selection(self):
+        args,placements=fixture_inputs(duplicate_memory=True)
+        plan=prepare_plan(*args,placements=placements,reviewer="fixture")
+        p=plan["packet"]
+        self.assertEqual(sum(m.endswith("Exact repeated recollection.") for m in p["seeds"][0]["memories"]),1)
+        self.assertEqual(p["placements"],placements)
+        self.assertEqual(plan,prepare_plan(*args,placements=placements,reviewer="fixture"))
+
     def test_exact_combined_plan_retains_every_actor(self):
         args,placements=fixture_inputs()
         plan=prepare_plan(*args,placements=placements,reviewer="fixture")
