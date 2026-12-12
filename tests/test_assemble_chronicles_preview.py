@@ -94,3 +94,12 @@ class ChroniclesPreviewTests(unittest.TestCase):
         self.assertIsNone(inline_npc_projection(inputs|{"cast":[actor|{"comprehension":"nonverbal"}]},inline))
         self.assertIsNone(inline_npc_projection(inputs|{"cast":[actor|{"translation_sources":["someone"]}]},inline))
         self.assertIsNone(inline_npc_projection(inputs,inline|{"action":"Different answer"}))
+
+
+    def test_addressed_public_role_russian_inflection(self):
+        from scripts.native_turn import restored_addressed_actor
+        actors=[{"native_name":"elder","public_label":"Пожилой командир","name_known":False,"access":"same_room"},
+            {"native_name":"younger","public_label":"Молодой командир","name_known":False,"access":"same_room"}]
+        self.assertEqual(restored_addressed_actor("Эд переводит взгляд на пожилого командира.",actors,{"elder","younger"}),"elder")
+        self.assertIsNone(restored_addressed_actor("Эд смотрит на командира.",actors,{"elder","younger"}))
+        self.assertIsNone(restored_addressed_actor("Эд смотрит на пожилого командира.",actors,{"younger"}))
