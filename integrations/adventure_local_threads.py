@@ -25,7 +25,13 @@ def director_context(world,state):
     for name,r in sorted(world.all_npcs().items()):
         if r.location_id==world.player_location_id or r.location_id.startswith("edward_transit_") or r.tier.value=="dead":continue
         remote.append({"actor":name,"location":r.location_id,"role":r.role_summary,"goal":r.goal})
-    rows=[dict(t,due=t["next_minute"] is not None and t["next_minute"]<=now) for t in state if t["next_minute"] is not None]
+    # Keep existing story actors in the prompt even in large restored worlds.
+    active={t["actor"]:t for t in state if t["next_minute"] is not None}
+    remote.sort(key=lambda r:(r["actor"] not in active,
+        active[r["actor"]]["next_minute"] if r["actor"] in active else 0,r["actor"]))
+    locations={r["actor"]:r["location"] for r in remote}
+    rows=[dict(t,due=t["next_minute"]<=now and locations.get(t["actor"])==t["location"])
+          for t in active.values() if locations.get(t["actor"])==t["location"]]
     rows.sort(key=lambda t:(not t["due"],t["next_minute"],t["id"]))
     return {"minute":now,"remote_actors":remote[:80],"threads":rows[:MAX_THREADS]}
 
@@ -42,11 +48,19 @@ def propose(state,proposal,*,now,remote,source_id,source_hash):
     if not _text(note,1400):return None
     result=copy.deepcopy(state)
     if op=="open":
-        if set(proposal)!={"op","actor","note","next_in_minutes"} or not _delay(delay) or len(result)>=MAX_THREADS:return None
+        if set(proposal)!={"op","actor","note","next_in_minutes"} or not _delay(delay):return None
         name=proposal["actor"]
         if not isinstance(name,str) or name not in remote:return None
         if any(t["actor"]==name and t["next_minute"] is not None for t in result):return None
         ident=digest([name,source_id,source_hash])[:24]
+        if any(t["id"]==ident for t in result):return None
+        # The private native journal already holds every committed revision.
+        # Reclaim only a finished slot; never discard an unresolved story.
+        if len(result)>=MAX_THREADS:
+            finished=[t for t in result if t["next_minute"] is None]
+            if not finished:return None
+            oldest=min(finished,key=lambda t:(t["updated_minute"],t["id"]))
+            result.remove(oldest)
         row={"id":ident,"actor":name,"location":remote[name],"premise":note.strip(),"latest":None,
              "next_minute":now+delay,"updated_minute":now,"revision":0,"source_id":source_id,"source_hash":source_hash}
         result.append(row)
