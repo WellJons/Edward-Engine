@@ -12,7 +12,7 @@ def main():
     request=json.loads(a.input.read_text(encoding="utf-8"))
     if set(request)-{"preparation","astra_bridge","astra_request","destination","story_context_version"}!={"action","base","model","embedding_model"}:raise ValueError("Invalid local proposal input")
     if ("astra_bridge" in request)!=("astra_request" in request):raise ValueError("Incomplete Astra request")
-    if "story_context_version" in request and (type(request["story_context_version"]) is not int or request["story_context_version"]!=1 or not request.get("astra_bridge")):
+    if "story_context_version" in request and (type(request["story_context_version"]) is not int or request["story_context_version"] not in (1,2) or not request.get("astra_bridge")):
         raise ValueError("Invalid story context version")
     if "destination" in request:
         from local_web.story_routes import resolve
