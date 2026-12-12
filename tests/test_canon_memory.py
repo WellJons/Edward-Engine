@@ -180,3 +180,37 @@ class CanonMemoryTests(unittest.TestCase):
         self.assertTrue(canon_memory.related_index(canon_memory.load(self.data),P1,"Мир")["sources"][0]["cached"])
         canon_memory.refresh(self.data,NotionCanonReader(self.http),**PARAMS)
         self.assertFalse(canon_memory.related_index(canon_memory.load(self.data),P1,"Мир")["sources"][0]["cached"])
+
+
+    def test_batch_migration_documents_bound_to_current_scene(self):
+        older="00000000-0000-4000-8000-000000000265"
+        second="00000000-0000-4000-8000-000000000266"
+        self.http.pages[SCENE]["properties"]["Порядок"]={"type":"number","number":294}
+        self.http.pages[P1]["properties"]["Сцены"]=relation("","scenes",[older,second])
+        for sid,order,quote in ((older,215,"Старый меч."),(second,222,"Новая техника.")):
+            self.http.pages[sid]=page(sid,"History",{
+                "Статус":{"type":"select","select":{"name":"Канон"}},
+                "Порядок":{"type":"number","number":order}})
+            self.http.blocks[(sid,None)]={"results":[block(
+                "00000000-0000-4000-8000-000000000267","paragraph",quote+" Не выбранный текст.")],
+                "has_more":False}
+        canon_memory.refresh(self.data,NotionCanonReader(self.http),**PARAMS)
+        canon_memory.expand(self.data,NotionCanonReader(self.http),
+            entity_id=P1,relation="Сцены",page_ids=[older,second])
+        cached=canon_memory.load(self.data)
+        boundary={"source_id":SCENE,"source_scene":294}
+        choices=[{"scene_id":older,"quote":"Старый меч."},
+                 {"scene_id":second,"quote":"Новая техника."}]
+        calls=list(self.http.calls)
+        docs=canon_memory.migration_documents(cached,boundary,choices)
+        self.assertEqual([215,222],[d["scene_order"] for d in docs])
+        self.assertEqual([c["quote"] for c in choices],[d["excerpt"] for d in docs])
+        self.assertNotIn("Не выбранный текст",json.dumps(docs,ensure_ascii=False))
+        self.assertEqual(calls,self.http.calls)
+        for wrong in (boundary|{"source_scene":293},boundary|{"source_id":P1}):
+            with self.assertRaises(ArchiveError):
+                canon_memory.migration_documents(cached,wrong,choices)
+        with self.assertRaises(ValueError):
+            canon_memory.migration_documents(cached,boundary,[choices[0],choices[0]])
+        with self.assertRaises(ArchiveError):
+            canon_memory.migration_documents(cached,boundary,[choices[0]|{"quote":"Выдуманный текст."}])

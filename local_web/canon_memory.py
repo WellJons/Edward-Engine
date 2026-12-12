@@ -279,3 +279,34 @@ def history_document(memory,scene_id,quote,*,block_id=None):
         "source_version":page["last_edited_time"],"scene_order":_scene_order(page),
         "canon_status":"Канон","excerpt":quote,
         "evidence":f"Cached Notion source {page['source_hash']}; block {anchor['block_id']}; offsets {anchor['start']}:{anchor['end']}; snapshot {memory['hash']}. Exact excerpt; chronology and audience require review."}
+
+
+def migration_documents(memory,boundary,selections):
+    """Batch exact cached excerpts for the existing stopped migration.
+
+    IDs/order must agree, but Notion page hashes and legacy database source
+    hashes are different formats. This is source preparation, not proof that
+    the current endpoint or viewer perspective has been semantically reviewed.
+    """
+    validate(memory)
+    current=memory["packet"]["story"]["packet"]["current_scene"]
+    if (not isinstance(boundary,dict)
+        or boundary.get("source_id")!=current["id"]
+        or type(boundary.get("source_scene")) is not int
+        or boundary["source_scene"]!=_scene_order(current)):
+        raise ArchiveError("Cached Notion scene differs from migration boundary")
+    if not isinstance(selections,list) or not 1<=len(selections)<=500:
+        raise ValueError("Select 1–500 historical excerpts")
+    documents=[]
+    seen=set()
+    for selection in selections:
+        if (not isinstance(selection,dict)
+            or set(selection)-{"block_id"}!={"scene_id","quote"}):
+            raise ValueError("Each selection requires scene_id, quote and optional block_id")
+        sid=uuid_id(selection["scene_id"])
+        if sid in seen:
+            raise ValueError("Select one excerpt document per historical scene")
+        seen.add(sid)
+        documents.append(history_document(memory,sid,selection["quote"],
+            block_id=selection.get("block_id")))
+    return documents

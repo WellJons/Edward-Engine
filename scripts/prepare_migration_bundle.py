@@ -30,6 +30,21 @@ def read_drafts(path):
         raise ValueError("Review archive contains mixed source boundaries")
     return boundary,history["documents"],encounter
 
+def merge_history_documents(documents,additional):
+    """Reuse exact reviewed input documents; never silently replace a version."""
+    if not isinstance(documents,list) or not isinstance(additional,list):
+        raise ValueError("Expected historical document collections")
+    merged={}
+    for doc in [*documents,*additional]:
+        if not isinstance(doc,dict) or not isinstance(doc.get("source_id"),str):
+            raise ValueError("Historical document missing source identity")
+        sid=doc["source_id"]
+        if sid in merged and merged[sid]!=doc:
+            raise ValueError("Conflicting historical documents for source "+sid)
+        merged.setdefault(sid,doc)
+    return list(merged.values())
+
+
 def projections(capture,documents,encounter,*,reviewer,emit):
     """Emit independent exact private mappings and report unresolved stages."""
     from integrations.canon_migration_mapping import prepare_mapping,mapping_summary,material_candidates
@@ -73,8 +88,17 @@ def projections(capture,documents,encounter,*,reviewer,emit):
     stage("geography",lambda:prepare_geography(capture,reviewer=reviewer))
     stage("physical",lambda:prepare_physical(capture,results["identities"],reviewer=reviewer),deps=("identities",))
     stage("economy",lambda:prepare_economy(capture,results["geography"],reviewer=reviewer),deps=("geography",))
-    stage("live_history",lambda:prepare_live_history(capture,documents=documents,reviewer=reviewer))
-    stage("history_inventory",lambda:inventory(capture,live_supplement=results["live_history"]),deps=("live_history",))
+    if documents:
+        stage("live_history",lambda:prepare_live_history(capture,documents=documents,reviewer=reviewer))
+    else:
+        report["stages"]["live_history"]={"status":"not_supplied"}
+    # A missing or invalid optional supplement must not prevent examination
+    # of the already captured historical archive. Report the scope explicitly.
+    stage("history_inventory",lambda:inventory(capture,live_supplement=results.get("live_history")))
+    if "history_inventory" in results:
+        report["stages"]["history_inventory"]["coverage"]=(
+            "capture_and_live_supplement" if "live_history" in results else "capture_only")
+        report["stages"]["history_inventory"]["version_count"]=len(results["history_inventory"]["packet"]["versions"])
     stage("player_source",lambda:player_source(capture))
     def encounter_review():
         source,review=bind_source_draft(capture,results["identities"],encounter,reviewer=reviewer)
@@ -95,16 +119,27 @@ def main():
     parser.add_argument("--reviewer",required=True)
     parser.add_argument("--canon-world",default="chronicles")
     parser.add_argument("--capture",type=Path,help="Reuse an already captured exact private snapshot instead of DB")
+    parser.add_argument("--notion-data",type=Path,help="Existing private local Notion memory directory")
+    parser.add_argument("--notion-selections",type=Path,help="Private JSON list of exact historical excerpt selections")
     a=parser.parse_args()
+    if (a.notion_data is None)!=(a.notion_selections is None):
+        parser.error("Provide --notion-data and --notion-selections together")
     root=Path(__file__).resolve().parents[1]
     archive=a.draft_archive.resolve()
     target=a.out.resolve()
     existing=a.capture.resolve() if a.capture else None
-    if any(v.is_relative_to(root) for v in (archive,target,*([existing] if existing else []))) or target.exists():
+    notion_paths=[a.notion_data.resolve(),a.notion_selections.resolve()] if a.notion_data else []
+    if any(v.is_relative_to(root) for v in (archive,target,*([existing] if existing else []),*notion_paths)) or target.exists():
         parser.error("Use private inputs outside the checkout and a new output directory")
     if not a.reviewer.strip() or len(a.reviewer)>500:
         parser.error("Explicit reviewer required")
     boundary,docs,encounter=read_drafts(archive)
+    if notion_paths:
+        from local_web.canon_memory import load,migration_documents
+        if notion_paths[1].stat().st_size>8*1024*1024:
+            parser.error("Notion selection document too large")
+        selections=json.loads(notion_paths[1].read_text(encoding="utf-8-sig"))
+        docs=merge_history_documents(docs,migration_documents(load(notion_paths[0]),boundary,selections))
     if existing is None:
         from scripts.capture_migration_source import capture_current
         capture,_,_=capture_current(boundary,canon_world=a.canon_world)
