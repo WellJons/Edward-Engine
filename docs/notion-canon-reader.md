@@ -105,3 +105,30 @@ world/thread card state updates and canonical SQL acknowledgement are not yet
 connected to this adapter. It must not be used as evidence that the actual
 live story is playable. No canonical pages were written during development;
 tests use fake data only.
+
+
+## Reconcile a committed scene and resume from Notion
+
+The director can now omit `--current-scene` during canon-refresh or
+canon-preview if the current-point page contains a unique explicit active
+scene paragraph. The active paragraph takes precedence over historical
+page mentions. It uses the existing legacy heading or a managed active
+point marker; no hardcoded canon page IDs.
+
+`integrations.notion_canon_reconcile.publish_and_reconcile` reuses the same
+durable scene outbox. The reviewed metadata and explicit per-card old/new
+text deltas are bound to the committed receipt. For actual related cards,
+it adds a receipt-addressed history note retaining old and new values,
+updates only recognized existing fields, checks backlinks and promotes the
+new scene/current pointer before demoting the previous scene. The rest of
+the current-point page remains historical context. If a backlink cannot
+be written without truncation, the current pointer stays unchanged.
+The operator entrypoint is `local_web.director canon-publish-pending` with
+`--world`, `--source`, `--point`, and `--review` (private JSON with
+metadata and updates). Uses the existing database connection and
+EDWARD_NOTION_TOKEN; no new model call or automatic authority to modify
+the source. Notion writes are not transactional across pages: use a single
+writer and retry with exactly the same reviewed plan. No automatic
+generation of that plan, runtime scheduling, SQL acknowledgement, or
+canonical live activation is claimed. No real scene has been published
+during development.
