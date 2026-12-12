@@ -198,28 +198,101 @@ def stage_aftermath_report(base,*,receipt_hash,sender,recipient,authorized_sende
         close(session)
 
 
+def readiness_shape(value):
+    required={"formation","faction","recovered","care_spent","supply_asset","replenished","morale"}
+    if not isinstance(value,dict) or set(value)!=required:return False
+    def quantities(v,keys):
+        return isinstance(v,dict) and not set(v)-set(keys) and all(type(n) is int and 1<=n<=10**9 for n in v.values())
+    formation,faction,recovered,care_spent,supply_asset,replenished,morale=(
+        value[k] for k in ("formation","faction","recovered","care_spent","supply_asset","replenished","morale"))
+    return (all(isinstance(k,str) and _ID.fullmatch(k) for k in (formation,faction))
+        and type(recovered) is int and 0<=recovered<=10**9
+        and quantities(care_spent,("food","medicine")) and quantities(replenished,_SUPPLIES)
+        and bool(recovered)==bool(care_spent)
+        and (not recovered or {"food","medicine"}<=set(care_spent))
+        and (morale is None or morale in _MORALE)
+        and bool(recovered or replenished or morale is not None)
+        and ((isinstance(supply_asset,str) and bool(_ID.fullmatch(supply_asset))) if replenished else supply_asset is None))
+
+
+def readiness_plan(w,res,*,loc,formation,faction,recovered,care_spent,supply_asset,replenished,morale,log,facts):
+    """Read the actual existing roster, casualty evidence and local stocks, without mutation."""
+    import json
+    asset="formation_"+formation
+    holder="site:"+loc+":"+asset
+    state_key="edward.military.condition."+formation
+    fac=w.story.factions.get(faction)
+    if (not w.get_location(loc) or loc.startswith("edward_transit_")
+        or fac is None or asset not in fac.assets
+        or facts.get("edward.military.formation."+formation)!=faction+":"+loc
+        or holder not in res.ledger.holders()):
+        raise ValueError("Established formation at exact consequence boundary required")
+    depot=None
+    previous=json.loads(facts[state_key]) if state_key in facts else None
+    before={k:res.ledger.stock(holder,"personnel_"+k) for k in _STATES}
+    if any(v<0 or int(v)!=v for v in before.values()):
+        raise ValueError("Aggregate personnel must be whole individuals")
+    if recovered:
+        prior=[]
+        for e in log:
+            if e["kind"]!="military_review":
+                continue
+            r=json.loads(e["text"])
+            if r["formation"]!=formation or r["faction"]!=faction:
+                continue
+            rk="edward.military.aftermath."+digest({"source":r["source_id"],"formation":formation})
+            if facts.get(rk)==digest(r) and r["after"]["wounded"]>r["before"]["wounded"]:
+                prior.append(r["minute"])
+        if (not prior or max(prior)>=w.clock_minutes
+            or (previous and previous["minute"]>=w.clock_minutes)
+            or recovered>before["wounded"]):
+            raise ValueError("Recovery requires elapsed time and retained casualty evidence")
+    if replenished:
+        depot="site:"+loc+":"+supply_asset
+        if (supply_asset==asset or supply_asset not in fac.assets
+            or depot not in res.ledger.holders()
+            or any(res.ledger.stock(depot,k)<v for k,v in replenished.items())):
+            raise ValueError("Established local faction depot with available supplies required")
+    if any(res.ledger.stock(holder,k)+replenished.get(k,0)<v
+           for k,v in care_spent.items()):
+        raise ValueError("Insufficient supplies for reviewed care")
+    return before,previous,depot
+
+
+def readiness_available(world,value,*,actor,location):
+    """An authored recovery choice is offered only to the present formation commander."""
+    if not readiness_shape(value):return False
+    from integrations.adventure_physical import deceased
+    npc=world.get_npc(actor)
+    res=getattr(world,"_edward_resource_binding",None)
+    if (npc is None or deceased(world,actor) or npc.location_id!=location
+        or npc.faction!=value["faction"] or location==world.player_location_id
+        or res is None or res._closed):
+        return False
+    facts=world.to_dict()["world_facts"]
+    if facts.get("edward.military.commander."+value["formation"])!=actor:return False
+    try:
+        readiness_plan(world,res,loc=location,log=world.get_narrative_log(),facts=facts,**value)
+    except ValueError:
+        return False
+    return True
+
+
+def apply_authored_readiness(world,value,*,source,beat_id):
+    return apply_readiness(world,world._edward_resource_binding,source_id=source["id"],
+        source_hash=digest(_entry(source)),**value,reviewer="authored native storylet:"+beat_id,scope="synthetic")
+
+
 def apply_readiness(world,res,*,source_id,source_hash,formation,faction,
                     recovered,care_spent,supply_asset,replenished,morale,reviewer,scope,log=None):
     """Apply the original reviewed recovery and supply accounting to the live fork."""
     import json
     from concordia.contrib.components.game_master.stock_flow_ledger import Recipe
-    def quantities(value, keys):
-        return (isinstance(value,dict) and not set(value)-set(keys)
-                and all(type(v) is int and 1<=v<=10**9 for v in value.values()))
-
+    value={"formation":formation,"faction":faction,"recovered":recovered,"care_spent":care_spent,
+        "supply_asset":supply_asset,"replenished":replenished,"morale":morale}
     if (scope!="synthetic" or type(source_id) is not int or source_id<1
-        or not isinstance(formation,str) or not _ID.fullmatch(formation)
-        or not isinstance(faction,str) or not _ID.fullmatch(faction)
         or not isinstance(reviewer,str) or not 1<=len(reviewer.strip())<=500
-        or type(recovered) is not int or not 0<=recovered<=10**9
-        or not quantities(care_spent,("food","medicine"))
-        or not quantities(replenished,_SUPPLIES)
-        or (bool(recovered)!=bool(care_spent))
-        or (recovered and not {"food","medicine"}<=set(care_spent))
-        or (morale is not None and morale not in _MORALE)
-        or (not recovered and not replenished and morale is None)
-        or (replenished and (not isinstance(supply_asset,str) or not _ID.fullmatch(supply_asset)))
-        or (not replenished and supply_asset is not None)):
+        or not readiness_shape(value)):
         raise ValueError("Explicit reviewed readiness effects required")
     w=world
     if log is None:log=w.get_narrative_log()
@@ -247,34 +320,7 @@ def apply_readiness(world,res,*,source_id,source_hash,formation,faction,
         if (key in facts or "edward.military.aftermath."+suffix in facts
             or any(f.reason==reason for f in res.ledger.flows())):
             raise ValueError("Formation consequence already accounted for")
-        previous=json.loads(facts[state_key]) if state_key in facts else None
-        before={k:res.ledger.stock(holder,"personnel_"+k) for k in _STATES}
-        if any(v<0 or int(v)!=v for v in before.values()):
-            raise ValueError("Aggregate personnel must be whole individuals")
-        if recovered:
-            prior=[]
-            for e in log:
-                if e["kind"]!="military_review":
-                    continue
-                r=json.loads(e["text"])
-                if r["formation"]!=formation or r["faction"]!=faction:
-                    continue
-                rk="edward.military.aftermath."+digest({"source":r["source_id"],"formation":formation})
-                if facts.get(rk)==digest(r) and r["after"]["wounded"]>r["before"]["wounded"]:
-                    prior.append(r["minute"])
-            if (not prior or max(prior)>=w.clock_minutes
-                or (previous and previous["minute"]>=w.clock_minutes)
-                or recovered>before["wounded"]):
-                raise ValueError("Recovery requires elapsed time and retained casualty evidence")
-        if replenished:
-            depot="site:"+loc+":"+supply_asset
-            if (supply_asset==asset or supply_asset not in fac.assets
-                or depot not in res.ledger.holders()
-                or any(res.ledger.stock(depot,k)<v for k,v in replenished.items())):
-                raise ValueError("Established local faction depot with available supplies required")
-        if any(res.ledger.stock(holder,k)+replenished.get(k,0)<v
-               for k,v in care_spent.items()):
-            raise ValueError("Insufficient supplies for reviewed care")
+        before,previous,depot=readiness_plan(w,res,loc=loc,log=log,facts=facts,**value)
         supplies_before={k:res.ledger.stock(holder,k) for k in _SUPPLIES}
         for k,v in sorted(replenished.items()):
             depot_before=res.ledger.stock(depot,k)
