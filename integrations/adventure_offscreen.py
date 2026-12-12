@@ -635,6 +635,11 @@ def _commit(director,beat,*,source,location,kind):
     if battle is not None:
         from integrations.adventure_military import apply_authored_battle
         apply_authored_battle(world,battle,source=entry,beat_id=beat.id)
+        # Native warm resolution delivers its return value to the acting
+        # character. Keep the two-sided accounting in the private journal,
+        # not in that observation; own verified account follows separately.
+        return json.dumps({"beat":beat.id,"minute":world.clock_minutes,
+            "status":"local battle resolved"},sort_keys=True)
     elif readiness is not None:
         from integrations.adventure_military import apply_authored_readiness
         apply_authored_readiness(world,readiness,source=entry,beat_id=beat.id)
