@@ -102,19 +102,64 @@ def older_visible_echoes(turns,now,*,max_items=4):
     return list(reversed(found))
 
 
-def encounter_sources(turns,*,viewer,location,participants):
+def _cue_terms(text):
+    """Cheap lexical anchors; no inference that a matching word is a fact."""
+    import re
+    # Prefixes allow common inflections in Russian without another model.
+    return {word[:5] for word in re.findall(r"[^\W\d_]+",text.casefold())
+            if len(word)>=5 and word not in {"который","которая","которые","сейчас",
+                "почему","поэтому","просто","снова","очень","посмотреть","сказать",
+                "after","before","there","about","would","could","their","which"}}
+
+
+def _visible_excerpt(text,terms,*,limit=700):
+    """Keep verbatim evidence even when its original scene exceeds the budget.
+
+    The full text stays in the archive. A marked excerpt is never a summary
+    and cannot represent an entire scene or an unobserved follow-up.
+    """
+    import re
+    if len(text)<=limit:return text,None,len(_cue_terms(text)&terms)
+    # Prefer contiguous paragraphs near the actual cue; if none match,
+    # preserve the final frame. A long unbroken paragraph uses a bounded
+    # window near a matching token, or its end. Never insert invented words.
+    spans=[(m.start(),m.end()) for m in re.finditer(r"\S(?:[\s\S]*?\S)?(?=\n[ \t]*\n|\Z)",text)]
+    if not spans:spans=[(0,len(text))]
+    ranked=[]
+    for start,end in spans:
+        n=len(_cue_terms(text[start:end])&terms)
+        ranked.append((n,end,start))
+    score,end,start=max(ranked)
+    if end-start>limit:
+        import re
+        hits=[m.start() for m in re.finditer(r"[^\W\d_]+",text[start:end])
+            if m.group().casefold()[:5] in terms and len(m.group())>=5]
+        start=max(start,min(end-limit,start+hits[0]-limit//3)) if hits else end-limit
+        end=start+limit
+    # Expand backward within budget to retain the nearby preceding action.
+    if end-start<limit:
+        previous=[a for a,b in spans if a<start and end-a<=limit]
+        if previous:start=min(previous)
+    excerpt=text[start:end]
+    return excerpt,{"start":start,"end":end,"original_length":len(text)},len(_cue_terms(excerpt)&terms)
+
+
+def encounter_sources(turns,*,viewer,location,participants,cue=""):
     """Bounded player-visible causal context BEFORE native foreground resolution.
 
-    Select exact old encounters by actor identity or settled location, not
-    lexical guesses about a promise. Keep both earliest and recent evidence
-    for each group so a long gap or repetitive recent chat cannot erase all
-    early history. No director plans, private NPC knowledge or world facts.
+    Preserve earliest/latest actual encounters and reserve space for a cue-
+    relevant earlier episode even when many routine interactions followed.
+    A lexical match merely retrieves historical evidence, not a payoff.
+    No private NPC memories, future plans or global journal are included.
     """
     from integrations.adventure_talemate_scene import checked_turn
     if not isinstance(viewer,str) or not viewer or not isinstance(location,str) or not location:
         raise ValueError("Expected exact viewer and local native location")
+    if not isinstance(cue,str):raise ValueError("Expected player-visible recall cue")
+    terms=_cue_terms(cue[:4000])
     names=set(participants)-{viewer}
     groups={}
+    relevant=[]
     for raw in turns:
         old=checked_turn(raw)
         if old["viewer"]!=viewer:
@@ -126,32 +171,36 @@ def encounter_sources(turns,*,viewer,location,participants):
                 group=("site",location)
             else:
                 continue
-            if len(e["text"])>700:
-                continue
+            text,span,score=_visible_excerpt(e["text"],terms)
             a=old["action"]
             # The player's previous attempt is not evidence that the NPC
             # heard it or that it succeeded. Keep the actual result distinct.
             attempt=({"id":a["id"],"text":a["text"],"source_hash":digest(a)}
                      if a is not None and a["location_id"]==e["location_id"]
                      and len(a["text"])<=350 else None)
+            event={"id":e["id"],"kind":e["kind"],"actor":e["actor"],
+                "location_id":e["location_id"],"text":text,"source_hash":digest(e)}
+            if span is not None:event["excerpt"]=span
             row={"revision":old["revision"],"minute":old["minute"],
-                 "event":{"id":e["id"],"kind":e["kind"],"actor":e["actor"],
-                          "location_id":e["location_id"],"text":e["text"],"source_hash":digest(e)},
-                 "player_attempt":attempt}
+                 "event":event,"player_attempt":attempt}
             if group not in groups:groups[group]=[row,row]
             else:groups[group][1]=row
-    # Actor-specific encounters take precedence over a familiar site.
-    # Among actors prefer the most recently encountered, while reserving
-    # space for their earliest source. No more than 6 distinct events.
+            if score:
+                relevant.append((score,group[0]=="actor",row))
     ordered=sorted(groups,key=lambda g:(g[0]!="actor",-groups[g][1]["event"]["id"],g[1]))
     selected=[];used=set()
     import json
+    def add(row):
+        ident=row["event"]["id"]
+        if ident in used or len(selected)>=6:return
+        if len(json.dumps([*selected,row],ensure_ascii=False,separators=(",",":")))>3600:
+            return
+        selected.append(row);used.add(ident)
+    # Reserve one current and one founding encounter before older recall.
+    if ordered:
+        add(groups[ordered[0]][1]);add(groups[ordered[0]][0])
+    for _,_,row in sorted(relevant,key=lambda x:(-x[0],not x[1],-x[2]["event"]["id"]))[:2]:
+        add(row)
     for index in (1,0):
-        for g in ordered:
-            row=groups[g][index];ident=row["event"]["id"]
-            if ident in used:continue
-            if len(selected)>=6:break
-            if len(json.dumps([*selected,row],ensure_ascii=False,separators=(",",":")))>3600:
-                continue
-            selected.append(row);used.add(ident)
+        for g in ordered:add(groups[g][index])
     return sorted(selected,key=lambda r:r["event"]["id"])
