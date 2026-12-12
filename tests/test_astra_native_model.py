@@ -186,6 +186,7 @@ class AstraNativeTests(unittest.TestCase):
         profile={"mode":"astra_shared_synthetic"}
         after={"packet":{"minute":42},"sha256":"old"}
         with patch("integrations.adventure_world_initiative.opportunities") as options, \
+             patch("integrations.adventure_military.prepare_selected_commander",return_value=False), \
              patch("integrations.adventure_turn_review.advance_world_step") as advance, \
              patch("scripts.native_turn.snapshot",return_value=after) as snapshot, \
              patch("integrations.adventure_turn_review.stage_autonomous",return_value={"packet":{"entries":[]}}) as stage:
@@ -213,6 +214,7 @@ class AstraNativeTests(unittest.TestCase):
         profile={"mode":"astra_shared_synthetic"}
         with patch("integrations.adventure_world_initiative.opportunities",return_value=[
                 {"kind":"remote_initiative","actor":"Oren"}]), \
+             patch("integrations.adventure_military.prepare_selected_commander",return_value=False), \
              patch("integrations.adventure_turn_review.advance_world_step"), \
              patch("scripts.native_turn.snapshot") as snapshot, \
              patch("integrations.adventure_turn_review.stage_autonomous") as stage:
