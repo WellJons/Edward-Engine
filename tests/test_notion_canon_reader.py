@@ -42,6 +42,12 @@ def block(ident,kind,text,*,children=False):
             kind:{"rich_text":rich(text)}}
 
 
+def page_mention(ident,target,title="Current scene"):
+    return {"id":ident,"type":"paragraph","has_children":False,
+            "paragraph":{"rich_text":[{"type":"mention","plain_text":title,
+                "mention":{"type":"page","page":{"id":target}}}]}}
+
+
 class FakeNotion:
     def __init__(self):
         self.pages={}
@@ -75,7 +81,11 @@ class NotionCanonReaderTests(unittest.TestCase):
     def setUp(self):
         self.http=FakeNotion()
         self.http.pages[POINT]=page(POINT,"Текущая точка истории")
+        self.http.blocks[(POINT,None)]={"results":[page_mention(
+            "00000000-0000-4000-8000-000000000003",SCENE)],
+            "has_more":False,"next_cursor":None}
         self.http.pages[SCENE]=page(SCENE,"Сцена 294",{
+            "Статус":{"id":"status","type":"status","status":{"name":"Текущая"}},
             "Персонажи":relation("Персонажи","r1",[P1,P2]),
             "Нарративные нити":relation("Нарративные нити","r2",[THREAD]),
             "Причинные предшественники":relation("Причинные предшественники","r3",PREDS)})
@@ -104,6 +114,26 @@ class NotionCanonReaderTests(unittest.TestCase):
         from core.turns import digest
         self.assertEqual(result["hash"],digest(p))
         self.assertTrue(all(method=="GET" for method,_ in self.http.calls))
+
+    def test_story_context_requires_exact_current_scene_pointer(self):
+        self.http.blocks[(POINT,None)]={"results":[],"has_more":False,"next_cursor":None}
+        with self.assertRaisesRegex(ArchiveError,"does not reference"):
+            self.reader().read_story_context(current_point_id=POINT,current_scene_id=SCENE)
+
+    def test_story_context_rejects_a_scene_not_marked_current(self):
+        self.http.pages[SCENE]["properties"]["Статус"]["status"]["name"]="Отменена"
+        with self.assertRaisesRegex(ArchiveError,"not marked as current"):
+            self.reader().read_story_context(current_point_id=POINT,current_scene_id=SCENE)
+
+    def test_public_summary_omits_raw_page_bodies(self):
+        from integrations.notion_canon_reader import public_summary
+        snapshot=self.reader().read_story_context(current_point_id=POINT,current_scene_id=SCENE)
+        summary=public_summary(snapshot)
+        self.assertFalse(summary["write_allowed"])
+        self.assertEqual(summary["current_scene"]["title"],"Сцена 294")
+        self.assertNotIn("blocks",summary["current_scene"])
+        self.assertNotIn("properties",summary["current_scene"])
+        self.assertEqual(summary["omitted_predecessor_count"],1)
 
     def test_entity_context_expands_scenes_world_threads_and_predecessors(self):
         entity="00000000-0000-4000-8000-000000000060"

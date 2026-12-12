@@ -1629,3 +1629,19 @@ Use a native Git clone, not the old ZIP release. The existing updater now
 supports `--native` and `--select-native SHA`. The latter changes only
 the selected source pointer; no application or save is rolled back.
 See the root README for Windows installation and version selection.
+
+## Read-only Notion canon preview
+
+The local director includes a one-shot diagnostic for the live Notion source. It is intentionally separate from the synthetic rehearsal worker: it does not send canonical text to Astra, does not create a local story turn, does not write to Notion and does not open the SQLite chat database.
+
+In PowerShell, set the integration token only in the current shell, then pass the exact current-point and scene page IDs:
+
+```powershell
+$env:EDWARD_NOTION_TOKEN = "<NOTION_INTEGRATION_TOKEN>"
+python -m local_web.director canon-preview --current-point "<CURRENT_POINT_PAGE_ID>" --current-scene "<CURRENT_SCENE_PAGE_ID>"
+Remove-Item Env:EDWARD_NOTION_TOKEN
+```
+
+Optional `--entity "<CHARACTER_PAGE_ID>"` may be repeated to inspect relation-first entity links (`Сцены`, `Мир`, `Нарративные нити`, `Причинные предшественники`). Share the required Notion pages with the integration. The report contains only titles, page IDs, last-edited timestamps, hashes and relation counts—not page bodies or hidden profile values. The configured current point must actually mention the selected current scene, and a present scene `Статус` must equal `Текущая`. A separate world snapshot is not assumed current merely because its title says so.
+
+This command verifies source access and relation wiring only. It does not activate the live V5 story runtime or make the synthetic local site canonical.

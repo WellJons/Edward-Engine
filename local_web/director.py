@@ -1,12 +1,19 @@
 """Local operator interface for draft replies; never modifies canon."""
 import argparse
 import json
+import os
 from pathlib import Path
 from local_web.store import Store
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--data",type=Path,default=Path.home()/".edward-local")
     sub=p.add_subparsers(dest="command",required=True)
+    canon=sub.add_parser("canon-preview",help="Read-only Notion canon relation check; no local DB or canon writes")
+    canon.add_argument("--current-point",required=True)
+    canon.add_argument("--current-scene",required=True)
+    canon.add_argument("--entity",action="append",default=[])
+    canon.add_argument("--predecessors",type=int,default=3)
+    canon.add_argument("--per-relation",type=int,default=3)
     sub.add_parser("pending")
     sub.add_parser("native-enable")
     sub.add_parser("native-status")
@@ -23,6 +30,22 @@ def main():
     r=sub.add_parser("reply")
     r.add_argument("--request",required=True); r.add_argument("--file",type=Path,required=True)
     a=p.parse_args()
+    if a.command=="canon-preview":
+        token=os.environ.get("EDWARD_NOTION_TOKEN")
+        if not token:p.error("Set EDWARD_NOTION_TOKEN in this shell; the token is never saved")
+        from core.archive import ArchiveError,ArchivePending
+        from integrations.notion_canon_reader import NotionCanonReader,public_summary
+        try:
+            reader=NotionCanonReader.from_token(token)
+            snapshot=reader.read_story_context(current_point_id=a.current_point,
+                current_scene_id=a.current_scene,predecessor_limit=a.predecessors)
+            entities=[reader.read_entity_context(ident,per_relation_limit=a.per_relation)
+                for ident in a.entity]
+            print(json.dumps(public_summary(snapshot,entities),ensure_ascii=False,
+                allow_nan=False,indent=2))
+        except (ArchiveError,ArchivePending,ValueError) as exc:
+            p.error("Notion preview failed: "+str(exc))
+        return
     if a.data.resolve().is_relative_to(Path(__file__).resolve().parents[1]): p.error("Data must be outside repository")
     s=Store(a.data/"chat.sqlite3")
     if a.command=="pending": print(json.dumps(s.page("chronicles")["active"],ensure_ascii=False))

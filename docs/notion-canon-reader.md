@@ -37,3 +37,17 @@ Use `reader.read_entity_context(character_page_id)` when the director needs the 
 - The reader has no write method and returns `write_allowed: false`. It does not create, revise, archive or publish canon.
 - The default limits bound page count, block count, nesting depth, relation pagination and text size. Exceeding a limit is an explicit error, not permission to truncate silently.
 - The live story remains at its existing Notion endpoint until a separate reviewed commit is explicitly performed.
+
+## Exact endpoint check
+
+The configured current-point page must contain a real Notion page mention (or link-to-page block) to the configured scene ID. If the scene has a `Статус` property, it must be `Текущая`. This prevents a stale page ID or cancelled scene from being accepted merely because its title looks plausible. The reader does not guess the scene from a broad search result and does not automatically load a separate world snapshot that may describe an older date.
+
+## Read-only local diagnostic
+
+Set `EDWARD_NOTION_TOKEN` in the current shell and run:
+
+```powershell
+python -m local_web.director canon-preview --current-point "<current-point-page-id>" --current-scene "<current-scene-page-id>" --entity "<character-page-id>"
+```
+
+The command is GET-only, does not create/open the local SQLite store, does not persist the token or snapshot, and prints source IDs, titles, edit timestamps, hashes and relation summaries only. It never prints page bodies, hidden profile properties or secrets. Repeat `--entity` for additional entity cards when needed. The output is a diagnostic report, not a story context handed to Astra and not a canonical publication.

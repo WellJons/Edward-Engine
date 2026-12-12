@@ -44,6 +44,96 @@ def _rich_text(items):
     return "".join(result)
 
 
+def _rich_text_page_refs(items):
+    if not isinstance(items, list):
+        raise ArchiveError("Notion rich text is not a list")
+    refs = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("type") != "mention":
+            continue
+        mention = item.get("mention")
+        page = mention.get("page") if isinstance(mention, dict) else None
+        if isinstance(page, dict) and page.get("id"):
+            refs.append(uuid_id(page["id"]))
+    return list(dict.fromkeys(refs))
+
+
+def _block_mentions(payload):
+    refs = []
+    if not isinstance(payload, dict):
+        return refs
+    for key in ("rich_text", "title", "caption"):
+        if isinstance(payload.get(key), list):
+            refs.extend(_rich_text_page_refs(payload[key]))
+    if isinstance(payload.get("cells"), list):
+        for cell in payload["cells"]:
+            if isinstance(cell, list):
+                refs.extend(_rich_text_page_refs(cell))
+    return list(dict.fromkeys(refs))
+
+
+def _page_references(page):
+    refs = set()
+    stack = list(page.get("blocks", []))
+    while stack:
+        block = stack.pop()
+        if not isinstance(block, dict):
+            continue
+        refs.update(block.get("mentions", []))
+        linked = block.get("linked_page_id")
+        if linked:
+            refs.add(linked)
+        stack.extend(block.get("children", []))
+    return refs
+
+
+def _summary_page(page):
+    return {
+        "id": page["id"],
+        "title": page["title"],
+        "last_edited_time": page["last_edited_time"],
+        "source_hash": page["source_hash"],
+        "block_count": len(page["blocks"]),
+    }
+
+
+def public_summary(snapshot, entity_contexts=()):
+    """Return bounded source metadata, never page bodies or hidden profiles."""
+    packet = snapshot.get("packet") if isinstance(snapshot, dict) else None
+    if (not isinstance(packet, dict) or packet.get("schema") != "edward_notion_story_context_v1"
+        or packet.get("write_allowed") is not False or packet.get("canonical") is not True
+        or not isinstance(snapshot.get("hash"), str)):
+        raise ArchiveError("Invalid read-only canon snapshot")
+    entities = []
+    for result in entity_contexts:
+        entity_packet = result.get("packet") if isinstance(result, dict) else None
+        if (not isinstance(entity_packet, dict)
+            or entity_packet.get("schema") != "edward_notion_entity_context_v1"
+            or entity_packet.get("write_allowed") is not False):
+            raise ArchiveError("Invalid read-only entity context")
+        related = {}
+        for name, value in entity_packet["related"].items():
+            related[name] = {
+                "pages": [_summary_page(page) for page in value["pages"]],
+                "omitted_count": len(value["omitted_ids"]),
+            }
+        entities.append({"entity": _summary_page(entity_packet["entity"]), "related": related,
+                         "context_hash": result["hash"]})
+    return {
+        "schema": "edward_notion_canon_preview_v1",
+        "canonical": True,
+        "write_allowed": False,
+        "context_hash": snapshot["hash"],
+        "current_point": _summary_page(packet["current_point"]),
+        "current_scene": _summary_page(packet["current_scene"]),
+        "participants": [_summary_page(page) for page in packet["participants"]],
+        "threads": [_summary_page(page) for page in packet["threads"]],
+        "causal_predecessors": [_summary_page(page) for page in packet["causal_predecessors"]],
+        "omitted_predecessor_count": len(packet["omitted_predecessor_ids"]),
+        "entities": entities,
+    }
+
+
 def _block_text(kind, payload):
     if not isinstance(payload, dict):
         return ""
@@ -211,6 +301,7 @@ class NotionCanonReader:
                         "id": ident,
                         "type": kind,
                         "text": _block_text(kind, payload),
+                        "mentions": _block_mentions(payload),
                         "has_children": bool(raw.get("has_children")),
                     }
                     if kind == "link_to_page":
@@ -309,6 +400,11 @@ class NotionCanonReader:
             raise ValueError("Invalid relation-first story context request")
         point = self.read_page(current_point_id)
         scene = self.read_page(current_scene_id)
+        if scene["id"] not in _page_references(point):
+            raise ArchiveError("Current point does not reference the configured current scene")
+        scene_status = scene["properties"].get("Статус")
+        if scene_status is not None and scene_status != "Текущая":
+            raise ArchiveError("Configured scene is not marked as current")
         def related_ids(key):
             name = relation_names[key]
             if name not in scene["relations"]:
