@@ -61,6 +61,10 @@ class FixtureResponder:
                 assert "EARLIER PLAYER-VISIBLE ENCOUNTERS" in prompt
                 assert "Inspect the ferry gate." in prompt
                 assert "REMOTE_PRIVATE_SESSION_478" not in prompt.split("EARLIER PLAYER-VISIBLE ENCOUNTERS",1)[1]
+            if "Тренировка: Импульс → Mera" in prompt:
+                assert '"result": "blocked"' in prompt and '"player_mana": 4' in prompt
+                return json.dumps({"narrative_event":"Учебный импульс разбился о барьер Меры.",
+                    "delta":{"advance_minutes":1,"npcs_addressed":["Mera"]}},ensure_ascii=False)
             if "Перейти: watch_house" in prompt:
                 assert '"destination": "watch_house"' in prompt
                 return json.dumps({"narrative_event":"The traveler leaves the ferry landing for the watch house.","delta":{"move_to":"watch_house","advance_minutes":15}})
@@ -168,22 +172,33 @@ def exercise(folder,talemate):
         try:store.send("chronicles",str(uuid.uuid4()),"Перейти: unknown")
         except Conflict:pass
         else:raise AssertionError("Unknown route accepted")
+        from integrations.adventure_story_combat import ACTION
+        combat=turn(store,ACTION)
+        saved=Store(path).native_base()
+        physical=saved["packet"]["world"]["packet"]["physical"]
+        assert len(physical["outcomes"])==1 and physical["outcomes"][0]["result"]=="blocked"
+        assert len(physical["attempts"])==2 and physical["reactions"][0]["reflex_id"]=="integration-test-training-ward"
+        assert not physical["injuries"]
+        assert len(saved["packet"]["turns"])==4
+        assert saved["packet"]["turns"][-1]["packet"]["action"]["text"]==ACTION
+        assert any("барьер" in e["text"] for e in saved["packet"]["turns"][-1]["packet"]["consequences"])
+        assert not [x for x in responder.calls if x.startswith("web-narr-")]
         before=store.native_base()
         fourth=turn(store,"Перейти: watch_house")
         after=Store(path).native_base()
-        assert after["packet"]["turns"][:3]==before["packet"]["turns"]
+        assert after["packet"]["turns"][:4]==before["packet"]["turns"]
         world=after["packet"]["world"]["packet"]
         assert _native_ledger(world)["player_location_id"]=="watch_house"
         assert Store(path).world_reference()["reference"]["scene"]["place"]=="Watch House"
         assert world["minute"]-before["packet"]["world"]["packet"]["minute"]>=15
         assert any(e["kind"]=="arrival" and e["location_id"]=="watch_house" for e in after["packet"]["turns"][-1]["packet"]["consequences"])
         report=audit(path)
-        assert report["revision"]==4 and not report["pending_action"]
+        assert report["revision"]==5 and not report["pending_action"]
         backup=folder/"verified.sqlite3"
         verified_backup(path,backup)
         assert Store(backup).native_base()==store.native_base()
         print(json.dumps({"scope":"synthetic","transport":"deterministic_fixture",
-            "model_called":False,"revision":4,"human_actions":3,"world_actions":1,
+            "model_called":False,"revision":5,"human_actions":4,"world_actions":1,
             "unique_bridge_requests":len(responder.calls),"archive_verified":True}))
 
 def main():
