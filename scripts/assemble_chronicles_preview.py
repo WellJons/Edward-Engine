@@ -207,6 +207,19 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action,t
         client=AstraClient(bridge,allow_shared_director=True)
         checkpoint,projection=project_with_astra(session,base,args[0],args[1],plan,
             review["source"],binding,client=client,request=request,scope="synthetic")
+        # A player sentence must not require another browser message just to
+        # hear the addressed NPC reply. Deliver approved personal observations
+        # first, then reuse the existing native local-response scheduler.
+        if action is not None:
+            from scripts.native_turn import complete_local_response
+            if complete_local_response(session[0]):
+                # Review the entire turn for the final public transcript, but
+                # the pending queue contains only the newly added observations.
+                # Earlier events can therefore ground actual translations.
+                checkpoint,projection=project_with_astra(session,base,args[0],args[1],plan,
+                    review["source"],binding,client=client,request=request+"-reply",scope="synthetic")
+                step["minute"]=checkpoint["packet"]["minute"]
+                step["npc_response_completed"]=True
         saved={"status":"native_restored_local_candidate","plan":plan,"routes":args[3],
             "encounter_binding":binding,"resume":old["resume"],"checkpoint":checkpoint,
             "previous_checkpoint":base["hash"],"step":step,"projection":projection,
