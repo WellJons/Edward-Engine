@@ -73,6 +73,7 @@ def main():
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--astra-bridge",type=Path,help="Construct a native restored session, not only a detached ledger")
     parser.add_argument("--resume-session",type=Path,help="Advance an existing stopped restored session on a disposable branch")
+    parser.add_argument("--talemate-python",type=Path,help="Use the already installed Talemate environment to archive the step")
     choice=parser.add_mutually_exclusive_group()
     choice.add_argument("--action",help="Exactly one voluntary human action")
     choice.add_argument("--world-step",action="store_true",help="Advance one actual local NPC without taking a human action")
@@ -86,7 +87,8 @@ def main():
         if a.astra_bridge is None or not a.allow_shared_director or (a.action is None and not a.world_step):
             parser.error("Resuming requires explicit Astra director and one action or world-step")
         if a.resume_session.resolve().is_relative_to(root):parser.error("Keep session outside checkout")
-    elif a.action is not None or a.world_step:parser.error("Use --resume-session to play an existing checkpoint")
+    elif a.action is not None or a.world_step or a.talemate_python is not None:parser.error("Use --resume-session to play an existing checkpoint")
+    if a.talemate_python is not None and not a.talemate_python.is_file():parser.error("Existing Talemate Python not found")
     profiles_path=a.data/"notion_profiles.json"
     notion_profiles=json.loads(profiles_path.read_text(encoding="utf-8-sig")) if profiles_path.is_file() else None
     args,binding=build_preview(a.data,notion_profiles=notion_profiles)
@@ -95,7 +97,7 @@ def main():
         if a.astra_bridge.resolve().is_relative_to(root):parser.error("Keep bridge outside checkout")
         if a.resume_session is not None:
             return advance_session(a.data,target,args,binding,notion_profiles,bridge=a.astra_bridge,
-                previous=a.resume_session,action=a.action)
+                previous=a.resume_session,action=a.action,talemate_python=a.talemate_python)
         return initialize_session(a.data,target,args,binding,notion_profiles,bridge=a.astra_bridge)
     if a.allow_shared_director:parser.error("Shared director requires --astra-bridge")
     from integrations.adventure_migration_assembly import assemble
@@ -151,7 +153,7 @@ def initialize_session(data,target,args,binding,profiles,*,bridge):
     finally:close_rehearsal(session)
 
 
-def advance_session(data,target,args,binding,profiles,*,bridge,previous,action):
+def advance_session(data,target,args,binding,profiles,*,bridge,previous,action,talemate_python=None):
     """Advance exactly one local step using the existing native session.
 
     Output is a private candidate on the same origin. The previous checkpoint
@@ -174,6 +176,13 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action):
         action=action.strip()
         if not action or len(action)>16000:raise ValueError("Explicit nonempty human action required")
     base=old["checkpoint"]
+    pending=target.with_name(target.name+".pending")
+    if talemate_python is not None and pending.is_file():
+        saved=json.loads(pending.read_text(encoding="utf-8-sig"))
+        if (saved.get("previous_checkpoint")!=base["hash"] or saved.get("plan")!=plan
+            or saved.get("step",{}).get("action")!=action):
+            raise ValueError("Existing pending archive belongs to another step")
+        return finish_local_archive(data,target,previous,saved,talemate_python)
     request="resume-step-"+digest([base["hash"],action])[:48]
     director={"bridge":str(Path(bridge).resolve()),"request":request,"allow_shared_director":True}
     consumed=[]
@@ -203,6 +212,10 @@ def advance_session(data,target,args,binding,profiles,*,bridge,previous,action):
             "previous_checkpoint":base["hash"],"step":step,"projection":projection,
             "notion_recall":{"status":recalled["status"],"excerpt_count":len(recalled["excerpts"])},
             "canonical_activation_allowed":False}
+        if talemate_python is not None:
+            from core.native_session_store import _atomic_json
+            _atomic_json(pending,saved,immutable=True)
+            return finish_local_archive(data,target,previous,saved,talemate_python)
         write_new(target,saved)
         print(json.dumps({"status":saved["status"],"minute":checkpoint["packet"]["minute"],
             "human_steps":step["human_steps"],"visible":projection["packet"]["visible"],
@@ -239,6 +252,37 @@ def recall_local_history(data,memory,plan,action):
         and canon_memory._scene_order(p)<boundary["source_scene"]}
     rows=canon_memory.excerpts(memory,cue[:2000],limit=16)["excerpts"]
     return {"status":status,"excerpts":[r for r in rows if r["id"] in earlier][:4]}
+
+
+def finish_local_archive(data,target,previous,saved,talemate_python):
+    """Reuse the existing isolated native archive worker; no model replay."""
+    import os
+    import subprocess
+    from scripts.native_session import ALLOWED_ENV
+    from core.native_session_store import _atomic_json
+    pending=target.with_name(target.name+".pending")
+    archive=target.with_name(target.name+".talemate")
+    root=Path(__file__).resolve().parents[1]
+    python=Path(talemate_python).resolve()
+    env={k:v for k,v in os.environ.items() if k.upper() in ALLOWED_ENV and k.upper()!="OLLAMA_HOST"}
+    env.update(PYTHONUTF8="1",PYTHONHASHSEED="0",PYTHONPATH=str(root))
+    if not archive.is_file():
+        subprocess.run([str(python),"-m","scripts.native_archive_worker",
+            "--candidate",str(pending.resolve()),"--base",str(Path(previous).resolve()),
+            "--local-data",str(Path(data).resolve()),"--out",str(archive.resolve())],
+            cwd=python.parents[2],env=env,check=True,timeout=180)
+    pair=json.loads(archive.read_text(encoding="utf-8-sig"))
+    p=pair["packet"]
+    if (digest(p)!=pair["hash"] or p["checkpoint"]!=saved["checkpoint"]["hash"]
+        or p["projection"]!=saved["projection"]["hash"]
+        or p["status"]!="private_restored_talemate_archive"):
+        raise ValueError("Talemate archive belongs to another native step")
+    saved=saved|{"talemate":pair}
+    _atomic_json(target,saved,immutable=True)
+    print(json.dumps({"status":saved["status"],"minute":saved["checkpoint"]["packet"]["minute"],
+        "human_steps":saved["step"]["human_steps"],"visible":saved["projection"]["packet"]["visible"],
+        "notion_recall":saved["notion_recall"],"talemate_messages":len(p["native_scene"]["history"]),
+        "model":"astra_shared_director","canonical_activation_allowed":False},ensure_ascii=False))
 
 if __name__=="__main__":
     main()
