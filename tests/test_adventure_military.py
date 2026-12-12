@@ -116,6 +116,18 @@ class MilitaryTests(unittest.TestCase):
                 self.assertNotIn("fixture:aggregate outcome",packet["report"]["claim"])
                 self.assertIn("historical_formation_report",str(received[0].observation_queue.get_all().get("Tarin",[])))
                 self.assertNotIn("historical_formation_report",str(received[0].observation_queue.get_all().get("Mera",[])))
+                from integrations.adventure_military import commander_opportunities,prepare_selected_commander
+                clock=received[0].ledger.clock_minutes
+                self.assertEqual([],commander_opportunities(received,selected_actor="Mera"))
+                self.assertEqual([{"formation":name,"recipient":report_kw["recipient"],
+                    "message_id":report["dispatch_id"]}],commander_opportunities(received,selected_actor="Tarin"))
+                self.assertFalse(prepare_selected_commander(received,"Mera"))
+                self.assertTrue(prepare_selected_commander(received,"Tarin"))
+                self.assertFalse(prepare_selected_commander(received,"Tarin"))
+                self.assertEqual(clock,received[0].ledger.clock_minutes)
+                self.assertEqual(0,received[0].player_steps_completed)
+                self.assertIn(SALIENT_TAG+" received report",str(received[0].observation_queue.get_all().get("Tarin",[])))
+                self.assertNotIn(SALIENT_TAG+" received report",str(received[0].observation_queue.get_all().get("Mera",[])))
                 with self.assertRaisesRegex(ValueError,"already dispatched"):
                     stage_aftermath_report(p["world"],**report_kw)
             finally:
