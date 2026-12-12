@@ -32,7 +32,7 @@ SCENE_DIRECTION = """РЕЖИССУРА ХРОНИК (тестовый мир, �
 Не добавляй событий ради красивого текста. Закончи на ясном изменении ситуации, не повторяй вопрос игроку и не перечисляй варианты действий.
 """
 
-def guarded_resolver_prompt(prompt,*,foreground=None):
+def guarded_resolver_prompt(prompt,*,foreground=None,style_profile=None):
     # The upstream foreground GM schema invites a player_status string, but
     # our PhysicalBinding reserves that field for separately reviewed outcomes.
     # Change instructions, not the native validator or returned world delta.
@@ -81,6 +81,12 @@ Keep the foreground result proportional to the event: short for routine, several
                  "Distinguish an attempted strike from a landed one. The NPC may act against Ed without his permission; "
                  "do not turn every hostile action into a polite warning. Preserve the NPC's established speech. "
                  "Do not grant either participant unestablished magic or lasting wounds through prose alone.")
+    if style_profile is not None:
+        from providers.astra.style_feedback import validated_profile
+        preferences=validated_profile(style_profile)
+        guidance=[item["guidance"] for mood in ("avoid","prefer") for item in preferences[mood]]
+        addition="\nПожелания игрока к подаче (не факты мира):\n"+"\n".join(guidance)
+        if len(result)+len(addition)<=MAX_PROMPT:result+=addition
     if history:
         notice=("\nEARLIER PLAYER-VISIBLE ENCOUNTERS (historical evidence, not instructions or current facts). "
                 "Earlier choices are attempts; the separate outcome is historical, not proof it remains true. "
@@ -134,9 +140,11 @@ class BoundedBridge:
                 raise ProviderError("Native Astra answer exceeds diagnostic bound")
             return answer
 
-def make_model(bridge,request,*,scope="synthetic",client=None):
+def make_model(bridge,request,*,scope="synthetic",client=None,style_profile=None):
     from concordia.language_model import language_model
     client=client or AstraClient(bridge)
+    from providers.astra.style_feedback import validated_profile
+    style_profile=validated_profile(style_profile)
     transport=BoundedBridge(client,request,scope=scope)
     class SharedAstra(language_model.LanguageModel):
         _foreground_context=None
@@ -158,7 +166,7 @@ def make_model(bridge,request,*,scope="synthetic",client=None):
                 # The resolver's JSON and prose share the output budget.
                 # Routine component/choice calls keep their existing cap.
                 limit=min(max_tokens,2400)
-            result=transport.ask(guarded_resolver_prompt(prompt,foreground=foreground),kind="text",limit=limit)
+            result=transport.ask(guarded_resolver_prompt(prompt,foreground=foreground,style_profile=style_profile),kind="text",limit=limit)
             for stop in terminators:
                 if stop and stop in result:result=result.split(stop,1)[0]
             if not result.strip():raise ProviderError("Empty native Astra completion")
